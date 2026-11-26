@@ -56,7 +56,7 @@ from collections import defaultdict, deque
 from datetime import date, datetime, timedelta, timezone
 
 # One version for every platform (1.5.0: the Windows 11 edition joins the Mac).
-VERSION = "1.10.6"
+VERSION = "1.10.7"
 IS_WINDOWS = os.name == "nt"
 IS_MAC = sys.platform == "darwin"
 PLATFORM = "windows" if IS_WINDOWS else ("mac" if IS_MAC else "linux")
@@ -14304,12 +14304,29 @@ def sf_device_alarm(wrong, short=None, text=None, said=None):
         _watch_save(d)
 
 SF_DEVICE_ALARM_SHORT = "Check the Starfront telescope: the device at its address is not the one the importer knows"
+SF_DEVICE_ALARM_EMPTIED_SHORT = ("Check the Starfront telescope: none of its files from the last scan are there. "
+                                 "If you deleted them in the Seestar app, run --starfront-accept-device")
 
-def sf_device_refusal(remembered, seen, overlap, inv_old, doing="counted"):
+def sf_device_refusal(remembered, seen, overlap, inv_old, doing="counted", emptied=False):
     """The plain words for a wrong device, said and raised as an alarm.
-    Returns the one-line reason."""
+    Returns the one-line reason. `emptied`: the device has the remembered
+    storage size and dark library but none of the last scan's files, which
+    is what the telescope looks like after its projects were deleted in the
+    Seestar app (1.10.7): said so, and the choice left to Brett, because an
+    empty Seestar of the same model looks the same."""
     known = len(inv_old) if isinstance(inv_old, dict) else 0
     was = sf_device_words(remembered) if remembered else f"the {known:,} files of the last scan"
+    if emptied:
+        text = (f"The telescope at {STARFRONT_SHARE} has the same storage size and dark library as yours "
+                f"({sf_device_words(seen)}), but none of the {known:,} files the last scan listed (what went, and "
+                f"whether it was home, is listed above). That is what your telescope looks like after its "
+                f"projects were deleted in the Seestar app, but an empty Seestar of the same model looks the same, "
+                f"so the importer does not decide this. Nothing was {doing} and nothing was changed. If you "
+                f"deleted them, run --starfront-accept-device and scan again. If you did not, check the "
+                f"telescope's address in the Seestar app and tell Starfront.")
+        error(text)
+        sf_device_alarm(True, SF_DEVICE_ALARM_EMPTIED_SHORT, text)
+        return "the telescope holds none of the files the last scan listed: emptied in the Seestar app, or another unit"
     text = (f"The device answering at {STARFRONT_SHARE} is not the telescope the importer knows "
             f"(remembered: {was}; found: {sf_device_words(seen)}"
             + (f", and none of the {known:,} files the last scan listed" if known and not overlap else "")
@@ -14588,6 +14605,128 @@ def sf_build_projects(files, inv, headers, contract, targets, tz, tonight, statu
         out.append(rec)
     return out
 
+# ── what changed on the telescope since the last scan (1.10.7) ─────────────
+# Brett, 26 Nov 2026: "make sure the script is curious and firstly asks what's
+# on it, and then comes back to me with fact, as it's possible I do things
+# directly via the Seestar app". Every scan compares what it finds with what
+# the last scan listed, before anything is judged, and says what is gone (and
+# whether the importer had brought it home), what is new, and what is there.
+# Only the frames count: a .fit, and a stack's JPG (the picture of the
+# night's stack); a sub's JPG and a thumbnail are left out.
+
+def sf_counted(rel, part, kind=None):
+    """'fit', 'stack-jpg' or None (a file the changes report leaves out)."""
+    kind = kind or sf_file_kind(rel)
+    if kind == "fit":
+        return "fit"
+    if kind == "jpg" and part == "stacks":
+        return "stack-jpg"
+    return None
+
+def sf_tally(entries):
+    """{project: {"fits", "stackJpgs", "bytes", "subRels": set}} from
+    (relpath, size, project, part, kind or None) rows. `subRels` holds the
+    subs and mosaic panels only: the Seestar re-saves a stack under a new
+    name as it grows, so a stack that is no longer there is not a loss."""
+    out = {}
+    for rel, size, project, part, kind in entries:
+        what = sf_counted(rel, part, kind)
+        if not what or not project:
+            continue
+        t = out.setdefault(project, {"fits": 0, "stackJpgs": 0, "bytes": 0, "subRels": set()})
+        t["fits" if what == "fit" else "stackJpgs"] += 1
+        t["bytes"] += int(size or 0)
+        if what == "fit" and part in ("subs", "panels"):
+            t["subRels"].add(rel)
+    return out
+
+def sf_home_words(rec, fits_listed):
+    """(safe, words): what the importer had brought home of a project, from
+    its status record (the pull's own count; the scan never reads the
+    ledger). `fits_listed` is how many .fit files the last scan listed."""
+    pulled = rec.get("pulled") if isinstance(rec, dict) and isinstance(rec.get("pulled"), dict) else None
+    if not pulled or not int(pulled.get("files") or 0):
+        return False, "never pulled through the importer (if you did not copy it by hand, it is not kept anywhere)"
+    fits = int(pulled.get("fits") if pulled.get("fits") is not None else pulled.get("files") or 0)
+    when = str(rec.get("pulledAt") or "")[:10]
+    when = f" on {when}" if when else ""
+    if fits >= fits_listed:
+        return True, f"all of it was home: the importer brought {fits:,} .fit file{'' if fits == 1 else 's'} home{when}"
+    return False, (f"only {fits:,} of its {fits_listed:,} .fit files had been brought home by the importer{when}; "
+                   f"the other {fits_listed - fits:,} are not kept anywhere unless you copied them by hand")
+
+def sf_telescope_changes(inv_before, files, status_projects, last_at=None):
+    """The facts of what changed since the last scan: gone projects, files
+    gone from a project still there, new projects, and what is there now.
+    Pure: reads only its arguments."""
+    before = sf_tally((rel, e.get("size"), e.get("project"), e.get("part"), e.get("kind"))
+                      for rel, e in (inv_before or {}).items() if isinstance(e, dict))
+    now = sf_tally((rel, row[0], row[2], row[3], None) for rel, row in (files or {}).items())
+    sp = status_projects if isinstance(status_projects, dict) else {}
+    gone, thinner, new = [], [], []
+    for name in sorted(before):
+        b = before[name]
+        if name not in now:
+            safe, words = sf_home_words(sp.get(name), b["fits"])
+            gone.append({"project": name, "fits": b["fits"], "stackJpgs": b["stackJpgs"],
+                         "gb": round(b["bytes"] / 1e9, 2), "home": safe, "words": words})
+            continue
+        lost = b["subRels"] - now[name]["subRels"]
+        if lost:
+            safe, words = sf_home_words(sp.get(name), b["fits"])
+            thinner.append({"project": name, "goneFits": len(lost), "home": safe, "words": words})
+    for name in sorted(now):
+        if name not in before:
+            n = now[name]
+            new.append({"project": name, "fits": n["fits"], "gb": round(n["bytes"] / 1e9, 2)})
+    there = [{"project": name, "fits": now[name]["fits"], "stackJpgs": now[name]["stackJpgs"],
+              "gb": round(now[name]["bytes"] / 1e9, 2)} for name in sorted(now)]
+    return {"since": last_at, "known": bool(before), "gone": gone, "thinner": thinner, "new": new, "there": there,
+            "changed": bool(gone or thinner or new),
+            "notHome": [g["project"] for g in gone + thinner if not g["home"]]}
+
+def sf_changes_record(ch):
+    """The changes report as it is kept in the scan file (no file lists)."""
+    if not isinstance(ch, dict):
+        return None
+    return {k: ch.get(k) for k in ("since", "known", "changed", "gone", "thinner", "new", "there", "notHome")}
+
+def sf_say_changes(ch, disk=None):
+    """Say the changes report, plainly, before anything is judged."""
+    if not ch.get("known"):
+        return
+    since = f" ({str(ch['since'])[:16].replace('T', ' ')} UTC)" if ch.get("since") else ""
+    if not ch["changed"]:
+        info(f"Since the last scan{since}: nothing was deleted from the telescope and no new project started.")
+        return
+    info(f"Since the last scan{since}, on the telescope:")
+    for g in ch["gone"]:
+        line = (f"  gone: {g['project']}, {g['fits']:,} .fit file{'' if g['fits'] == 1 else 's'}"
+                + (f" and {g['stackJpgs']} stack JPG{'' if g['stackJpgs'] == 1 else 's'}" if g["stackJpgs"] else "")
+                + f", {g['gb']} GB; {g['words']}")
+        (info if g["home"] else warn)(line)
+    for t in ch["thinner"]:
+        line = (f"  {t['goneFits']:,} sub{'' if t['goneFits'] == 1 else 's'} gone from {t['project']} (the project "
+                f"is still there); {t['words']}")
+        (info if t["home"] else warn)(line)
+    for n in ch["new"]:
+        info(f"  new: {n['project']}, {n['fits']:,} .fit file{'' if n['fits'] == 1 else 's'}, {n['gb']} GB")
+    if ch["notHome"]:
+        warn("Deleted on the telescope before the importer had all of it: " + ", ".join(ch["notHome"])
+             + ". If you copied those frames by hand, they are wherever you put them.")
+    if disk:
+        info(f"  now: {len(ch['there'])} project{'' if len(ch['there']) == 1 else 's'} on the telescope, "
+             f"{disk[2] / 1e9:.1f} GB free of {disk[0] / 1e9:.1f} GB")
+
+def sf_same_unit_words(remembered, seen):
+    """True when the found device has the remembered storage size and dark
+    library: what an emptied telescope looks like (and also, a caution, an
+    empty Seestar of the same model)."""
+    if not isinstance(remembered, dict) or not isinstance(seen, dict):
+        return False
+    a, b = remembered.get("totalBytes"), seen.get("totalBytes")
+    return remembered.get("darkHash") == seen.get("darkHash") and bool(a and b and a == b)
+
 def run_starfront_scan(now=None):
     """--starfront-scan, DESIGN.md's steps 1 to 9: the zone, the tunnel, the
     limited listing against the inventory cache, hours from filenames (a
@@ -14617,8 +14756,9 @@ def run_starfront_scan(now=None):
         error(f"The Starfront tunnel is down, so nothing was listed: {tun['reason']}")
         return {"ok": False, "reason": tun["reason"], "tunnel": tun}
     inv_path, hdr_path = sf_state_path(SF_INVENTORY_FILE), sf_state_path(SF_HEADERS_FILE)
-    inv_old = _read_json_file(inv_path)
-    inv_old = inv_old.get("entries") if inv_old.get("schema") == SF_INVENTORY_SCHEMA and isinstance(inv_old.get("entries"), dict) else {}
+    inv_doc = _read_json_file(inv_path)
+    inv_old = inv_doc.get("entries") if inv_doc.get("schema") == SF_INVENTORY_SCHEMA and isinstance(inv_doc.get("entries"), dict) else {}
+    inv_before, last_at = inv_old, inv_doc.get("at")       # for the changes report, whatever happens below
     hdr_old = _read_json_file(hdr_path)
     hdr_old = hdr_old.get("entries") if hdr_old.get("schema") == SF_HEADERS_SCHEMA and isinstance(hdr_old.get("entries"), dict) else {}
     contract = load_contract()
@@ -14627,6 +14767,7 @@ def run_starfront_scan(now=None):
     targets = sf_targets_read()
     status = sf_status_read()
     accepting = bool((status.get("device") or {}).get("acceptNext")) if isinstance(status.get("device"), dict) else False
+    projects_before = dict(status.get("projects") or {})
     if accepting:
         # --starfront-accept-device: whatever is there is the telescope now,
         # and nothing the old lists said about another unit is reused
@@ -14639,15 +14780,21 @@ def run_starfront_scan(now=None):
         listing = sf_signed_in(lambda: sf_list_share(STARFRONT_SHARE))
         files = listing["files"]
         disk = sf_disk_usage(STARFRONT_SHARE)
+        # first the facts: what is there, and what changed since the last
+        # scan (1.10.7), said before anything is judged
+        changes = sf_telescope_changes(inv_before, files, projects_before, last_at)
+        sf_say_changes(changes, disk)
         # which telescope is this? Decided before a single file is opened
         seen = sf_device_fingerprint(listing["darkPairs"], disk[0] if disk else None)
         verdict, overlap = sf_device_verdict(remembered, seen, files, inv_old)
         if verdict == "wrong":
-            why = sf_device_refusal(remembered, seen, overlap, inv_old)
+            why = sf_device_refusal(remembered, seen, overlap, inv_old,
+                                    emptied=sf_same_unit_words(remembered, seen) and not overlap)
             st2 = sf_status_read()
-            st2["deviceMismatch"] = {"at": _utc_iso(now_utc), "found": seen, "share": STARFRONT_SHARE}
+            st2["deviceMismatch"] = {"at": _utc_iso(now_utc), "found": seen, "share": STARFRONT_SHARE,
+                                     "changes": sf_changes_record(changes)}
             sf_status_write(st2)
-            return {"ok": False, "wrongDevice": True, "reason": why}
+            return {"ok": False, "wrongDevice": True, "reason": why, "changes": changes}
         # fold the listing into the inventory: an entry unchanged in size and
         # mtime keeps its facts; a new or changed one is parsed from its name
         inv, reused, parsed = {}, 0, 0
@@ -14770,7 +14917,8 @@ def run_starfront_scan(now=None):
             "tonight": tonight, "clock": SF_CLOCK_NOTE, "tunnelUp": True, "paused": paused,
             "storage": storage, "projects": projects, "darklibrary": listing["darklibrary"],
             "skipped": listing["skipped"], "files": len(files), "reused": reused, "parsed": parsed,
-            "headerReads": len(reads), "seconds": round(time.monotonic() - t0, 1), "incomplete": False}
+            "headerReads": len(reads), "seconds": round(time.monotonic() - t0, 1), "incomplete": False,
+            "changes": sf_changes_record(changes)}
     # written only now, after every read succeeded: the caches, the status, the summary
     _write_json_file(inv_path, {"schema": SF_INVENTORY_SCHEMA, "at": scan["scannedAt"], "entries": inv})
     _write_json_file(hdr_path, {"schema": SF_HEADERS_SCHEMA, "at": scan["scannedAt"], "entries": headers})
@@ -14797,7 +14945,7 @@ def run_starfront_scan(now=None):
         warn(f"Skipped: {s}")
     log(f"{len(files)} files listed ({reused} unchanged, {parsed} parsed), {len(reads)} header reads, "
         f"{scan['seconds']} s" + (f"; pushed: {', '.join(pushed)}" if pushed else ""))
-    return {"ok": True, "scan": scan, "pushed": pushed}
+    return {"ok": True, "scan": scan, "pushed": pushed, "changes": changes}
 
 def sf_project_line(p):
     """One project's line in the scan's output."""
@@ -15201,11 +15349,22 @@ def sf_pull_plan(state, project, rows, inv, tz, dest_root, folders):
     project_dir = os.path.join(dest_root, display)
     sub_label = project + "_sub"
     items, problems = [], []
+    # a stack's JPG (the picture of the night's stack, beside its .fit in the
+    # project folder) comes home with it, as the home Seestar import brings
+    # it (Brett, 26 Nov 2026: "I don't care about the JPGs, only the FITs, but
+    # I do care about the JPG of the stacked image from the night"); never a
+    # sub's JPG, a thumbnail or anything else
+    stack_stems = {rel.rsplit(".", 1)[0] for rel, _s, _m, part in rows
+                   if part == "stacks" and sf_file_kind(rel) == "fit"}
     for rel, size, mtime_ns, part in sorted(rows):
-        if sf_file_kind(rel) != "fit":
-            continue                              # never a JPG, a thumbnail or anything else
+        fkind = sf_file_kind(rel)
+        if fkind == "jpg" and part == "stacks" and rel.rsplit(".", 1)[0] in stack_stems:
+            kind = "stack-jpg"
+        elif fkind != "fit":
+            continue
+        else:
+            kind = {"subs": "sub", "panels": "panel", "stacks": "stack"}[part]
         name = rel.rsplit("/", 1)[-1]
-        kind = {"subs": "sub", "panels": "panel", "stacks": "stack"}[part]
         facts = sf_parse_sub_name(name)
         cached = inv.get(rel) if isinstance(inv.get(rel), dict) and inv[rel].get("size") == size \
             and inv[rel].get("mtimeNs") == mtime_ns else {}
@@ -15225,7 +15384,7 @@ def sf_pull_plan(state, project, rows, inv, tz, dest_root, folders):
     for it in items:
         if it["home"] == "yes":
             continue
-        if it["home"] == "changed" and it["kind"] != "stack":
+        if it["home"] == "changed" and it["kind"] not in ("stack", "stack-jpg"):
             problems.append((it["rel"], "changed on the telescope since it was pulled; the copy that is home "
                                         "was left as it is"))
             continue
@@ -15767,7 +15926,7 @@ def sf_ledger_row(state, it, plan, res):
     old = old if isinstance(old, dict) and old.get("camera") == STARFRONT_CAMERA else None
     _seestar_ledger_add(state, it, STARFRONT_SHARE, STARFRONT_CAMERA, it["kind"], it["target"], plan["display"],
                         it["destDir"], res["sha"], day=it["day"], exposure=it["exp"], night=it["night"],
-                        sub_count=_stack_n(it["filename"]) if it["kind"] == "stack" else None)
+                        sub_count=_stack_n(it["filename"]) if it["kind"] in ("stack", "stack-jpg") else None)
     row = state.file_entry(it["rel"], STARFRONT_CAMERA)
     row.update({"site": STARFRONT_SITE, "cameraMtimeNs": it["mtimeNs"], "localRehash": res["localRead"],
                 "localRehashedAt": _utc_iso(), "sourceRehashed": False})
@@ -15993,20 +16152,22 @@ def sf_project_home(state, plan):
     """Where a project stands after a pull, from the ledger and the listing
     the pull used: files and hours home, files whose source was read again
     and matched, and whether that is all of them."""
-    files = subs = proven = 0
+    files = subs = proven = fits = 0
     hours = 0.0
     for it in plan["items"]:
         e = state.file_entry(it["rel"], STARFRONT_CAMERA) if state.ledger else None
         if sf_row_home(e, it["size"], it["mtimeNs"]) != "yes":
             continue
         files += 1
+        if it["kind"] != "stack-jpg":
+            fits += 1
         if it["kind"] == "sub":
             subs += 1
             hours += float(e.get("exposureSeconds") or 0) / 3600.0
         if e.get("sourceRehashed") and e.get("sourceSha256") == e.get("sha256"):
             proven += 1
     total = len(plan["items"])
-    return {"files": files, "subs": subs, "hours": round(hours, 2), "of": total, "sourceRehashed": proven,
+    return {"files": files, "fits": fits, "subs": subs, "hours": round(hours, 2), "of": total, "sourceRehashed": proven,
             "allHome": total > 0 and files == total, "allProven": total > 0 and proven == total}
 
 def sf_write_receipt(state, plan, copied, home, complete, now_utc):
@@ -16174,7 +16335,7 @@ def _sf_pull_locked(name, dry_run, rehash_only, now_utc, tz, facts):
         group = [i for i in todo if i["kind"] == "sub" and (i["night"] or "") == night]
         log(f"{plan['subLabel']} Day {plan['days'][night]}" + (f" (night of {night})" if night else " (night unknown)")
             + f": {len(group)} sub{'' if len(group) == 1 else 's'}, {sf_size(sum(i['size'] for i in group))}")
-    for kind, word in (("stack", "stack"), ("panel", "mosaic panel")):
+    for kind, word in (("stack", "stack"), ("stack-jpg", "stack JPG"), ("panel", "mosaic panel")):
         group = [i for i in todo if i["kind"] == kind]
         if group:
             log(f"{len(group)} {word}{'' if len(group) == 1 else 's'}, {sf_size(sum(i['size'] for i in group))}")
@@ -16292,8 +16453,8 @@ def _sf_pull_locked(name, dry_run, rehash_only, now_utc, tz, facts):
             status = sf_status_read()
             rec = status["projects"].setdefault(proj, {})
             rec.pop("pullPid", None)
-            rec.update({"pulled": {"files": home["files"], "hours": home["hours"], "subs": home["subs"],
-                                   "of": home["of"]},
+            rec.update({"pulled": {"files": home["files"], "fits": home["fits"], "hours": home["hours"],
+                                   "subs": home["subs"], "of": home["of"]},
                         "sourceRehashed": home["sourceRehashed"], "pulledAt": _utc_iso(),
                         "status": "pulled-awaiting-clear" if home["allHome"] else (rec.get("statusBeforePull") or "collecting")})
             rec.pop("statusBeforePull", None)
@@ -16518,7 +16679,8 @@ def _sf_rehash_only(state, plan, proj, dest_root, workers, dry_run, now_utc):
     home = sf_project_home(state, plan)
     status = sf_status_read()
     rec = status["projects"].setdefault(proj, {})
-    rec.update({"pulled": {"files": home["files"], "hours": home["hours"], "subs": home["subs"], "of": home["of"]},
+    rec.update({"pulled": {"files": home["files"], "fits": home["fits"], "hours": home["hours"], "subs": home["subs"],
+                           "of": home["of"]},
                 "sourceRehashed": home["sourceRehashed"]})
     if home["allHome"]:
         rec.update({"status": "pulled-awaiting-clear", "pulledSignature": plan["signature"]})

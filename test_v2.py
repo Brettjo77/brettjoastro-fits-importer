@@ -7996,10 +7996,11 @@ check("SF2 none of those refusals copied or changed anything: no Starfront folde
 _sfp_st0 = sfp_status(SFP)["projects"]
 _n_push_p = len(teh.os_calls(SFP.root, "push"))            # (the tunnel-down guard above said its alert once)
 _dr = SFP.run("--starfront-pull", "M 45_mosaic", "--dry-run", extra_env=SFP_DAY_ENV)
-check("SF2 --dry-run runs every guard, says what it would copy (9 files: 7 subs over 2 nights in Day 1 and Day 2, "
-      "1 stack, 1 mosaic panel; where to; the dark library's 3 files) and changes nothing: no folder made, the "
+check("SF2 --dry-run runs every guard, says what it would copy (10 files: 7 subs over 2 nights in Day 1 and Day 2, "
+      "1 stack and its JPG, 1 mosaic panel; where to; the dark library's 3 files) and changes nothing: no folder made, the "
       "ledger and the project statuses as they were, the share untouched, no receipt, no push, the lock released",
-      lambda: _dr.returncode == 0 and "9 files to bring home" in _dr.stdout and "2 nights" in _dr.stdout
+      lambda: _dr.returncode == 0 and "10 files to bring home" in _dr.stdout and "2 nights" in _dr.stdout
+      and "1 stack JPG," in _dr.stdout
       and "M 45_mosaic_sub Day 1 (night of 2026-11-05): 4 subs" in _dr.stdout
       and "M 45_mosaic_sub Day 2 (night of 2026-11-06): 3 subs" in _dr.stdout
       and "1 stack," in _dr.stdout and "1 mosaic panel," in _dr.stdout and "dark library: 3 of 3 files would be copied" in _dr.stdout
@@ -8027,16 +8028,19 @@ _pl = sfp_pull(SFP, "M 45_mosaic", before=_SFP_SPY,
                env={**SFP.env, "ASTRO_TEST_SF_SLOW_MS": "60", "ASTRO_TEST_UNBUFFERED": "0"})
 _sfp_proj = os.path.join(SFP.sfdest, "M 45 - Pleiades (mosaic)")
 _sfp_got = sfp_files(SFP.sfdest)
-check("SF2 the pull copies FITS only (7 subs, the stack, the mosaic panel: never a JPG preview or a thumbnail), "
-      "laid out as the home Seestar import lays out a project: <display>/<project>_sub Day N by night, the stack "
-      "at the project's root, the panel in panels/",
-      lambda: _pl["ok"] is True and _pl["copied"] == 9
+check("SF2 the pull copies the FITS (7 subs, the stack, the mosaic panel) and, since 1.10.7, the stack's own JPG "
+      "beside it (Brett, 26 Nov 2026); never a sub's JPG preview or a thumbnail; laid out as the home Seestar "
+      "import lays out a project: <display>/<project>_sub Day N by night, the stack and its JPG at the project's "
+      "root, the panel in panels/",
+      lambda: _pl["ok"] is True and _pl["copied"] == 10
       and sorted(f for f in _sfp_got if not f.startswith("darklibrary/")) == sorted(
           [f"M 45 - Pleiades (mosaic)/M 45_mosaic_sub Day 1/{os.path.basename(p)}" for p in _sfp_m45[:4]]
           + [f"M 45 - Pleiades (mosaic)/M 45_mosaic_sub Day 2/{os.path.basename(p)}" for p in _sfp_m45[4:]]
           + ["M 45 - Pleiades (mosaic)/Stacked_7_M 45_30.0s_IRCUT_20261107-020100.fit",
+             "M 45 - Pleiades (mosaic)/Stacked_7_M 45_30.0s_IRCUT_20261107-020100.jpg",
              "M 45 - Pleiades (mosaic)/panels/20261106-214000.fit"])
-      and not any(f.lower().endswith((".jpg", ".partial")) for f in _sfp_got),
+      and not any(f.lower().endswith(("_thn.jpg", ".partial")) for f in _sfp_got)
+      and [f for f in _sfp_got if f.lower().endswith(".jpg")] == ["M 45 - Pleiades (mosaic)/Stacked_7_M 45_30.0s_IRCUT_20261107-020100.jpg"],
       json.dumps(_pl)[:1500] + str(_sfp_got))
 check("SF2 nights are the site's: the sub stamped 02:00 on 7 Nov went into Day 2 with the night of 6 Nov's subs, "
       "and its ledger row says night 2026-11-06",
@@ -8049,13 +8053,13 @@ check("SF2 every pulled file has a ledger row with the Starfront camera from the
       "says CREATOR 'ZWO Seestar S50 Pro'; it is never asked), device seestar, the site, the project as target, "
       "the display name, the kind (sub, stack, panel), the Day, the exposure from the name, the hash of the "
       "bytes on this computer, verified, and the second local read's mode",
-      lambda: len(_sfp_rows) == 9 and all(r["device"] == "seestar" and r["site"] == "Starfront" and r["verifiedAtImport"] is True
+      lambda: len(_sfp_rows) == 10 and all(r["device"] == "seestar" and r["site"] == "Starfront" and r["verifiedAtImport"] is True
                                           and r["scope"] == "Seestar S50 Pro (Starfront)" and r["origin"] == "import"
                                           and r["displayName"] == "M 45 - Pleiades (mosaic)"
                                           and r["sha256"] == sfp_sha(os.path.join(r["dest"], r["filename"]))
                                           and r["localRehash"] in ("buffered", "unbuffered") and isinstance(r["cameraMtimeNs"], int)
                                           for r in _sfp_rows.values())
-      and sorted(r["sourceType"] for r in _sfp_rows.values()) == ["panel", "stack"] + ["sub"] * 7
+      and sorted(r["sourceType"] for r in _sfp_rows.values()) == ["panel", "stack", "stack-jpg"] + ["sub"] * 7
       and _sfp_sub_row["target"] == "M 45_mosaic" and _sfp_sub_row["dayNumber"] == 1 and _sfp_sub_row["exposureSeconds"] == 30.0
       and _sfp_sub_row["night"] == "2026-11-05" and _sfp_sub_row["filter"] == "IRCUT"
       and next(r for r in _sfp_rows.values() if r["sourceType"] == "panel")["target"] == "M 45"
@@ -8073,16 +8077,16 @@ check("SF2 parallel copies respect STARFRONT_WORKERS (3 here): never more than 3
       "copies exactly 3 ran together; the copies ran on worker threads, and ONE thread (the main one) added every "
       "ledger row",
       lambda: _pl["maxActive"] == 3 and _pl["extra"]["ledgerThreads"] == ["MainThread"]
-      and all(t.startswith("starfront-") for t in _pl["extra"]["copyThreads"]) and len(_pl["extra"]["copyThreads"]) == 9,
+      and all(t.startswith("starfront-") for t in _pl["extra"]["copyThreads"]) and len(_pl["extra"]["copyThreads"]) == 10,
       json.dumps([_pl.get("maxActive"), _pl.get("extra")]))
 _sfp_stp = sfp_status(SFP)["projects"]["M 45_mosaic"]
 _sfp_push = [c["text"] for c in teh.os_calls(SFP.root, "push")[_n_push_p:]]
 check("SF2 the project's status: 'pulling' while the copies run, then 'pulled-awaiting-clear' with what is home "
-      "(9 files, 7 subs, 0.06 h) and no leftover mark of a running pull; the read of the source was buffered here "
+      "(10 files, 9 of them .fit, 7 subs, 0.06 h) and no leftover mark of a running pull; the read of the source was buffered here "
       "(ASTRO_TEST_UNBUFFERED=0), so NO row is marked sourceRehashed and the push says 'M 45_mosaic pulled; "
       "source check still to do'",
       lambda: _pl["extra"]["during"][0] == "pulling" and _sfp_stp["status"] == "pulled-awaiting-clear"
-      and _sfp_stp["pulled"] == {"files": 9, "hours": 0.06, "subs": 7, "of": 9} and "pullPid" not in _sfp_stp
+      and _sfp_stp["pulled"] == {"files": 10, "fits": 9, "hours": 0.06, "subs": 7, "of": 10} and "pullPid" not in _sfp_stp
       and _sfp_stp["sourceRehashed"] == 0 and _sfp_stp["pulledSignature"]
       and not any(r.get("sourceRehashed") for r in _sfp_rows.values()) and not any("sourceSha256" in r for r in _sfp_rows.values())
       and _sfp_push == ["M 45_mosaic pulled; source check still to do"]
@@ -8124,13 +8128,13 @@ check("SF2 --rehash-only reads the source again and copies nothing; a buffered r
       "'M 45_mosaic pulled and verified'",
       lambda: _rh0.returncode == 0 and not any(r.get("sourceRehashed") for r in _rh0rows)
       and "proves nothing here" in _rh0.stdout
-      and _rh1.returncode == 0 and len(_rh1rows) == 9
+      and _rh1.returncode == 0 and len(_rh1rows) == 10
       and all(r["sourceRehashed"] is True and r["sourceSha256"] == r["sha256"] and r["sourceRehashedAt"]
               and r["sourceRead"] == "unbuffered" for r in _rh1rows)
-      and "all 9 files read again from the telescope and matched" in _rh1.stdout
+      and "all 10 files read again from the telescope and matched" in _rh1.stdout
       and [c["text"] for c in teh.os_calls(SFP.root, "push")[_n_push_p:]] == ["M 45_mosaic pulled; source check still to do",
                                                                               "M 45_mosaic pulled and verified"]
-      and sfp_status(SFP)["projects"]["M 45_mosaic"]["sourceRehashed"] == 9
+      and sfp_status(SFP)["projects"]["M 45_mosaic"]["sourceRehashed"] == 10
       and sfp_files(SFP.sfdest) == _sfp_got and sfp_share_tree(SFP) == _sfp_tree0,
       _rh0.stdout + _rh0.stderr + _rh1.stdout + _rh1.stderr)
 
@@ -8159,10 +8163,10 @@ check("SF2 once pulled rows exist the Starfront unit card is still ONE card ('S5
       # the home S50 Pro's frame at the very same camera path and size is another frame, counted on its own scope
       and [s["frames"] for s in _rec["scopes"] if s["id"] == "S50P"] == [1],
       json.dumps(_rec_u)[:1500] + json.dumps([(s["id"], s["frames"]) for s in _rec.get("scopes", [])]))
-check("SF2 the record's starfront section: the pulled project carries 'pulled' (9 files, 0.06 h home), "
-      "'sourceRehashed' (9) and the status 'pulled-awaiting-clear'; a project not pulled carries zeros; the "
+check("SF2 the record's starfront section: the pulled project carries 'pulled' (10 files, 0.06 h home), "
+      "'sourceRehashed' (10) and the status 'pulled-awaiting-clear'; a project not pulled carries zeros; the "
       "stacks-only folder keeps its status; flagNotes and the remembered telescope are there",
-      lambda: _rec_p["M 45_mosaic"]["pulled"] == {"files": 9, "hours": 0.06} and _rec_p["M 45_mosaic"]["sourceRehashed"] == 9
+      lambda: _rec_p["M 45_mosaic"]["pulled"] == {"files": 10, "hours": 0.06} and _rec_p["M 45_mosaic"]["sourceRehashed"] == 10
       and _rec_p["M 45_mosaic"]["status"] == "pulled-awaiting-clear" and _rec_p["M 45_mosaic"]["eta"] is None
       and _rec_p["NGC 1499_mosaic"]["pulled"] == {"files": 0, "hours": 0.0} and _rec_p["NGC 1499_mosaic"]["sourceRehashed"] == 0
       and _rec_p["NGC 1499_mosaic"]["status"] == "collecting" and _rec_p["M 42"]["status"] == "stacks-only"
@@ -8202,21 +8206,21 @@ _sfp_rows2 = {k: r for k, r in SFP.ledger()["files"].items() if r.get("camera") 
 check("SF2 a project that grew after its pull goes back to being judged by its hours at the next scan (the mark "
       "'pulled-awaiting-clear' stands only while the telescope holds exactly what the pull saw), still saying "
       "what is home",
-      lambda: _sfp_grown["status"] == "collecting" and _sfp_grown["pulled"]["files"] == 9 and _sfp_grown["subs"] == 10,
+      lambda: _sfp_grown["status"] == "collecting" and _sfp_grown["pulled"]["files"] == 10 and _sfp_grown["subs"] == 10,
       json.dumps({k: _sfp_grown.get(k) for k in ("status", "pulled", "subs")}))
-check("SF2 a second pull continues: the 9 files whose ledger rows are proven are skipped without being copied "
+check("SF2 a second pull continues: the 10 files whose ledger rows are proven are skipped without being copied "
       "again (only the 3 new subs and the 2 darks are copied), the new night gets Day 3 (the numbering carries "
       "on), the new sub of an earlier night joins that night's Day 2, and the first pull's rows are untouched",
-      lambda: _pl2["ok"] is True and _pl2["copied"] == 3 and _pl2["skipped"] == 9
+      lambda: _pl2["ok"] is True and _pl2["copied"] == 3 and _pl2["skipped"] == 10
       and sorted(_pl2["extra"]["copied"]) == sorted([os.path.basename(p) for p in _sfp_new]
                                                     + ["dark_120s_gain200.fit", "dark_30s_gain200.fit"])
       and sorted(os.listdir(os.path.join(_sfp_proj, "M 45_mosaic_sub Day 3"))) == sorted(os.path.basename(p) for p in _sfp_new[:2])
       and os.path.isfile(os.path.join(_sfp_proj, "M 45_mosaic_sub Day 2", os.path.basename(_sfp_new[2])))
       and not os.path.isdir(os.path.join(_sfp_proj, "M 45_mosaic_sub Day 4"))
-      and all(_sfp_rows2[k] == r for k, r in _sfp_rows1.items()) and len(_sfp_rows2) == 12
+      and all(_sfp_rows2[k] == r for k, r in _sfp_rows1.items()) and len(_sfp_rows2) == 13
       and sorted({r["dayNumber"] for r in _sfp_rows2.values() if r["sourceType"] == "sub"}) == [1, 2, 3]
       and sfp_status(SFP)["projects"]["M 45_mosaic"]["status"] == "pulled-awaiting-clear"
-      and sfp_status(SFP)["projects"]["M 45_mosaic"]["pulled"]["files"] == 12
+      and sfp_status(SFP)["projects"]["M 45_mosaic"]["pulled"]["files"] == 13
       and all(r["sourceRehashed"] is True for r in _sfp_rows2.values()),
       json.dumps(_pl2)[:1200])
 _sfp_earlier = [f for f in sfp_files(_sfp_dark) if f.startswith("_earlier/")]
@@ -10060,6 +10064,139 @@ check("SF5 'saved lately' is under STARFRONT_ROOF_CLOSED_HOURS (2): 1, 30 and 11
       and _um5["none"] is None and _um5["off"] is None and "quiet for 6 hours" in _um5["h6"]
       and "30 minutes ago" in _um5["masked"],
       json.dumps(_um5))
+
+# ── Chain SF, 1.10.7: the scan is curious first; a stack's JPG comes home with it ──
+print("\n── Chain SF, 1.10.7: what changed on the telescope since the last scan, and the stack JPG ──")
+# Brett, 26 Nov 2026: "make sure the script is curious and firstly asks what's on it, and then comes back to me
+# with fact, as it's possible I do things directly via the Seestar app"; and "I don't care about the JPGs, only
+# the FITs, but I do care about the JPG of the stacked image from the night".
+SFC = sfp_env("SFC", darks=0)      # Brett's telescope: an empty dark library (seen 25 Nov 2026)
+SFC.env.update({"STARFRONT_WORKERS": "2", "ASTRO_TEST_UNBUFFERED": "1"})
+sfp_roof(SFC)
+_sfc_m42 = [sfp_sub(SFC, "M 42", f"20261105-21{i:02d}00") for i in range(3)]
+_sfc_m42_stack = os.path.join(SFC.mw, "M 42", "Stacked_3_M 42_30.0s_IRCUT_20261105-210000.fit")
+sf_fits(_sfc_m42_stack, dateobs="2026-11-06T03:00:00")
+_sfc_cal = [sfp_sub(SFC, "NGC 1499_mosaic", f"20261105-22{i:02d}00") for i in range(3)]
+_sfc_cal_stack = os.path.join(SFC.mw, "NGC 1499_mosaic", "Stacked_3_NGC 1499_30.0s_IRCUT_20261105-220000.fit")
+sf_fits(_sfc_cal_stack, dateobs="2026-11-06T04:00:00")
+with open(_sfc_cal_stack[:-4] + ".jpg", "w") as f:
+    f.write("the night's stacked picture")
+with open(_sfc_cal_stack[:-4] + "_thn.jpg", "w") as f:
+    f.write("thumb")
+with open(_sfc_cal[0][:-4] + ".jpg", "w") as f:
+    f.write("a sub's preview")
+_sfc_m45 = [sfp_sub(SFC, "M 45", f"20261105-23{i:02d}00") for i in range(2)]
+_sc1 = SFC.run("--starfront-scan", extra_env=SFP_DAY_ENV)
+_sc2 = SFC.run("--starfront-scan", extra_env=SFP_DAY_ENV)
+check("SF6 the first scan has nothing to compare with and says nothing about changes; the next one says, before "
+      "its project lines, that nothing was deleted from the telescope and no new project started",
+      lambda: _sc1.returncode == 0 and "Since the last scan" not in _sc1.stdout
+      and _sc2.returncode == 0 and "nothing was deleted from the telescope and no new project started" in _sc2.stdout
+      and _sc2.stdout.index("Since the last scan") < _sc2.stdout.index("M 42:"),
+      _sc1.stdout + _sc2.stdout + _sc2.stderr)
+_scd = SFC.run("--starfront-pull", "NGC 1499_mosaic", "--dry-run", extra_env=SFP_DAY_ENV)
+_scp = sfp_pull(SFC, "NGC 1499_mosaic")
+_sc_got = [f for f in sfp_files(SFC.sfdest) if not f.startswith("darklibrary/")]
+_sc_rows = {k: r for k, r in SFC.ledger()["files"].items() if r.get("camera") == SFP_CAM}
+_sc_jrow = [r for k, r in _sc_rows.items() if k.endswith("Stacked_3_NGC 1499_30.0s_IRCUT_20261105-220000.jpg")]
+_sc_st = sfp_status(SFC)["projects"]["NGC 1499_mosaic"]
+check("SF6 a pull brings the stack's JPG home beside its .fit (5 files: 3 subs, the stack, its JPG), with a ledger "
+      "row of its own (kind stack-jpg, the stack's sub count, its hash; the source read again like every other "
+      "file); never the sub's JPG or the thumbnail; the status counts 5 files home, 4 of them .fit",
+      lambda: _scp["ok"] is True and _scp["copied"] == 5 and len(_sc_got) == 5
+      and sum(1 for f in _sc_got if f.lower().endswith(".jpg")) == 1
+      and any(f.endswith("Stacked_3_NGC 1499_30.0s_IRCUT_20261105-220000.jpg") for f in _sc_got)
+      and len(_sc_jrow) == 1 and _sc_jrow[0]["sourceType"] == "stack-jpg" and _sc_jrow[0]["subCount"] == 3
+      and _sc_jrow[0]["sha256"] == sfp_sha(_sfc_cal_stack[:-4] + ".jpg") and _sc_jrow[0]["sourceRehashed"] is True
+      and _sc_st["pulled"]["files"] == 5 and _sc_st["pulled"]["fits"] == 4 and _sc_st["pulled"]["of"] == 5,
+      json.dumps(_scp, default=str)[:900] + str(_sc_got) + json.dumps(_sc_st))
+# what Brett does in the Seestar app: the California Nebula deleted whole (it was home), one sub of M 45 deleted
+# (it never was), M 42's stack re-saved under a new name as it grew, and a new project started
+shutil.rmtree(os.path.join(SFC.mw, "NGC 1499_mosaic"))
+shutil.rmtree(os.path.join(SFC.mw, "NGC 1499_mosaic_sub"))
+os.remove(_sfc_m45[1])
+os.rename(_sfc_m42_stack, _sfc_m42_stack.replace("Stacked_3_", "Stacked_5_"))
+sfp_sub(SFC, "IC 434", "20261106-210000")
+_sc3 = SFC.run("--starfront-scan", extra_env=SFP_DAY_ENV)
+_sc3s = json.load(open(os.path.join(SFC.state, "starfront-last-scan.json"), encoding="utf-8"))["changes"]
+check("SF6 projects deleted in the Seestar app are said, with facts, before anything else: the California Nebula "
+      "gone (3 subs and the stack = 4 .fit, 1 stack JPG) and all of it was home; one sub gone from M 45, which the "
+      "importer never brought home (a warning, and the closing warning names it); IC 434 is new; M 42's stack "
+      "re-saved under a new name is NOT a loss; the scan itself goes on (exit 0) and the scan file keeps the report",
+      lambda: _sc3.returncode == 0
+      and "gone: NGC 1499_mosaic, 4 .fit files and 1 stack JPG" in _sc3.stdout
+      and "all of it was home: the importer brought 4 .fit files home on" in _sc3.stdout
+      and "1 sub gone from M 45 (the project is still there); never pulled through the importer" in _sc3.stdout + _sc3.stderr
+      and "new: IC 434, 1 .fit file" in _sc3.stdout
+      and "Deleted on the telescope before the importer had all of it: M 45" in _sc3.stdout + _sc3.stderr
+      and "gone from M 42" not in _sc3.stdout + _sc3.stderr
+      and "now: 3 projects on the telescope, 34.0 GB free of 111.5 GB" in _sc3.stdout
+      and [g["project"] for g in _sc3s["gone"]] == ["NGC 1499_mosaic"] and _sc3s["gone"][0]["home"] is True
+      and [t["project"] for t in _sc3s["thinner"]] == ["M 45"] and _sc3s["notHome"] == ["M 45"]
+      and [n["project"] for n in _sc3s["new"]] == ["IC 434"],
+      _sc3.stdout + _sc3.stderr + json.dumps(_sc3s))
+check("SF6 a dry run of a pull counts the stack JPG among the files to bring home (5) and lists it on its own "
+      "line ('1 stack JPG')",
+      lambda: _scd.returncode == 0 and "5 files to bring home" in _scd.stdout and "1 stack JPG," in _scd.stdout,
+      _scd.stdout + _scd.stderr)
+# everything deleted in the app: the same telescope, emptied
+_sc_cache = sfp_cache_bytes(SFC)
+for d in os.listdir(SFC.mw):
+    shutil.rmtree(os.path.join(SFC.mw, d))
+_sc4 = SFC.run("--starfront-scan", extra_env=SFP_DAY_ENV)
+_sc4a = sfp_alarms(SFC)
+check("SF6 a telescope emptied in the Seestar app: the scan first says what went (M 42 never pulled through the "
+      "importer, M 45 and IC 434 likewise, each a warning) and what is there now (0 projects, the free space), "
+      "then says plainly that it has the same storage and dark library but none of the last scan's files, that "
+      "an empty Seestar of the same model looks the same, and what to run if Brett deleted them; it counts "
+      "nothing and changes nothing (exit 1, caches byte for byte), and the alarm says the same in short",
+      lambda: _sc4.returncode == 1
+      and "gone: M 42, 4 .fit files" in _sc4.stdout + _sc4.stderr and "never pulled through the importer" in _sc4.stdout + _sc4.stderr
+      and "gone: M 45, 1 .fit file" in _sc4.stdout + _sc4.stderr and "gone: IC 434" in _sc4.stdout + _sc4.stderr
+      and "now: 0 projects on the telescope" in _sc4.stdout
+      and "has the same storage size and dark library as yours" in _sc4.stdout + _sc4.stderr
+      and "deleted in the Seestar app" in _sc4.stdout + _sc4.stderr and "an empty Seestar of the same model looks the same" in _sc4.stdout + _sc4.stderr
+      and "If you deleted them, run --starfront-accept-device" in _sc4.stdout + _sc4.stderr
+      and "Nothing was counted and nothing was changed" in _sc4.stdout + _sc4.stderr
+      and sfp_cache_bytes(SFC) == _sc_cache
+      and [a["kind"] for a in _sc4a["alarms"]] == ["starfront-device"]
+      and _sc4a["alarms"][0]["short"].startswith("Check the Starfront telescope: none of its files from the last scan are there"),
+      _sc4.stdout + _sc4.stderr + json.dumps(_sc4a)[:600])
+_sc5 = SFC.run("--starfront-accept-device")
+_sc6 = SFC.run("--starfront-scan", extra_env=SFP_DAY_ENV)
+check("SF6 ...Brett says he deleted them (--starfront-accept-device), and the next scan takes the telescope as it "
+      "is: exit 0, the alarm gone, no projects",
+      lambda: _sc5.returncode == 0 and _sc6.returncode == 0 and sfp_alarms(SFC)["alarms"] == []
+      and "No projects under MyWorks yet." in _sc6.stdout,
+      _sc5.stdout + _sc6.stdout + _sc6.stderr)
+SFC2 = sfp_env("SFC2")                   # a telescope whose dark library holds files: those prove which unit it is
+SFC2.env.update({"STARFRONT_WORKERS": "2"})
+sfp_sub(SFC2, "M 81", "20261105-210000")
+SFC2.run("--starfront-scan", extra_env=SFP_DAY_ENV)
+shutil.rmtree(os.path.join(SFC2.mw, "M 81_sub"))
+_sc7 = SFC2.run("--starfront-scan", extra_env=SFP_DAY_ENV)
+check("SF6 a telescope whose dark library holds files is known by them even after every project is deleted: the "
+      "scan says what went ('gone: M 81… never pulled through the importer') and carries on (exit 0, no alarm)",
+      lambda: _sc7.returncode == 0 and "gone: M 81, 1 .fit file" in _sc7.stdout + _sc7.stderr
+      and sfp_alarms(SFC2)["alarms"] == [] and "No projects under MyWorks yet." in _sc7.stdout,
+      _sc7.stdout + _sc7.stderr)
+_scu = probe(SFC.env,
+    "inv = {'MyWorks/A_sub/a1.fit': {'size': 10, 'project': 'A', 'part': 'subs', 'kind': 'fit'},\n"
+    "       'MyWorks/A_sub/a1.jpg': {'size': 3, 'project': 'A', 'part': 'subs', 'kind': 'jpg'},\n"
+    "       'MyWorks/A/Stacked_2_A.fit': {'size': 20, 'project': 'A', 'part': 'stacks', 'kind': 'fit'},\n"
+    "       'MyWorks/A/Stacked_2_A_thn.jpg': {'size': 1, 'project': 'A', 'part': 'stacks', 'kind': 'thn'}}\n"
+    "ch = m.sf_telescope_changes(inv, {}, {'A': {'pulled': {'files': 1, 'fits': 1}, 'pulledAt': '2026-11-20T10:00:00Z'}})\n"
+    "print(json.dumps({'gone': ch['gone'], 'notHome': ch['notHome'],\n"
+    "  'none': m.sf_telescope_changes({}, {}, {})['known'],\n"
+    "  'w0': m.sf_home_words(None, 3), 'w1': m.sf_home_words({'pulled': {'files': 5}}, 5)}))\n")
+check("SF6 the report counts only the frames (a .fit, and a stack's JPG; a sub's JPG and a thumbnail are left out); "
+      "part of a project home is said with the numbers ('only 1 of its 2 .fit files…'); an old pull's record "
+      "without a .fit count uses its file count; with no earlier scan there is nothing to report",
+      lambda: _scu["gone"][0]["fits"] == 2 and _scu["gone"][0]["stackJpgs"] == 0 and _scu["gone"][0]["home"] is False
+      and "only 1 of its 2 .fit files had been brought home by the importer on 2026-11-20" in _scu["gone"][0]["words"]
+      and _scu["notHome"] == ["A"] and _scu["none"] is False
+      and _scu["w0"][0] is False and _scu["w1"][0] is True,
+      json.dumps(_scu))
 
 print("\n── Chain GD: the guards — the note in _verify, lost history, a failed nightly, agents really loaded (1.10.1) ──")
 # 31 Oct 2026: the archive's _verify folder was moved aside by hand. The

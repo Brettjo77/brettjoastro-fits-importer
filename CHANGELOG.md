@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.10.7 (2026-11-26): the scan says what changed on the telescope first, and a stack's JPG comes home with it
+
+On 25 Nov the Seestar moved back to its own address, now reserved for it. Brett had deleted M 42, M 45 and the California Nebula in the Seestar app, so the scan found none of the files it knew and refused, with only "this is not the telescope the importer knows" to go on. Brett: "make sure the script is curious and firstly asks what's on it, and then comes back to me with fact, as it's possible I do things directly via the Seestar app."
+
+- **Every scan first says what changed since the last one,** before it judges anything: each project deleted on the telescope, its .fit files and stack JPGs, and whether the importer had brought it home ("all of it was home: the importer brought 1,951 .fit files home on 2026-11-16", or "never pulled through the importer", as a warning); subs gone from a project that is still there; new projects; and how many projects and how much free space are there now. A stack the Seestar re-saves under a new name as it grows is not counted as a loss. The report is kept in the scan file (`changes`).
+- **A telescope emptied in the app is told apart from a stranger in plain words.** When the device has the same storage size and dark library but none of the last scan's files, the scan says that is what your telescope looks like after its projects were deleted in the Seestar app, that an empty Seestar of the same model looks the same, and to run `--starfront-accept-device` if you deleted them. It still counts nothing and changes nothing until you say so. A telescope whose dark library holds files is known by them, as before, and carries on.
+- **A stack's JPG comes home with it** (Brett: "I don't care about the JPGs, only the FITs, but I do care about the JPG of the stacked image from the night"). It gets its own ledger row (kind `stack-jpg`, as the home Seestar import writes one), is read again from the telescope like every other file, and ships beside its stack. A sub's JPG and a thumbnail still stay on the telescope. The dry run lists it on its own line.
+- Eight checks in a new chain SF6.
+
+Mac / Windows: the scan and the pull are the PC's, as before.
+
+1082 end-to-end checks (849 engine + 233 panel). On Linux here: engine 840 passed, 4 skipped, the five Mac/PC-only lines as before; panel 233 passed.
+
 ## 1.10.6 (2026-11-17): a pull at any hour, while the roof is closed and the telescope is quiet
 
 The first real pull came home on 16 Nov: the California Nebula, 1,951 files, 32.79 GB, 6.3 MB/s, every file proven against the telescope and re-checked on the archive. The next morning a pull was refused because it was night in Texas, although the roof had been closed for three days. Brett: the roof is what matters.
