@@ -56,7 +56,7 @@ from collections import defaultdict, deque
 from datetime import date, datetime, timedelta, timezone
 
 # One version for every platform (1.5.0: the Windows 11 edition joins the Mac).
-VERSION = "1.10.7"
+VERSION = "1.10.8"
 IS_WINDOWS = os.name == "nt"
 IS_MAC = sys.platform == "darwin"
 PLATFORM = "windows" if IS_WINDOWS else ("mac" if IS_MAC else "linux")
@@ -13742,6 +13742,32 @@ def sf_is_link_drop(exc_or_stall):
 SF_ROOF_NAME = "RoofStatusFile.txt"           # Starfront's roof file, one per building (seen 16 Nov 2026)
 
 def sf_roof_file():
+    """The roof file (see _sf_roof_file_once). When the roof share refuses
+    this account (Windows tries the signed-in account first: "the user name
+    or password is incorrect", error 1326, seen 26 Nov 2026), the guest
+    session is opened by itself, as for the telescope's share, and the
+    folder is looked at once more (1.10.8)."""
+    denied = []
+    path, why = _sf_roof_file_once(denied)
+    if path is None and denied and STARFRONT_ROOF_SHARE and sf_guest_session(STARFRONT_ROOF_SHARE):
+        path, why = _sf_roof_file_once([])
+    return path, why
+
+def _sf_roof_scandir(d):
+    """os.scandir of a roof folder. In test mode ASTRO_TEST_SF_ROOF_DENY_ONCE
+    makes the first one refuse this account, as Windows does before a guest
+    session to the roof share exists (error 1326)."""
+    global _SF_ROOF_DENIED_ONCE
+    if TEST_ROOT and os.environ.get("ASTRO_TEST_SF_ROOF_DENY_ONCE") and not _SF_ROOF_DENIED_ONCE:
+        _SF_ROOF_DENIED_ONCE = True
+        e = OSError(errno.EACCES, "test: the user name or password is incorrect (no guest session yet)", d)
+        e.winerror = 1326
+        raise e
+    return os.scandir(d)
+
+_SF_ROOF_DENIED_ONCE = False
+
+def _sf_roof_file_once(denied):
     """The roof file: STARFRONT_ROOF_FILE when set; else this building's own
     file, <roof share>\\roof\\building-<STARFRONT_BUILDING>\\RoofStatusFile.txt
     (the layout seen on 16 Nov 2026; another file in that folder is taken,
@@ -13757,7 +13783,7 @@ def sf_roof_file():
 
     def newest_in(d, prefer=None):
         best, best_m = None, None
-        with os.scandir(d) as it:
+        with _sf_roof_scandir(d) as it:
             for e in it:
                 try:
                     if not e.is_file(follow_symlinks=False):
@@ -13774,7 +13800,7 @@ def sf_roof_file():
     want = f"building-{STARFRONT_BUILDING}"
     mine, buildings = None, []
     try:
-        with os.scandir(folder) as it:
+        with _sf_roof_scandir(folder) as it:
             for e in it:
                 try:
                     if not e.is_dir(follow_symlinks=False):
@@ -13786,11 +13812,15 @@ def sf_roof_file():
                     if re.sub(r"[-_ ]", "-", e.name.lower()) == want or e.name.lower() == f"building{STARFRONT_BUILDING}":
                         mine = e.path
     except OSError as e:
+        if sf_is_access_denied(e):
+            denied.append(e)
         return None, f"the roof folder could not be listed ({folder}): {e}"
     if mine:
         try:
             path = newest_in(mine, prefer=SF_ROOF_NAME)
         except OSError as e:
+            if sf_is_access_denied(e):
+                denied.append(e)
             return None, f"building {STARFRONT_BUILDING}'s roof folder could not be listed ({mine}): {e}"
         return (path, "") if path else (None, f"no file under {mine}")
     if buildings:
@@ -13800,6 +13830,8 @@ def sf_roof_file():
     try:
         path = newest_in(folder)
     except OSError as e:
+        if sf_is_access_denied(e):
+            denied.append(e)
         return None, f"the roof folder could not be listed ({folder}): {e}"
     return (path, "") if path else (None, f"no file under {folder}")
 
@@ -15265,6 +15297,60 @@ def sf_recent_frame(files, now_utc, hours=None):
                 f"only just stopped. A pull waits until it has been quiet for {need} hour{'' if need == 1 else 's'}.")
     return None
 
+# ── "ignore the roof today" (1.10.8) ────────────────────────────────────────
+# Brett, 26 Nov 2026: the roof file still read open after dawn in Texas, the
+# telescope had stopped, and he wanted to pull before leaving the house. The
+# way round that day was a pretend roof file; this is the switch in its
+# place. --starfront-ignore-roof lets pulls go ahead whatever the roof file
+# says until midnight on this computer, then it ends by itself; "off" ends
+# it at once. The telescope's own files still decide: a frame saved within
+# STARFRONT_ROOF_CLOSED_HOURS still refuses a pull (sf_recent_frame). It is
+# said at the start of every pull and kept in the pull's statistics. Scans
+# and the watch's roof alerts never look at it.
+SF_ROOF_OVERRIDE_FILE = "starfront-roof-override.json"
+
+def sf_roof_override(now_utc=None):
+    """{"until", "setAt"} while the switch is on, else None."""
+    d = _read_json_file(sf_state_path(SF_ROOF_OVERRIDE_FILE))
+    until = _parse_utc(d.get("until")) if isinstance(d, dict) and d.get("until") else None
+    if until is None:
+        return None
+    now = now_utc or _sf_now()
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    return {"until": d["until"], "setAt": d.get("setAt")} if now < until else None
+
+def sf_roof_override_words(ov):
+    """'until 23:59 tonight (this computer's time)'."""
+    until = _parse_utc(ov.get("until")) if isinstance(ov, dict) else None
+    if until is None:
+        return "for now"
+    return f"until {until.astimezone().strftime('%H:%M')} tonight (this computer's time)"
+
+def run_starfront_ignore_roof(what="today", now=None):
+    """--starfront-ignore-roof [today|off]."""
+    now_utc = now or _sf_now()
+    if now_utc.tzinfo is None:
+        now_utc = now_utc.replace(tzinfo=timezone.utc)
+    path = sf_state_path(SF_ROOF_OVERRIDE_FILE)
+    if str(what or "today").lower() == "off":
+        was = sf_roof_override(now_utc)
+        _write_json_file(path, {"until": None, "offAt": _utc_iso(now_utc)})
+        info("The roof check is on again: a pull waits for the roof to be closed."
+             if was else "The roof check was already on: a pull waits for the roof to be closed.")
+        return True
+    local = now_utc.astimezone()
+    midnight = (local + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    until = midnight.astimezone(timezone.utc)
+    _write_json_file(path, {"until": _utc_iso(until), "setAt": _utc_iso(now_utc), "machine": socket.gethostname()})
+    ov = sf_roof_override(now_utc)
+    warn(f"The roof check is OFF for pulls {sf_roof_override_words(ov)}: a pull goes ahead whatever the B"
+         f"{STARFRONT_BUILDING} roof file says, and a roof that opens during a pull does not stop it. The "
+         f"telescope's own files still decide: a frame saved in the last {STARFRONT_ROOF_CLOSED_HOURS:g} "
+         f"hour{'' if STARFRONT_ROOF_CLOSED_HOURS == 1 else 's'} still refuses a pull. It ends by itself at "
+         f"midnight; --starfront-ignore-roof off ends it now.")
+    return True
+
 def sf_pull_guards(now_utc, tz):
     """The pull's guards that need neither the lock nor the listing, each
     re-checked at the start of every pull and each refusing with one plain
@@ -15286,6 +15372,12 @@ def sf_pull_guards(now_utc, tz):
     tun = ensure_tunnel()
     if not tun["up"]:
         return f"the tunnel to Starfront is down: {tun['reason']}.", {}
+    ov = sf_roof_override(now_utc)
+    if ov:
+        warn(f"The roof check is off {sf_roof_override_words(ov)} (--starfront-ignore-roof): this pull does "
+             f"not wait for the roof.")
+        return None, {"status": status, "remembered": remembered, "roofClosedHours": None, "sunAltitude": alt,
+                      "roofOverride": ov["until"]}
     roof = read_roof(now=now_utc)
     need = STARFRONT_ROOF_CLOSED_HOURS
     if roof["state"] == "open":
@@ -15644,7 +15736,7 @@ def sf_pull_watcher(now_utc):
                         "is left alone while it works")
         if t - last["roof"] >= SF_PULL_ROOF_EVERY * scale:
             last["roof"] = t
-            if read_roof(now=now).get("state") == "open":
+            if read_roof(now=now).get("state") == "open" and not sf_roof_override(now):
                 return (f"the B{STARFRONT_BUILDING} roof has opened, and a pull leaves the telescope alone while "
                         f"the roof is open")
         return None
@@ -16482,7 +16574,8 @@ def _sf_pull_locked(name, dry_run, rehash_only, now_utc, tz, facts):
     if copy_facts or reread.get("stats"):
         # the statistics Brett asked to see for every pull: said last, so they
         # are what is on the screen when it ends, and kept (the log, the status file)
-        stats = {"project": proj, "at": _utc_iso(), "importer": VERSION, "copy": copy_facts,
+        stats = {"project": proj, "at": _utc_iso(), "importer": VERSION, "roofOverride": facts.get("roofOverride"),
+                 "copy": copy_facts,
                  "sourceCheck": reread.get("stats"), "alreadyHome": n_home, "setAside": set_aside[0],
                  "maxActive": run.get("maxActive", 0), "workers": workers, "problems": len(problems),
                  "stopped": bool(stopped), "stoppedWhy": stopped or None,
@@ -17132,6 +17225,9 @@ def main():
     p.add_argument("--rehash-only", action="store_true",
                    help="with --starfront-pull: only read the project's files again from the "
                         "telescope and compare (the proof a later clear needs); copies nothing")
+    p.add_argument("--starfront-ignore-roof", nargs="?", const="today", choices=["today", "off"],
+                   help="Starfront: let pulls go ahead whatever the roof file says until midnight on this "
+                        "computer (a frame saved lately still refuses one); 'off' ends it now")
     p.add_argument("--starfront-accept-device", action="store_true",
                    help="Starfront: forget the telescope the importer remembers, so the next scan "
                         "remembers the one it finds (after a replaced or wiped unit)")
@@ -17190,6 +17286,9 @@ def main():
     if args.starfront_watch:
         _starfront_role("--starfront-watch")
         sys.exit(0 if run_starfront_watch().get("ok") else 1)
+    if args.starfront_ignore_roof:
+        _starfront_role("--starfront-ignore-roof")
+        sys.exit(0 if run_starfront_ignore_roof(args.starfront_ignore_roof) else 1)
     if args.starfront_accept_device:
         _starfront_role("--starfront-accept-device")
         sys.exit(0 if run_starfront_accept_device() else 1)

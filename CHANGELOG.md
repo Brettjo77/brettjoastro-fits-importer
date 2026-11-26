@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.10.8 (2026-11-26): the roof share signs in by itself, and "ignore the roof today"
+
+The same afternoon: the first pull of six new projects was refused twice. First the roof share answered "the user name or password is incorrect": Windows had tried Brett's own account, and the guest session had to be opened by hand. Then the roof file still read open after dawn in Texas, with the telescope stopped hours before; Brett wanted to pull before leaving the house, and the way round it was a pretend roof file.
+
+- **The roof share signs in as guest by itself,** as the telescope's share has since 1.10.3: when it refuses this account, the importer opens the guest session and reads the roof again.
+- **`--starfront-ignore-roof`** lets pulls go ahead whatever the roof file says, until midnight on the PC, and then ends by itself; `--starfront-ignore-roof off` ends it at once. While it is on, a pull says so at its start, a roof that opens during a pull does not stop it, and the pull's statistics keep `roofOverride`. The telescope's own files still decide: a frame saved in the last two hours still refuses a pull. Scans and the watch's roof alerts never look at it.
+- Four checks in a new chain SF7.
+
+Mac / Windows: the PC's, as before.
+
+1086 end-to-end checks (853 engine + 233 panel). On Linux here: engine 844 passed, 4 skipped, the five Mac/PC-only lines as before; panel 233 passed.
+
 ## 1.10.7 (2026-11-26): the scan says what changed on the telescope first, and a stack's JPG comes home with it
 
 On 25 Nov the Seestar moved back to its own address, now reserved for it. Brett had deleted M 42, M 45 and the California Nebula in the Seestar app, so the scan found none of the files it knew and refused, with only "this is not the telescope the importer knows" to go on. Brett: "make sure the script is curious and firstly asks what's on it, and then comes back to me with fact, as it's possible I do things directly via the Seestar app."

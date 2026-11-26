@@ -10198,6 +10198,73 @@ check("SF6 the report counts only the frames (a .fit, and a stack's JPG; a sub's
       and _scu["w0"][0] is False and _scu["w1"][0] is True,
       json.dumps(_scu))
 
+# ── Chain SF, 1.10.8: the roof share's guest sign-in; "ignore the roof today" ──
+print("\n── Chain SF, 1.10.8: the roof share signs in as guest by itself; a one-day roof override ──")
+SFR = sfp_env("SFR", darks=0)
+SFR.env.update({"STARFRONT_WORKERS": "2", "ASTRO_TEST_UNBUFFERED": "1"})
+_sfr_subs = [sfp_sub(SFR, "M 31", f"20261105-21{i:02d}00") for i in range(3)]
+for _p in _sfr_subs:
+    os.utime(_p, (_sfdt(2026, 11, 6, 3, 0, tzinfo=_sftz.utc).timestamp(),) * 2)
+sfq_roof(SFR, 15, "Roof Status: CLOSED\n", (2026, 11, 7, 0, 0))            # closed 18 hours before the test's now
+SFR.run("--starfront-scan", extra_env=SFP_DAY_ENV)
+_rg = SFR.run("--starfront-pull", "M 31", "--dry-run", extra_env={**SFP_DAY_ENV, "ASTRO_TEST_SF_ROOF_DENY_ONCE": "1"})
+_rgn = teh.os_calls(SFR.root, "net-use")
+check("SF7 when the roof share refuses this account (Windows error 1326, 'the user name or password is "
+      "incorrect', seen 26 Nov 2026) the guest session is opened by itself for the ROOF share and the roof is "
+      "read again: the dry run passes every guard, and one 'net-use' call names the roof share",
+      lambda: _rg.returncode == 0 and "Dry run: every guard passed" in _rg.stdout
+      and "the roof could not be read" not in _rg.stdout + _rg.stderr
+      and len(_rgn) == 1 and _rgn[0]["share"] == SFR.roof,
+      _rg.stdout + _rg.stderr + json.dumps(_rgn))
+sfq_roof(SFR, 15, "Roof Status: OPEN\n", (2026, 11, 7, 0, 0))
+_ro1 = SFR.run("--starfront-pull", "M 31", "--dry-run", extra_env=SFP_DAY_ENV)
+_ro2 = SFR.run("--starfront-ignore-roof", extra_env=SFP_DAY_ENV)
+_ro_file = json.load(open(os.path.join(SFR.state, "starfront-roof-override.json"), encoding="utf-8"))
+_ro_until = _sfdt.fromisoformat(_ro_file["until"].replace("Z", "+00:00"))
+_ro_now = _sfdt(2026, 11, 7, 18, 0, tzinfo=_sftz.utc)
+_ro3 = sfp_pull(SFR, "M 31")
+_ro3row = json.loads(open(os.path.join(SFR.state, "starfront-pulls.jsonl"), encoding="utf-8").read().strip().splitlines()[-1])
+check("SF7 with the roof open a pull is refused; --starfront-ignore-roof switches the roof check off until "
+      "midnight on this computer (said plainly, a frame saved lately still refuses, 'off' ends it), and the pull "
+      "then goes ahead with the roof open, says so at its start, and keeps the override in its statistics",
+      lambda: _ro1.returncode == 1 and "the B15 roof is open" in _ro1.stderr
+      and _ro2.returncode == 0 and "The roof check is OFF for pulls until" in _ro2.stdout + _ro2.stderr
+      and "a frame saved in the last 2 hours still refuses a pull" in _ro2.stdout + _ro2.stderr
+      and "--starfront-ignore-roof off ends it now" in _ro2.stdout + _ro2.stderr
+      and _ro_now < _ro_until <= _ro_now + _sftd(hours=24)
+      and _ro3["ok"] is True and _ro3["copied"] == 3 and _ro3row.get("roofOverride") == _ro_file["until"],
+      _ro1.stderr + _ro2.stdout + _ro2.stderr + json.dumps(_ro3, default=str)[:900] + json.dumps(_ro3row)[:300])
+sfp_sub(SFR, "M 31", "20261107-110000")
+os.utime(os.path.join(SFR.mw, "M 31_sub", "Light_M 31_30.0s_IRCUT_20261107-110000.fit"),
+         (_sfdt(2026, 11, 7, 17, 30, tzinfo=_sftz.utc).timestamp(),) * 2)              # saved half an hour ago
+_ro4 = SFR.run("--starfront-pull", "M 31", "--dry-run", extra_env=SFP_DAY_ENV)
+os.utime(os.path.join(SFR.mw, "M 31_sub", "Light_M 31_30.0s_IRCUT_20261107-110000.fit"),
+         (_sfdt(2026, 11, 7, 12, 0, tzinfo=_sftz.utc).timestamp(),) * 2)
+_ro5 = SFR.run("--starfront-ignore-roof", "off", extra_env=SFP_DAY_ENV)
+_ro6 = SFR.run("--starfront-pull", "M 31", "--dry-run", extra_env=SFP_DAY_ENV)
+check("SF7 the override never lifts the telescope's own word: with a frame saved 30 minutes ago the pull is still "
+      "refused; 'off' ends the override at once ('The roof check is on again') and the open roof refuses again",
+      lambda: _ro4.returncode == 1 and "saved a frame 30 minutes ago" in _ro4.stderr
+      and _ro5.returncode == 0 and "The roof check is on again" in _ro5.stdout
+      and _ro6.returncode == 1 and "the B15 roof is open" in _ro6.stderr,
+      _ro4.stdout + _ro4.stderr + _ro5.stdout + _ro6.stderr)
+_rw = probe(SFR.env,
+    "now = m.datetime(2026, 11, 7, 18, 0, tzinfo=m.timezone.utc)\n"
+    "m.SF_PULL_ROOF_EVERY = 0\n"
+    "res = {'without': m.sf_pull_watcher(now)()}\n"
+    "m.run_starfront_ignore_roof('today', now=now)\n"
+    "ov = m.sf_roof_override(now)\n"
+    "res['with'] = m.sf_pull_watcher(now)()\n"
+    "u = m._parse_utc(ov['until'])\n"
+    "res['before'] = bool(m.sf_roof_override(u - m.timedelta(seconds=1)))\n"
+    "res['after'] = m.sf_roof_override(u + m.timedelta(seconds=1))\n"
+    "print(json.dumps(res, default=str))\n")
+check("SF7 a pull already running is not stopped by the open roof while the override is on (and is without it); "
+      "the override ends by itself at midnight",
+      lambda: "roof has opened" in str(_rw.get("without")) and _rw.get("with") is None
+      and _rw.get("before") is True and _rw.get("after") is None,
+      json.dumps(_rw))
+
 print("\n── Chain GD: the guards — the note in _verify, lost history, a failed nightly, agents really loaded (1.10.1) ──")
 # 31 Oct 2026: the archive's _verify folder was moved aside by hand. The
 # importer started an empty one without a word; for sixteen days the PC's
