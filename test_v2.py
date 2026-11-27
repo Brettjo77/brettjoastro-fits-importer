@@ -10265,6 +10265,56 @@ check("SF7 a pull already running is not stopped by the open roof while the over
       and _rw.get("before") is True and _rw.get("after") is None,
       json.dumps(_rw))
 
+# ── Chain SF, 1.10.9: the source check can be left for later ──
+print("\n── Chain SF, 1.10.9: the second read of the telescope's files can wait ──")
+# Brett, 27 Nov 2026, watching 1,204 files being read again: "do we have to do this? Is there not a better,
+# more efficient way?" Nothing deletes from the Starfront telescope yet; the clear will need the proof.
+SFL = sfp_env("SFL", darks=0)
+SFL.env.update({"STARFRONT_WORKERS": "2", "ASTRO_TEST_UNBUFFERED": "1"})
+for _i in range(3):
+    os.utime(sfp_sub(SFL, "M 33", f"20261105-21{_i:02d}00"), (_sfdt(2026, 11, 6, 3, 0, tzinfo=_sftz.utc).timestamp(),) * 2)
+for _i in range(2):
+    os.utime(sfp_sub(SFL, "M 81", f"20261105-22{_i:02d}00"), (_sfdt(2026, 11, 6, 3, 0, tzinfo=_sftz.utc).timestamp(),) * 2)
+sfq_roof(SFL, 15, "Roof Status: CLOSED\n", (2026, 11, 7, 0, 0))
+SFL.run("--starfront-scan", extra_env=SFP_DAY_ENV)
+_sl1 = SFL.run("--starfront-pull", "M 33", "--source-check-later", extra_env=SFP_DAY_ENV)
+_sl1rows = [r for r in SFL.ledger()["files"].values() if r.get("camera") == SFP_CAM and r.get("target") == "M 33"]
+_sl1st = sfp_status(SFL)["projects"]["M 33"]
+_sl1log = json.loads(open(os.path.join(SFL.state, "starfront-pulls.jsonl"), encoding="utf-8").read().strip().splitlines()[-1])
+check("SF8 --source-check-later: the pull copies and checks every copy on this computer, reads nothing again from "
+      "the telescope, says so ('Source check left for later … --rehash-only'), the statistics say 'left for "
+      "later', the rows are home but not marked proven, and the project is home ('pulled; source check still to do')",
+      lambda: _sl1.returncode == 0 and "3 files came home" in _sl1.stdout
+      and "Source check left for later (--source-check-later)" in _sl1.stdout and "--rehash-only" in _sl1.stdout
+      and "Reading 3 files again from the telescope" not in _sl1.stdout
+      and "left for later; --rehash-only reads the copies again" in _sl1.stdout
+      and len(_sl1rows) == 3 and not any(r.get("sourceRehashed") for r in _sl1rows)
+      and _sl1st["status"] == "pulled-awaiting-clear" and _sl1st["sourceRehashed"] == 0
+      and _sl1log.get("sourceCheckLater") is True and _sl1log.get("sourceCheck") is None
+      and "M 33 pulled; source check still to do" in _sl1.stdout,
+      _sl1.stdout + _sl1.stderr + json.dumps(_sl1log)[:600])
+_sl2 = SFL.run("--starfront-pull", "M 33", "--rehash-only", extra_env=SFP_DAY_ENV)
+_sl2rows = [r for r in SFL.ledger()["files"].values() if r.get("camera") == SFP_CAM and r.get("target") == "M 33"]
+_sl3 = SFL.run("--starfront-pull", "M 81", "--dry-run", extra_env={**SFP_DAY_ENV, "STARFRONT_SOURCE_CHECK": "later"})
+_sl4 = SFL.run("--starfront-pull", "M 81", extra_env={**SFP_DAY_ENV, "STARFRONT_SOURCE_CHECK": "later"})
+_sl4rows = [r for r in SFL.ledger()["files"].values() if r.get("camera") == SFP_CAM and r.get("target") == "M 81"]
+_sl5 = SFL.run("--starfront-pull", "M 81", extra_env=SFP_DAY_ENV)
+_sl5rows = [r for r in SFL.ledger()["files"].values() if r.get("camera") == SFP_CAM and r.get("target") == "M 81"]
+check("SF8 --rehash-only does the check when wanted (all 3 proven); STARFRONT_SOURCE_CHECK=later in the settings "
+      "does the same as the flag for every pull, and the dry run says the check is left for later; without it a "
+      "later pull of a project already home runs the check it skipped (nothing copied, both rows proven)",
+      lambda: _sl2.returncode == 0 and all(r.get("sourceRehashed") is True for r in _sl2rows)
+      and _sl3.returncode == 0 and "Dry run: every guard passed" in _sl3.stdout
+      and _sl4.returncode == 0 and "Source check left for later (STARFRONT_SOURCE_CHECK is later)" in _sl4.stdout
+      and not any(r.get("sourceRehashed") for r in _sl4rows) and len(_sl4rows) == 2
+      and _sl5.returncode == 0 and "0 files to bring home" in _sl5.stdout
+      and all(r.get("sourceRehashed") is True for r in _sl5rows),
+      _sl2.stdout[-400:] + _sl3.stdout[-500:] + _sl4.stdout[-500:] + _sl5.stdout[-500:] + _sl5.stderr)
+_sl6 = probe({**SFL.env, "STARFRONT_SOURCE_CHECK": "sometimes"},
+    "print(json.dumps({'v': m.STARFRONT_SOURCE_CHECK, 'later': m.sf_source_check_later()}))\n")
+check("SF8 a setting that is neither 'now' nor 'later' keeps the check in the pull (the safe default)",
+      lambda: _sl6.get("v") == "now" and _sl6.get("later") is None, json.dumps(_sl6))
+
 print("\n── Chain GD: the guards — the note in _verify, lost history, a failed nightly, agents really loaded (1.10.1) ──")
 # 31 Oct 2026: the archive's _verify folder was moved aside by hand. The
 # importer started an empty one without a word; for sixteen days the PC's

@@ -56,7 +56,7 @@ from collections import defaultdict, deque
 from datetime import date, datetime, timedelta, timezone
 
 # One version for every platform (1.5.0: the Windows 11 edition joins the Mac).
-VERSION = "1.10.8"
+VERSION = "1.10.9"
 IS_WINDOWS = os.name == "nt"
 IS_MAC = sys.platform == "darwin"
 PLATFORM = "windows" if IS_WINDOWS else ("mac" if IS_MAC else "linux")
@@ -1027,6 +1027,13 @@ STARFRONT_ROOF_CLOSED_HOURS = _env_rule("STARFRONT_ROOF_CLOSED_HOURS", 2, 0, 48)
 # STARFRONT_ROOF_CLOSED_HOURS and the telescope has saved no frame for as long. True brings back
 # the first rule: only in the site's daytime, and a running pull stops when night falls.
 STARFRONT_DAYTIME_ONLY = _env_flag("STARFRONT_DAYTIME_ONLY", False)
+# The second read of the source (1.10.3) doubles a pull's traffic. "later"
+# leaves it out of a pull (1.10.9, Brett, 27 Nov 2026: "is there not a
+# better, more efficient way?"); --rehash-only does it when wanted. Nothing
+# deletes from the Starfront telescope yet, and the clear (phase 3) will need
+# the proof, so it will ask for the check itself.
+STARFRONT_SOURCE_CHECK = _env_choice("STARFRONT_SOURCE_CHECK", "now", ("now", "later"))
+_SF_CHECK_LATER_RUN = False        # --source-check-later: this run only
 STARFRONT_SILENT_MINUTES = _env_rule("STARFRONT_SILENT_MINUTES", 90, 5, 1440)
 STARFRONT_FULL_WARN_NIGHTS = _env_rule("STARFRONT_FULL_WARN_NIGHTS", 5, 1, 365)
 STARFRONT_AUTO_CLEAR = _env_flag("STARFRONT_AUTO_CLEAR", False)                    # Phase 3 only
@@ -15351,6 +15358,15 @@ def run_starfront_ignore_roof(what="today", now=None):
          f"midnight; --starfront-ignore-roof off ends it now.")
     return True
 
+def sf_source_check_later():
+    """Is the second read of the source left out of this run's pulls, and why
+    (the words for it), or None when it runs as part of the pull."""
+    if _SF_CHECK_LATER_RUN:
+        return "--source-check-later"
+    if STARFRONT_SOURCE_CHECK == "later":
+        return "STARFRONT_SOURCE_CHECK is later"
+    return None
+
 def sf_pull_guards(now_utc, tz):
     """The pull's guards that need neither the lock nor the listing, each
     re-checked at the start of every pull and each refusing with one plain
@@ -15935,6 +15951,8 @@ def sf_stats_block(st):
                                             else f"{r.get('proven', 0):,} matched, {r.get('mismatch', 0)} did not")))
         elif r.get("already"):
             rows.append(("Source check", f"already done for {r['already']:,} file{'' if r['already'] == 1 else 's'}; nothing read again"))
+    elif st.get("sourceCheckLater"):
+        rows.append(("Source check", "left for later; --rehash-only reads the copies again from the telescope"))
     drops = (c or {}).get("drops", 0) + (r or {}).get("drops", 0)
     by_drop = bool(st.get("stopped")) and not sf_stop_is_watch(st.get("stoppedWhy"))
     rows.append(("Link drops", "none" if not drops else f"{drops}, " + ("the pull stopped on the last" if by_drop
@@ -16440,10 +16458,12 @@ def _sf_pull_locked(name, dry_run, rehash_only, now_utc, tz, facts):
         log(f"dark library: {dark.get('wouldCopy', 0)} of {dark['files']} file{'' if dark['files'] == 1 else 's'} "
             f"would be copied to {os.path.join(dest_root, 'darklibrary')} ({sf_size(dark['bytes'])})")
         v_copy, v_check = sf_last_speed()
+        later = sf_source_check_later()
         if v_copy and total_bytes:
             log(f"at the last pull's speed ({sf_speed(v_copy)}) the copy would take about "
-                f"{sf_duration(total_bytes / v_copy)}, and the second read of the source about "
-                f"{sf_duration(total_bytes / (v_check or v_copy))} more")
+                f"{sf_duration(total_bytes / v_copy)}"
+                + (f"; the second read of the source is left for later ({later})" if later else
+                   f", and the second read of the source about {sf_duration(total_bytes / (v_check or v_copy))} more"))
         elif total_bytes:
             log("no pull has been timed yet, so there is no estimate of how long this takes; the first pull's "
                 "statistics give one")
@@ -16524,8 +16544,14 @@ def _sf_pull_locked(name, dry_run, rehash_only, now_utc, tz, facts):
             warn(f"The pull stopped: {run['stopped']}.")
         else:
             # ── the second read of the source, then the dark library ──
-            reread = sf_source_rehash(state, plan, dest_root, workers, keep_going=keep_going)
-            state.save_ledger()
+            later = sf_source_check_later()
+            if later:
+                reread["later"] = True
+                info(f"Source check left for later ({later}): every copy was checked on this computer; "
+                     f"to read them again from the telescope, run --starfront-pull \"{proj}\" --rehash-only.")
+            else:
+                reread = sf_source_rehash(state, plan, dest_root, workers, keep_going=keep_going)
+                state.save_ledger()
             if reread["stopped"]:
                 warn(f"The source check stopped: {reread['stopped']}.")
             for rel in reread["mismatch"]:
@@ -16571,12 +16597,12 @@ def _sf_pull_locked(name, dry_run, rehash_only, now_utc, tz, facts):
         state.publish_mirror()
         rebuild_projects_quietly(state)
     stats = None
-    if copy_facts or reread.get("stats"):
+    if copy_facts or reread.get("stats") or reread.get("later"):
         # the statistics Brett asked to see for every pull: said last, so they
         # are what is on the screen when it ends, and kept (the log, the status file)
         stats = {"project": proj, "at": _utc_iso(), "importer": VERSION, "roofOverride": facts.get("roofOverride"),
                  "copy": copy_facts,
-                 "sourceCheck": reread.get("stats"), "alreadyHome": n_home, "setAside": set_aside[0],
+                 "sourceCheck": reread.get("stats"), "sourceCheckLater": bool(reread.get("later")), "alreadyHome": n_home, "setAside": set_aside[0],
                  "maxActive": run.get("maxActive", 0), "workers": workers, "problems": len(problems),
                  "stopped": bool(stopped), "stoppedWhy": stopped or None,
                  "dark": {k: dark.get(k) for k in ("files", "copied", "bytes", "kept", "seconds") if k in dark},
@@ -16712,8 +16738,9 @@ def run_starfront_pull_all(dry_run=False, rehash_only=False, now=None):
         est = ""
         v_copy, v_check = sf_last_speed()
         if v_copy and n_bytes:
-            est = (f"; at the last pull's speed about {sf_duration(n_bytes / v_copy)} to copy and "
-                   f"{sf_duration(n_bytes / (v_check or v_copy))} more for the source check")
+            est = (f"; at the last pull's speed about {sf_duration(n_bytes / v_copy)} to copy"
+                   + ("; the source check is left for later" if sf_source_check_later() else
+                      f" and {sf_duration(n_bytes / (v_check or v_copy))} more for the source check"))
         log(f"  {'Together'.ljust(width)}   {n_files:,} file{'' if n_files == 1 else 's'}, {sf_size(n_bytes)} to bring home{est}")
     elif not rehash_only:
         copies = [(r.get("stats") or {}).get("copy") or {} for _n, r in results]
@@ -17225,6 +17252,9 @@ def main():
     p.add_argument("--rehash-only", action="store_true",
                    help="with --starfront-pull: only read the project's files again from the "
                         "telescope and compare (the proof a later clear needs); copies nothing")
+    p.add_argument("--source-check-later", action="store_true",
+                   help="with --starfront-pull: leave the second read of the telescope's files for later "
+                        "(--rehash-only does it); every copy is still checked on this computer")
     p.add_argument("--starfront-ignore-roof", nargs="?", const="today", choices=["today", "off"],
                    help="Starfront: let pulls go ahead whatever the roof file says until midnight on this "
                         "computer (a frame saved lately still refuses one); 'off' ends it now")
@@ -17295,6 +17325,8 @@ def main():
     if args.starfront_pull is not None:
         # (the pull takes the import lock and loads the ledger under it itself)
         _starfront_role("--starfront-pull")
+        if args.source_check_later:
+            globals()["_SF_CHECK_LATER_RUN"] = True
         if sf_pull_wants_all(args.starfront_pull):
             r = run_starfront_pull_all(dry_run=args.dry_run, rehash_only=args.rehash_only)
         else:

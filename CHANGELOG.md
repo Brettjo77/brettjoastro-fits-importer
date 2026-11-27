@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.10.9 (2026-11-27): the second read of the telescope can wait
+
+Watching M 31's 1,204 files being read again from the telescope after the copy, Brett asked: "do we have to do this? Is there not a better, more efficient way?" The second read proves the telescope's bytes are the copy's, the proof a clear would need; but nothing deletes from the Starfront telescope yet (Brett clears it in the Seestar app after the archive's check), every copy is already checked twice on the PC, and the link is WireGuard, which checks every packet. It doubled every pull's traffic.
+
+- **`STARFRONT_SOURCE_CHECK`** in config.json: `now` (the default, as before) or `later`. **`--source-check-later`** does the same for one pull. With it, a pull copies, checks every copy twice on the PC, ships, and says "Source check left for later"; the statistics say so, and the project reads "pulled; source check still to do".
+- **`--starfront-pull "PROJECT" --rehash-only`** does the check when you want it, as before. A later pull without the setting does the check it skipped.
+- Any other value keeps the check in the pull.
+- Three checks in a new chain SF8.
+
+Mac / Windows: the PC's, as before.
+
+1089 end-to-end checks (856 engine + 233 panel). On Linux here: engine 850 passed, 4 skipped, the two Mac/PC-only owner lines; panel 233 passed.
+
 ## 1.10.8 (2026-11-26): the roof share signs in by itself, and "ignore the roof today"
 
 The same afternoon: the first pull of six new projects was refused twice. First the roof share answered "the user name or password is incorrect": Windows had tried Brett's own account, and the guest session had to be opened by hand. Then the roof file still read open after dawn in Texas, with the telescope stopped hours before; Brett wanted to pull before leaving the house, and the way round it was a pretend roof file.
