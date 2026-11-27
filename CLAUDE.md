@@ -6,6 +6,13 @@ ledger, and only then offers to clear the camera. The owner, Brett, is an
 astrophotographer, not a developer. Explain changes in plain words, give
 commands he can paste, and go one step at a time.
 
+**Visual progress, always (Brett, 27 Nov 2026: "everything you write for me, I need visual progress bars").**
+Anything written for Brett that runs longer than a moment shows a progress bar he can watch: the per cent,
+what it is on, counts, the speed and the time left. In the engine that is the live bar (`sf_live_*`) and
+the once-a-minute lines; in a PowerShell script for the PC, `Write-Progress` (with `-Status` carrying the
+numbers) plus a plain line now and then; in a shell script for the Mac, a one-line `\r` bar. A script
+that only prints at the end is not finished.
+
 ## The project map
 
 This repo is one part of Brett's astrophotography pipeline. The shared map of every project, and of the links between them (receipts, the archive layout, night dates, the app fork), is a Claude Doc:
