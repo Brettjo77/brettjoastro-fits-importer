@@ -56,7 +56,7 @@ from collections import defaultdict, deque
 from datetime import date, datetime, timedelta, timezone
 
 # One version for every platform (1.5.0: the Windows 11 edition joins the Mac).
-VERSION = "1.11.0"
+VERSION = "1.11.1"
 IS_WINDOWS = os.name == "nt"
 IS_MAC = sys.platform == "darwin"
 PLATFORM = "windows" if IS_WINDOWS else ("mac" if IS_MAC else "linux")
@@ -1034,6 +1034,11 @@ STARFRONT_DAYTIME_ONLY = _env_flag("STARFRONT_DAYTIME_ONLY", False)
 # the proof, so it will ask for the check itself.
 STARFRONT_SOURCE_CHECK = _env_choice("STARFRONT_SOURCE_CHECK", "now", ("now", "later"))
 _SF_CHECK_LATER_RUN = False        # --source-check-later: this run only
+# The Starfront page's "Safe to delete" (1.11.1): false (the default, Brett's
+# standing choice of 'later') says Safe once every file is home and read back
+# on the archive, with a note that it was not read a second time from the
+# telescope; true holds Safe back until the second read has matched.
+STARFRONT_SAFE_NEEDS_SOURCE_CHECK = _env_flag("STARFRONT_SAFE_NEEDS_SOURCE_CHECK", False)
 STARFRONT_SILENT_MINUTES = _env_rule("STARFRONT_SILENT_MINUTES", 90, 5, 1440)
 STARFRONT_FULL_WARN_NIGHTS = _env_rule("STARFRONT_FULL_WARN_NIGHTS", 5, 1, 365)
 STARFRONT_AUTO_CLEAR = _env_flag("STARFRONT_AUTO_CLEAR", False)                    # Phase 3 only
@@ -14697,8 +14702,7 @@ def sf_home_words_exact(subs, stacks, sizes, home):
     computer has home. Safe when every sub is home; a stack the Seestar
     re-saved after the pull is said apart."""
     def is_home(rel):
-        h = home.get(rel)
-        return h is not None and int(h) == int(sizes.get(rel, -1))
+        return sf_home_has(home, rel, sizes.get(rel, -1))
     sh = sum(1 for r in subs if is_home(r))
     kh = sum(1 for r in stacks if is_home(r))
     n, k = len(subs), len(stacks)
@@ -14707,20 +14711,34 @@ def sf_home_words_exact(subs, stacks, sizes, home):
         stack_words = (f"; {k - kh} of its {k} stack{'' if k == 1 else 's'} {'was' if k - kh == 1 else 'were'} not "
                        f"(the Seestar's own stacked picture, re-made from the subs)")
     if not n:
-        return (kh == k), ("all of it was home" if kh == k else f"{k - kh} of its {k} stacks were not home")
+        return (kh == k), ("all of it was home" if kh == k else f"{k - kh} of its {k} stacks were not home"), 0
     if sh == n:
-        return True, f"all {n:,} sub{'' if n == 1 else 's'} {'was' if n == 1 else 'were'} home{stack_words}"
+        return True, f"all {n:,} sub{'' if n == 1 else 's'} {'was' if n == 1 else 'were'} home{stack_words}", 0
     if sh == 0:
         return False, (f"none of its {n:,} sub{'' if n == 1 else 's'} had been brought home by the importer "
-                       f"(not kept anywhere unless you copied them by hand){stack_words}")
+                       f"(not kept anywhere unless you copied them by hand){stack_words}"), n
     return False, (f"{n - sh:,} of its {n:,} subs had not been brought home by the importer (not kept anywhere "
-                   f"unless you copied them by hand){stack_words}")
+                   f"unless you copied them by hand){stack_words}"), n - sh
+
+def sf_home_has(home, rel, size, mtime_ns=None):
+    """Is this file of the telescope (its path, size and, when known on both
+    sides, its time) among the Starfront files home here?"""
+    h = home.get(rel) if isinstance(home, dict) else None
+    if h is None:
+        return False
+    h_size, h_mtime = (h[0], h[1] if len(h) > 1 else None) if isinstance(h, (list, tuple)) else (h, None)
+    try:
+        if int(h_size) != int(size):
+            return False
+    except (TypeError, ValueError):
+        return False
+    return mtime_ns is None or h_mtime is None or int(h_mtime) == int(mtime_ns)
 
 def sf_home_index_read():
-    """{path on the telescope: size} of every Starfront file home here, or
-    None before the first ship of 1.11.0 has written it."""
+    """{path on the telescope: [size, mtimeNs]} of every Starfront file home
+    here, or None before the first ship or pull of 1.11 has written it."""
     d = _read_json_file(sf_state_path(SF_HOME_INDEX))
-    return d.get("files") if d.get("schema") == "starfront-home/1" and isinstance(d.get("files"), dict) else None
+    return d.get("files") if d.get("schema") in ("starfront-home/1", "starfront-home/2") and isinstance(d.get("files"), dict) else None
 
 def sf_home_words(rec, fits_listed):
     """(safe, words): what the importer had brought home of a project, from
@@ -14753,20 +14771,22 @@ def sf_telescope_changes(inv_before, files, status_projects, last_at=None, home=
     for name in sorted(before):
         b = before[name]
         if name not in now:
+            lost_n = None
             if home is not None:
-                safe, words = sf_home_words_exact(b["subRels"], b["stackRels"], b["sizes"], home)
+                safe, words, lost_n = sf_home_words_exact(b["subRels"], b["stackRels"], b["sizes"], home)
             else:
                 safe, words = sf_home_words(sp.get(name), b["fits"])
             gone.append({"project": name, "fits": b["fits"], "stackJpgs": b["stackJpgs"],
-                         "gb": round(b["bytes"] / 1e9, 2), "home": safe, "words": words})
+                         "gb": round(b["bytes"] / 1e9, 2), "home": safe, "words": words, "lost": lost_n})
             continue
         lost = b["subRels"] - now[name]["subRels"]
         if lost:
+            lost_n = None
             if home is not None:
-                safe, words = sf_home_words_exact(lost, set(), b["sizes"], home)
+                safe, words, lost_n = sf_home_words_exact(lost, set(), b["sizes"], home)
             else:
                 safe, words = sf_home_words(sp.get(name), b["fits"])
-            thinner.append({"project": name, "goneFits": len(lost), "home": safe, "words": words})
+            thinner.append({"project": name, "goneFits": len(lost), "home": safe, "words": words, "lost": lost_n})
     for name in sorted(now):
         if name not in before:
             n = now[name]
@@ -14984,6 +15004,13 @@ def run_starfront_scan(now=None):
     for name in list(status["projects"]):
         if name not in {p["name"] for p in projects} and isinstance(status["projects"][name], dict):
             status["projects"][name]["gone"] = True
+    # frames deleted on the telescope before they were home: kept on the
+    # project's record, because the changes report is replaced by the next scan (1.11.1)
+    for g in (changes.get("gone") or []) + (changes.get("thinner") or []):
+        if g.get("home") is False and g.get("lost"):
+            rec = status["projects"].setdefault(g["project"], {})
+            was = rec.get("notHomeLoss") if isinstance(rec.get("notHomeLoss"), dict) else {}
+            rec["notHomeLoss"] = {"lost": int(was.get("lost") or 0) + int(g["lost"]), "at": _utc_iso(now_utc)}
     # the daily scan (the watch runs one a night): a scan that worked after
     # the night's roof close or after sunrise is that night's scan, whoever ran it
     owed = sf_daily_owed(now_utc, tz, status)
@@ -15978,7 +16005,7 @@ def sf_stats_tick(stats, drops=0, force=False):
 # written after the pull (or the series) began, so an old one is left alone.
 SF_LIVE_FILE_EVERY = 2.0
 _SF_LIVE_CTX = {"project": None, "index": None, "of": None, "series": False, "startedAt": None,
-                "startedWall": None, "last": 0.0, "stage": None, "listed": 0}
+                "startedWall": None, "last": 0.0, "stage": None, "listed": 0, "doc": None, "beat": False}
 
 def sf_live_file_write(stage=None, stats=None, drops=0, force=False):
     """Write what the running pull is doing (only inside a pull)."""
@@ -15987,6 +16014,12 @@ def sf_live_file_write(stage=None, stats=None, drops=0, force=False):
         return
     now = time.monotonic()
     if not force and now - ctx["last"] < SF_LIVE_FILE_EVERY * _sf_scale():
+        return
+    with _SF_LIVE_LOCK:
+        _sf_live_file_write_locked(ctx, now, stage, stats, drops)
+
+def _sf_live_file_write_locked(ctx, now, stage, stats, drops):
+    if not ctx["project"]:
         return
     ctx["last"] = now
     if stage:
@@ -16004,10 +16037,35 @@ def sf_live_file_write(stage=None, stats=None, drops=0, force=False):
         doc.update({"files": stats["files"], "filesDone": stats["doneFiles"], "bytes": stats["bytes"],
                     "bytesDone": stats["doneBytes"], "rateNow": round(recent or 0), "rateAvg": round(whole or 0),
                     "etaSeconds": round(left / rate) if left > 0 and rate > 0 else (0 if left <= 0 else None)})
+    ctx["doc"] = doc
     try:
         _write_json_file(sf_state_path(SF_LIVE_FILE), doc)
     except OSError as e:
         debug(f"the live file was not written: {e}")
+
+_SF_LIVE_LOCK = threading.RLock()
+SF_LIVE_HEARTBEAT = 15.0                     # a stage that says nothing (the ship) still shows the pull is alive
+SF_LIVE_STALE_SECONDS = 300.0                # a 'running' file not touched for this long reads as ended
+
+def _sf_live_heartbeat():
+    """While a pull runs, keep the live file's `at` fresh through the stages
+    that do not report by themselves (filing into the archive)."""
+    ctx = _SF_LIVE_CTX
+    while True:
+        time.sleep(SF_LIVE_HEARTBEAT)
+        with _SF_LIVE_LOCK:
+            doc = ctx.get("doc")
+            if not ctx["project"] or not isinstance(doc, dict):
+                continue
+            if time.monotonic() - ctx["last"] < SF_LIVE_HEARTBEAT:
+                continue
+            ctx["last"] = time.monotonic()
+            doc = {**doc, "at": _utc_iso()}
+            ctx["doc"] = doc
+            try:
+                _write_json_file(sf_state_path(SF_LIVE_FILE), doc)
+            except OSError:
+                pass
 
 def sf_live_listed(n):
     """Files found so far while the share is listed at a pull's start: kept
@@ -16037,6 +16095,9 @@ def sf_live_begin(project, index=None, of=None):
     if not ctx["series"]:
         ctx["startedAt"], ctx["startedWall"] = _utc_iso(), time.time()
     ctx.update({"project": str(project), "index": index, "of": of, "stage": "starting", "listed": 0})
+    if not ctx.get("beat"):
+        ctx["beat"] = True
+        threading.Thread(target=_sf_live_heartbeat, name="starfront-live", daemon=True).start()
     sf_live_file_write(stage="starting", force=True)
 
 def sf_live_end(ok, words, project=None, final=False):
@@ -16047,12 +16108,13 @@ def sf_live_end(ok, words, project=None, final=False):
     doc = {"running": False, "at": _utc_iso(), "startedAt": ctx["startedAt"],
            "last": {"project": project or ctx["project"], "ok": bool(ok), "words": str(words or ""),
                     "of": ctx["of"], "finishedAt": _utc_iso()}}
-    ctx.update({"project": None, "index": None, "of": None, "series": False, "stage": None, "listed": 0,
-                "startedWall": None})
-    try:
-        _write_json_file(sf_state_path(SF_LIVE_FILE), doc)
-    except OSError as e:
-        debug(f"the live file was not written: {e}")
+    with _SF_LIVE_LOCK:
+        ctx.update({"project": None, "index": None, "of": None, "series": False, "stage": None, "listed": 0,
+                    "startedWall": None, "doc": None})
+        try:
+            _write_json_file(sf_state_path(SF_LIVE_FILE), doc)
+        except OSError as e:
+            debug(f"the live file was not written: {e}")
 
 def sf_live_read():
     """The live file as the panel reads it; a 'running' file whose pull is no
@@ -16060,8 +16122,14 @@ def sf_live_read():
     d = _read_json_file(sf_state_path(SF_LIVE_FILE))
     if not d:
         return {}
-    if d.get("running") and isinstance(d.get("pid"), int) and not pid_alive(d["pid"]):
-        d = {**d, "running": False, "ended": "the pull's window closed or it stopped without saying so"}
+    if d.get("running"):
+        at = _parse_utc(d.get("at"))
+        dead = isinstance(d.get("pid"), int) and not pid_alive(d["pid"])
+        # a pid alone is not proof: after a restart of the PC another program can carry it (1.11.1)
+        old = at is None or (datetime.now(timezone.utc) - at).total_seconds() > SF_LIVE_STALE_SECONDS
+        if dead or old:
+            d = {**d, "running": False, "ended": "The last pull ended without saying how: its window was closed, "
+                                                 "or the PC restarted. Pull again to carry on."}
     return d
 
 def sf_stop_requested():
@@ -17015,6 +17083,7 @@ def _sf_rehash_only(state, plan, proj, dest_root, workers, dry_run, now_utc):
     elif rec.get("status") == "pulled-awaiting-clear":
         rec["status"] = "collecting"                         # a copy was set aside: no longer all home
     sf_status_write(status)
+    sf_archive_tally_quietly(state)          # 1.11.1: the page's counts and the home index, after a check too
     sf_say_source_check(reread, home)
     state.publish_mirror()
     rebuild_projects_quietly(state)
@@ -17228,12 +17297,24 @@ def sf_unit_and_scope(section, contract, units, out_scopes, in_window, unit_rows
 # rows per Seestar project into starfront-status.json (sf_archive_tally), and
 # starfront_page_doc() joins small files only.
 
+def sf_row_blocked(e):
+    """Is this ledger row still held back by a mismatch found when its file
+    was read again from the telescope? The mark is carried onto a copy
+    fetched afresh; it stops counting once that copy has itself been read
+    again from the telescope and matched, and been read back on the archive."""
+    if not e.get("clearBlocked"):
+        return False
+    return not (e.get("verifiedAtImport") and e.get("sourceRehashed") and e.get("sourceSha256") == e.get("sha256")
+                and e.get("archiveVerifiedAt"))
+
 def sf_archive_tally(state, write=True):
     """{project: {home, sourceChecked, shipped, verified, clearBlocked,
-    stackJpgs, display}} from this computer's Starfront ledger rows (.fit
-    files counted; a stack's JPG apart), and, with write, kept per project in
-    the status file as `archive` with the time. Nothing is written when there
-    are no Starfront rows (the Mac)."""
+    stackJpgs, display}} from this computer's Starfront ledger rows: every
+    file the pull brings home counts, a stack's JPG included (1.11.1), and
+    `clearBlocked` counts only the rows a mismatch still holds back. With
+    write, kept per project in the status file as `archive` with the time,
+    beside the home index ({path on the telescope: [size, mtimeNs]} of every
+    file home and not held back). Nothing is written with no Starfront rows."""
     if not getattr(state, "ledger", None):
         return {}
     out, home_index = {}, {}
@@ -17241,8 +17322,9 @@ def sf_archive_tally(state, write=True):
         if not isinstance(e, dict) or e.get("camera") != STARFRONT_CAMERA:
             continue
         rel = str(key).split("|cam=")[0]
-        if e.get("verifiedAtImport") and not e.get("clearBlocked") and isinstance(e.get("size"), int):
-            home_index[rel] = e["size"]
+        blocked = sf_row_blocked(e)
+        if e.get("verifiedAtImport") and not blocked and isinstance(e.get("size"), int):
+            home_index[rel] = [e["size"], e.get("cameraMtimeNs") if isinstance(e.get("cameraMtimeNs"), int) else None]
         parts = rel.split("/")
         if len(parts) < 3 or parts[0] != "MyWorks":
             continue
@@ -17255,7 +17337,6 @@ def sf_archive_tally(state, write=True):
             t["display"] = e["displayName"]
         if e.get("sourceType") == "stack-jpg":
             t["stackJpgs"] += 1
-            continue
         if e.get("verifiedAtImport"):
             t["home"] += 1
         if e.get("sourceRehashed") and e.get("sourceSha256") == e.get("sha256"):
@@ -17264,7 +17345,7 @@ def sf_archive_tally(state, write=True):
             t["shipped"] += 1
         if e.get("archiveVerifiedAt"):
             t["verified"] += 1
-        if e.get("clearBlocked"):
+        if blocked:
             t["clearBlocked"] += 1
     if write and out:
         st = sf_status_read()
@@ -17272,7 +17353,7 @@ def sf_archive_tally(state, write=True):
         for proj, t in out.items():
             st["projects"].setdefault(proj, {})["archive"] = {**t, "at": at}
         sf_status_write(st)
-        _write_json_file(sf_state_path(SF_HOME_INDEX), {"schema": "starfront-home/1", "at": at, "files": home_index})
+        _write_json_file(sf_state_path(SF_HOME_INDEX), {"schema": "starfront-home/2", "at": at, "files": home_index})
     return out
 
 def sf_archive_tally_quietly(state):
@@ -17282,47 +17363,146 @@ def sf_archive_tally_quietly(state):
     except Exception as e:                  # a page's numbers are a courtesy; the ship is the work
         debug(f"the Starfront archive tally was not kept: {e}")
 
-def sf_page_verdict(name, scan_proj, rec, live):
-    """(key, words, action) for one project on the Starfront page. key: pulling,
-    safe, waiting, shipping, more, new, check, stacks, not-pulled, gone;
-    action: "pull" when a Pull button belongs on the row, else None."""
+def sf_on_seestar(inv, home):
+    """{project: {files, bytes, notHome, notHomeBytes}} from the last scan's
+    inventory: the files a pull brings home (every .fit, and a stack's JPG),
+    each looked up by path, size and time in the home index. notHome is None
+    when there is no home index yet. Pure."""
+    stems = {rel.rsplit(".", 1)[0] for rel, e in inv.items()
+             if isinstance(e, dict) and e.get("kind") == "fit" and e.get("part") == "stacks"}
+    out = {}
+    for rel, e in inv.items():
+        if not isinstance(e, dict) or not e.get("project"):
+            continue
+        kind = e.get("kind")
+        if not (kind == "fit" or (kind == "jpg" and e.get("part") == "stacks" and rel.rsplit(".", 1)[0] in stems)):
+            continue
+        t = out.setdefault(e["project"], {"files": 0, "bytes": 0, "notHome": 0 if home is not None else None,
+                                          "notHomeBytes": 0})
+        size = int(e.get("size") or 0)
+        t["files"] += 1
+        t["bytes"] += size
+        if home is not None and not sf_home_has(home, rel, size, e.get("mtimeNs")):
+            t["notHome"] += 1
+            t["notHomeBytes"] += size
+    return out
+
+_SF_ON_CACHE = {"sig": None, "value": None}
+
+def sf_on_seestar_cached():
+    """sf_on_seestar for the files in the state folder, worked out again only
+    when the inventory or the home index has changed (the panel asks often)."""
+    paths = (sf_state_path(SF_INVENTORY_FILE), sf_state_path(SF_HOME_INDEX))
+    sig = []
+    for pth in paths:
+        try:
+            st_ = os.stat(pth)
+            sig.append((st_.st_mtime_ns, st_.st_size))
+        except OSError:
+            sig.append(None)
+    if _SF_ON_CACHE["sig"] == sig and _SF_ON_CACHE["value"] is not None:
+        return _SF_ON_CACHE["value"]
+    inv = _read_json_file(paths[0])
+    inv = inv.get("entries") if inv.get("schema") == SF_INVENTORY_SCHEMA and isinstance(inv.get("entries"), dict) else None
+    home = sf_home_index_read()
+    value = (sf_on_seestar(inv, home) if inv is not None else None, home is not None)
+    _SF_ON_CACHE.update({"sig": sig, "value": value})
+    return value
+
+def sf_scan_fresh(scan_at, now_utc):
+    """May "Safe to delete" rest on this scan? Yes when it is under an hour
+    old, or when the sun has been up at the site at every moment from the
+    scan until now: the telescope cannot have taken a frame since. A scan
+    from before the last night, or from before dawn, is not enough (the
+    Seestar adds to a project night after night; found by review, 28 Nov
+    2026: Safe was being said on yesterday's look at the telescope)."""
+    at = _parse_utc(scan_at)
+    if at is None:
+        return False
+    age = (now_utc - at).total_seconds()
+    if age < 0:
+        return False
+    if age <= 3600:
+        return True
+    if age > 86400:
+        return False
+    t = at
+    while t <= now_utc:
+        if sf_sun_altitude(STARFRONT_LAT, STARFRONT_LON, t) <= 0:
+            return False
+        t += timedelta(minutes=10)
+    return sf_sun_altitude(STARFRONT_LAT, STARFRONT_LON, now_utc) > 0
+
+def sf_page_verdict(name, on, rec, live, ctx=None):
+    """(key, words, action, note) for one project on the Starfront page.
+    `on`: {files, notHome, status} for a project the last scan found, None
+    for one no longer on the telescope. ctx: fresh (may Safe rest on the last
+    scan), mismatchAt (a different device answered), needSource. key: pulling,
+    check, stale, more, not-pulled, shipping, waiting, source, safe, stacks,
+    gone; action: pull, check or scan when that button belongs on the row.
+
+    Safe is said only when every file the last scan saw in the project is
+    home by its path, size and time; every file of the project that is home
+    has been read back on the archive; no mismatch holds a file back; the
+    telescope the importer knows answered; and it cannot have taken a frame
+    since the scan."""
+    ctx = ctx or {}
     rec = rec if isinstance(rec, dict) else {}
     ar = rec.get("archive") if isinstance(rec.get("archive"), dict) else {}
     pulled = rec.get("pulled") if isinstance(rec.get("pulled"), dict) else {}
+    home, shipped, verified = int(ar.get("home") or 0), int(ar.get("shipped") or 0), int(ar.get("verified") or 0)
+    src, blocked = int(ar.get("sourceChecked") or 0), int(ar.get("clearBlocked") or 0)
+    s = lambda n: "" if n == 1 else "s"
     if isinstance(live, dict) and live.get("running") and live.get("project") == name:
-        return "pulling", "Being pulled now", None
-    if int(ar.get("clearBlocked") or 0):
-        n = int(ar["clearBlocked"])
-        return ("check", f"{n} file{'' if n == 1 else 's'} did not match when read again from the telescope: "
-                         f"look before deleting anything", None)
-    home = int(ar.get("home") if ar else (pulled.get("fits") if pulled.get("fits") is not None else pulled.get("files") or 0))
-    if scan_proj is None:
-        if ar and home and int(ar.get("verified") or 0) >= home:
-            return "gone", "No longer on the Seestar · all of it on the archive and checked there", None
-        if ar and home:
-            return "gone", (f"No longer on the Seestar · {int(ar.get('verified') or 0):,} of {home:,} checked on the "
-                            f"archive so far"), None
-        return "gone", "No longer on the Seestar", None
-    status = rec.get("status") or scan_proj.get("status")
-    if status == "pulled-awaiting-clear" and home:
-        if int(ar.get("verified") or 0) >= home:
-            return "safe", "Safe to delete in the Seestar app", None
-        if int(ar.get("shipped") or 0) >= home:
-            return "waiting", "Home and on the archive: waiting for the night check to read it there", None
-        return "shipping", "Home: waiting for the ship to the archive (09:30 and 21:30, or the next pull)", None
-    if int(pulled.get("files") or 0):
-        of, got = int(pulled.get("of") or 0), int(pulled.get("files") or 0)
-        if of and got < of:
-            return "more", f"Pull {of - got:,} more", "pull"
-        return "new", "New frames since the pull", "pull"
-    if status == "stacks-only":
-        return "stacks", "Stacks only: nothing to pull", None
-    return "not-pulled", "Not pulled yet", "pull"
+        return "pulling", "Being pulled now", None, ""
+    if on is None:
+        if not home:
+            return "gone", "No longer on the Seestar · the importer never brought it home", None, ""
+        if verified >= home:
+            return "gone", (f"No longer on the Seestar · the {home:,} file{s(home)} the importer brought home "
+                            f"{'is' if home == 1 else 'are all'} on the archive and read back there"), None, ""
+        return "gone", (f"No longer on the Seestar · {verified:,} of the {home:,} files the importer brought home "
+                        f"are read back on the archive so far"), None, ""
+    if blocked:
+        return ("check", f"{blocked} file{s(blocked)} did not match when read again from the telescope: read the "
+                         f"project again from the telescope before deleting anything", "check", "")
+    if ctx.get("mismatchAt"):
+        return ("stale", "A different device answered at the telescope's address: scan again before deleting "
+                         "anything", "scan", "")
+    not_home, files = on.get("notHome"), int(on.get("files") or 0)
+    stacks_only = on.get("status") == "stacks-only"
+    if not_home is None:
+        if home or int(pulled.get("files") or 0):
+            return "shipping", "Pulled: the file-by-file count shows after the next ship (09:30 and 21:30)", None, ""
+        if stacks_only:
+            return "stacks", "Only the Seestar's own stacked pictures are here: nothing to pull", None, ""
+        return "not-pulled", "Not pulled yet", "pull", ""
+    if not_home > 0:
+        if stacks_only:
+            return ("stacks", "Only the Seestar's own stacked pictures are left, and they are not home (a pull needs "
+                              "saved subs)", None, "")
+        if not_home >= files:
+            return "not-pulled", "Not pulled yet", "pull", ""
+        return "more", f"{not_home:,} file{s(not_home)} not home yet", "pull", ""
+    if not files:
+        return "stacks", "Nothing here to pull", None, ""
+    if shipped < home:
+        return "shipping", "Home: waiting to be filed into the archive (09:30 and 21:30, or the next pull)", None, ""
+    if verified < home:
+        return "waiting", "Home and on the archive: waiting for the night check to read it back there", None, ""
+    if ctx.get("needSource") and src < home:
+        return ("source", "Home and read back on the archive: read it again from the telescope before deleting",
+                "check", "")
+    if not ctx.get("fresh"):
+        return "stale", "Home and read back on the archive. Scan again before deleting", "scan", ""
+    return ("safe", "Safe to delete in the Seestar app", None,
+            "" if src >= home else "not read a second time from the telescope")
 
 def starfront_page_doc(now=None):
     """Everything the panel's Starfront page shows, from small files only:
-    the last scan, the status file (with the archive tallies), the roof and
-    its override, the remembered telescope, the live file, the last pulls."""
+    the last scan and its inventory, the home index, the status file (with
+    the archive tallies), the roof and its override, the remembered
+    telescope, the live file, the last pulls."""
     now_utc = now or _sf_now()
     if now_utc.tzinfo is None:
         now_utc = now_utc.replace(tzinfo=timezone.utc)
@@ -17333,28 +17513,49 @@ def starfront_page_doc(now=None):
     roof_rows = sf_roof_log(limit=1)
     by_scan = {str(p.get("name")): p for p in (scan.get("projects") or []) if isinstance(p, dict) and p.get("name")}
     recs = st.get("projects") if isinstance(st.get("projects"), dict) else {}
+    on_all, have_index = sf_on_seestar_cached()
+    mismatch_at = (st.get("deviceMismatch") or {}).get("at") if isinstance(st.get("deviceMismatch"), dict) else None
+    fresh = sf_scan_fresh(scan.get("scannedAt"), now_utc) if scan else False
+    ctx = {"fresh": fresh, "mismatchAt": mismatch_at, "needSource": STARFRONT_SAFE_NEEDS_SOURCE_CHECK}
     names = list(by_scan) + [n for n, r in recs.items() if n not in by_scan and isinstance(r, dict)
                              and (r.get("pulled") or r.get("archive"))]
     rows = []
     for name in names:
-        sp, rec = by_scan.get(name), recs.get(name) if isinstance(recs.get(name), dict) else {}
-        key, words, action = sf_page_verdict(name, sp, rec, live)
+        sp = by_scan.get(name)
+        rec = recs.get(name) if isinstance(recs.get(name), dict) else {}
         ar = rec.get("archive") if isinstance(rec.get("archive"), dict) else {}
-        pulled = rec.get("pulled") if isinstance(rec.get("pulled"), dict) else {}
+        loss = rec.get("notHomeLoss") if isinstance(rec.get("notHomeLoss"), dict) else {}
+        on = None
+        if sp is not None:
+            t = (on_all or {}).get(name) if on_all is not None else None
+            if t is None:
+                # no inventory row for it: the scan's own counts, and nothing known file by file
+                t = {"files": int(sp.get("subs") or 0) + int(sp.get("stacks") or 0) + int(sp.get("panels") or 0),
+                     "bytes": int(float(sp.get("gb") or 0) * 1e9), "notHome": None, "notHomeBytes": 0}
+            on = {"files": t["files"], "gb": round(t["bytes"] / 1e9, 2), "notHome": t["notHome"],
+                  "notHomeGb": round(t["notHomeBytes"] / 1e9, 2), "status": sp.get("status"),
+                  "subs": int(sp.get("subs") or 0), "hours": sp.get("hours"), "targetHours": sp.get("targetHours"),
+                  "lastNight": sp.get("lastNight"), "nights": len(sp.get("nights") or [])}
+        key, words, action, note = sf_page_verdict(name, on, rec, live, ctx)
         rows.append({
-            "name": name, "display": ar.get("display") or (sp or {}).get("target") or name,
-            "onSeestar": ({"fits": int(sp.get("subs") or 0) + int(sp.get("stacks") or 0) + int(sp.get("panels") or 0),
-                           "subs": int(sp.get("subs") or 0), "gb": sp.get("gb"), "hours": sp.get("hours"),
-                           "targetHours": sp.get("targetHours"), "percent": sp.get("percent"),
-                           "lastNight": sp.get("lastNight"), "nights": len(sp.get("nights") or [])} if sp else None),
-            "home": int(ar.get("home") if ar else (pulled.get("fits") if pulled.get("fits") is not None else pulled.get("files") or 0)),
-            "sourceChecked": int(ar.get("sourceChecked") or rec.get("sourceRehashed") or 0),
+            "name": name, "display": ar.get("display") or (sp or {}).get("target") or name, "onSeestar": on,
+            "home": int(ar.get("home") or 0), "sourceChecked": int(ar.get("sourceChecked") or 0),
             "shipped": int(ar.get("shipped") or 0), "verified": int(ar.get("verified") or 0),
             "archiveAt": ar.get("at"), "pulledAt": rec.get("pulledAt"),
-            "verdict": key, "words": words, "action": action})
-    order = {"pulling": 0, "check": 1, "more": 2, "new": 3, "not-pulled": 4, "shipping": 5, "waiting": 6, "safe": 7,
-             "stacks": 8, "gone": 9}
+            "lost": int(loss.get("lost") or 0), "lostAt": loss.get("at"),
+            "verdict": key, "words": words, "action": action, "note": note})
+    order = {"pulling": 0, "check": 1, "more": 2, "not-pulled": 3, "shipping": 4, "waiting": 5, "source": 6, "stale": 7,
+             "safe": 8, "stacks": 9, "gone": 10}
     rows.sort(key=lambda r: (order.get(r["verdict"], 5), str(r["name"]).lower()))
+    on_rows = [r for r in rows if r["onSeestar"]]
+    summary = {
+        "safe": sum(1 for r in on_rows if r["verdict"] == "safe"),
+        "safeGb": round(sum(r["onSeestar"]["gb"] for r in on_rows if r["verdict"] == "safe"), 1),
+        "todo": sum(1 for r in on_rows if r["verdict"] in ("more", "not-pulled", "pulling", "check")),
+        "todoGb": round(sum((r["onSeestar"]["notHomeGb"] if r["onSeestar"]["notHome"] is not None else r["onSeestar"]["gb"])
+                            for r in on_rows if r["verdict"] in ("more", "not-pulled", "pulling", "check")), 1),
+        "waiting": sum(1 for r in on_rows if r["verdict"] in ("shipping", "waiting", "source", "stale")),
+        "lost": sum(r["lost"] for r in rows)}
     pulls = []
     for r in reversed(sf_pulls_log(limit=10)):
         c = r.get("copy") if isinstance(r.get("copy"), dict) else {}
@@ -17363,6 +17564,7 @@ def starfront_page_doc(now=None):
                       "bytes": c.get("bytes"), "rate": c.get("bytesPerSecond"),
                       "drops": int(c.get("drops") or 0) + int(sc.get("drops") or 0), "problems": r.get("problems"),
                       "stopped": r.get("stopped"), "stoppedWhy": r.get("stoppedWhy"),
+                      "byUser": r.get("stoppedWhy") == SF_STOP_WORDS,
                       "check": ("later" if r.get("sourceCheckLater") else ("done" if sc.get("files") else None)),
                       "rehashOnly": bool(r.get("rehashOnly")), "roofOverride": r.get("roofOverride"),
                       "seconds": r.get("seconds")})
@@ -17374,18 +17576,20 @@ def starfront_page_doc(now=None):
             closed_h = sf_roof_closed_hours(roof, now_utc, tz) if tz else None
         except Exception as e:              # the page shows 'closed' without the hours
             debug(f"roof hours not worked out for the page: {e}")
-    return {"schema": "starfront-page/1", "now": _utc_iso(now_utc), "configured": bool(STARFRONT_SHARE),
+    return {"schema": "starfront-page/2", "now": _utc_iso(now_utc), "configured": bool(STARFRONT_SHARE),
             "camera": STARFRONT_CAMERA, "building": STARFRONT_BUILDING,
-            "scan": {"at": scan.get("scannedAt"), "storage": scan.get("storage"), "changes": scan.get("changes"),
-                     "files": scan.get("files"), "incomplete": scan.get("incomplete")} if scan else None,
+            "scan": {"at": scan.get("scannedAt"), "fresh": fresh, "storage": scan.get("storage"),
+                     "changes": scan.get("changes"), "files": scan.get("files"),
+                     "incomplete": scan.get("incomplete")} if scan else None,
+            "haveIndex": bool(have_index), "summary": summary,
             "tunnel": st.get("tunnel") or {},
             "roof": {"state": roof.get("state"), "at": roof.get("at"), "since": roof.get("since"),
                      "closedHours": round(closed_h, 1) if isinstance(closed_h, (int, float)) else None},
             "override": sf_roof_override(now_utc),
-            "sourceCheck": STARFRONT_SOURCE_CHECK,
+            "sourceCheck": STARFRONT_SOURCE_CHECK, "safeNeedsSource": STARFRONT_SAFE_NEEDS_SOURCE_CHECK,
             "device": sf_device_words(st.get("device")) if sf_device_remembered(st) else None,
             "deviceRememberedAt": (st.get("device") or {}).get("rememberedAt") if isinstance(st.get("device"), dict) else None,
-            "deviceMismatchAt": (st.get("deviceMismatch") or {}).get("at") if isinstance(st.get("deviceMismatch"), dict) else None,
+            "deviceMismatchAt": mismatch_at,
             "darklibrary": st.get("darklibrary"), "live": live, "pulls": pulls, "projects": rows}
 
 def starfront_panel_status():

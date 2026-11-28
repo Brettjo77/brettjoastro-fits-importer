@@ -2770,12 +2770,18 @@ process.stdout.write(JSON.stringify(out));
               "from /api/starfront/page; the small Starfront card links to it",
               'data-tab="starfront"' in _sfp_html and 'id="tab-starfront"' in _sfp_html and "function sfPageHtml(" in _sfp_html
               and "function sfLiveHtml(" in _sfp_html and '"/api/starfront/page"' in _sfp_html and 'id="btnSfOpenPage"' in _sfp_html
-              and '["panel","report","dash","observatory","archive","starfront"]' in _sfp_html, _sfp_html[:200])
+              and '["panel","report","dash","observatory","archive","starfront"]' in _sfp_html
+              and "#tab-starfront{flex:1;min-height:0;overflow-y:auto" in _sfp_html and 'id="sfToast"' in _sfp_html
+              and 'aria-live="polite"' in _sfp_html.split('id="sfToast"')[1][:200] + _sfp_html.split('id="sfToast"')[0][-200:],
+              _sfp_html[:200])
         _sfpd = api("/api/starfront/page", url=URLS)
-        check("SF page: GET /api/starfront/page answers the page's document (schema starfront-page/1, the projects of the last scan, "
-              "whether this panel can start a pull: yes here, in test mode on the 'PC')",
-              _sfpd.get("schema") == "starfront-page/1" and isinstance(_sfpd.get("projects"), list) and _sfpd.get("canPull") is True
-              and "pulls" in _sfpd and "live" in _sfpd, json.dumps(_sfpd)[:900])
+        check("SF page: GET /api/starfront/page answers the page's document (schema starfront-page/2, the projects of the last scan "
+              "each with a verdict in words, the three tiles' counts, whether the scan is fresh, whether this panel can start a pull: "
+              "yes here, in test mode on the 'PC')",
+              _sfpd.get("schema") == "starfront-page/2" and isinstance(_sfpd.get("projects"), list) and _sfpd.get("canPull") is True
+              and "pulls" in _sfpd and "live" in _sfpd and set(_sfpd.get("summary") or {}) >= {"safe", "todo", "waiting", "lost"}
+              and all(r_.get("verdict") and r_.get("words") for r_ in _sfpd["projects"])
+              and (_sfpd.get("scan") is None or isinstance(_sfpd["scan"].get("fresh"), bool)), json.dumps(_sfpd)[:900])
         def _sfp_raw(path, headers=None, body=None, token=True):
             h = {"Content-Type": "application/json", **({"X-Astro-Token": TOKEN["v"]} if token else {}), **(headers or {})}
             req = urllib.request.Request(URLS + path, data=json.dumps(body).encode() if body is not None else None,
@@ -2794,6 +2800,21 @@ process.stdout.write(JSON.stringify(out));
               _sfx[0] in (403, 404) and all(c_ == 403 for c_ in _sfx[1:])
               and not teh.os_calls(envs.root, "starfront-pull") and not os.path.exists(os.path.join(envs.state, "starfront-stop")),
               json.dumps(_sfx))
+        _sf_scanf = os.path.join(envs.state, "starfront-last-scan.json")
+        _sf_scan_was = None
+        if os.path.exists(_sf_scanf):
+            _sf_scan_was = open(_sf_scanf, encoding="utf-8").read()
+            os.rename(_sf_scanf, _sf_scanf + ".aside")
+        _sfp_noscan = api("/api/starfront/pull", {"project": "all"}, url=URLS)
+        _sfp_noscan_calls = len(teh.os_calls(envs.root, "starfront-pull"))
+        if _sf_scan_was is not None:
+            os.rename(_sf_scanf + ".aside", _sf_scanf)
+        else:
+            with open(_sf_scanf, "w", encoding="utf-8") as f:
+                json.dump({"schema": "starfront-scan/1", "at": "2026-11-28T14:05:00+00:00", "projects": [{"name": "M 45"}]}, f)
+        check("SF page: Pull everything with no scan yet is refused in words that say what to press (nothing started)",
+              _sfp_noscan.get("started") is False and "Press Scan now first" in str(_sfp_noscan.get("error")) and _sfp_noscan_calls == 0,
+              json.dumps(_sfp_noscan))
         _sfpa = api("/api/starfront/pull", {"project": "all"}, url=URLS)
         _sfpc = teh.os_calls(envs.root, "starfront-pull")
         _sfpb = api("/api/starfront/pull", {"project": "No Such Thing"}, url=URLS)
@@ -2811,7 +2832,19 @@ process.stdout.write(JSON.stringify(out));
         with open(_sf_live, "w", encoding="utf-8") as f:
             json.dump({"running": True, "pid": os.getpid(), "project": "M 45", "index": 1, "of": 2, "stage": "copying",
                        "files": 10, "filesDone": 4, "bytes": 1000, "bytesDone": 400, "rateNow": 2000000, "rateAvg": 1900000,
-                       "etaSeconds": 300, "drops": 0, "startedAt": "2026-11-28T14:10:00+00:00", "at": "2026-11-28T14:12:00+00:00"}, f)
+                       "etaSeconds": 300, "drops": 0, "startedAt": "2026-11-28T14:10:00+00:00", "at": "2026-11-01T00:00:00+00:00"}, f)
+        _sf_old_state = (api("/api/state", url=URLS).get("starfront") or {}).get("live") or {}
+        _sf_old_pull = api("/api/starfront/pull", {"project": "M 45"}, url=URLS)
+        check("SF page: a live file that still says 'running' but has not been touched for five minutes is a pull that died (the PC "
+              "restarted, its window was closed): the page is told it ended, in words, and Pull works again instead of being refused "
+              "for ever",
+              _sf_old_state.get("running") is False and "ended without saying how" in str(_sf_old_state.get("ended"))
+              and _sf_old_pull.get("started") is True, json.dumps([_sf_old_state, _sf_old_pull])[:700])
+        with open(_sf_live, "w", encoding="utf-8") as f:
+            json.dump({"running": True, "pid": os.getpid(), "project": "M 45", "index": 1, "of": 2, "stage": "copying",
+                       "files": 10, "filesDone": 4, "bytes": 1000, "bytesDone": 400, "rateNow": 2000000, "rateAvg": 1900000,
+                       "etaSeconds": 300, "drops": 0, "startedAt": "2026-11-28T14:10:00+00:00",
+                       "at": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime())}, f)
         _sf_busy = api("/api/starfront/pull", {"project": "all"}, url=URLS)
         _sf_live_state = (api("/api/state", url=URLS).get("starfront") or {}).get("live") or {}
         _sf_stop1 = api("/api/starfront/stop", {}, url=URLS)
@@ -2820,65 +2853,193 @@ process.stdout.write(JSON.stringify(out));
             if os.path.exists(_f):
                 os.remove(_f)
         check("SF page: while a pull runs (its live file, its process alive) /api/state.starfront carries it for the bar, a second "
-              "Pull is refused ('A pull is already running (M 45)'), and Stop writes the flag the pull obeys; with nothing running, "
+              "Pull is refused ('A pull is already running (M 45). Wait for it, or stop it first.'), and Stop writes the flag the pull obeys; with nothing running, "
               "Stop says so and writes nothing",
               _sf_stop0.get("ok") is False and "Nothing is being pulled" in str(_sf_stop0.get("error"))
               and _sf_live_state.get("running") is True and _sf_live_state.get("filesDone") == 4
-              and _sf_busy.get("started") is False and "A pull is already running (M 45)" in str(_sf_busy.get("error"))
+              and _sf_busy.get("started") is False and "A pull is already running (M 45). Wait for it, or stop it first." in str(_sf_busy.get("error"))
               and _sf_stop1.get("ok") is True and _sf_flag,
               json.dumps([_sf_stop0, _sf_busy, _sf_stop1, _sf_live_state])[:900])
         _sfo1 = api("/api/starfront/ignore-roof", {"on": True}, url=URLS)
         _sfo_f1 = json.load(open(os.path.join(envs.state, "starfront-roof-override.json"), encoding="utf-8"))
         _sfo2 = api("/api/starfront/ignore-roof", {"on": False}, url=URLS)
         _sfo_f2 = json.load(open(os.path.join(envs.state, "starfront-roof-override.json"), encoding="utf-8"))
-        check("SF page: 'Ignore the roof today' switches the roof check off until midnight (the engine's own words come back) and "
-              "'Turn it back on' ends it",
-              _sfo1.get("ok") is True and "roof check is OFF" in str(_sfo1.get("words")) and _sfo_f1.get("until")
-              and _sfo2.get("ok") is True and _sfo_f2.get("until") is None,
+        check("SF page: 'Pull even if the roof is open (today only)' switches the roof check off until midnight, in the page's own words "
+              "(no command line; and that a pull is still refused while the telescope is saving frames), and 'Wait for a closed roof "
+              "again' ends it",
+              _sfo1.get("ok") is True and "Pulls no longer wait for the roof, until midnight tonight" in str(_sfo1.get("words"))
+              and "still refused while the telescope has saved a frame" in str(_sfo1.get("words")) and "--starfront" not in str(_sfo1.get("words"))
+              and _sfo_f1.get("until") and _sfo2.get("ok") is True and _sfo2.get("words") == "Pulls wait for a closed roof again."
+              and _sfo_f2.get("until") is None,
               json.dumps([_sfo1, _sfo2, _sfo_f1, _sfo_f2])[:700])
         if _node:
             _sfm = re.search(r"// <sfpage>(.*?)// </sfpage>", _sfp_html, re.S)
-            _sf_fix = {"schema": "starfront-page/1", "camera": "ZWO Seestar S50 Pro (Starfront)", "building": 15, "canPull": True,
-                       "scan": {"at": "2026-11-28T14:05:00+00:00", "storage": {"usedGb": 82.0, "freeGb": 29.5, "totalGb": 111.5, "fullInNights": 3},
-                                "changes": {"known": True, "gone": [{"project": "M 42", "home": False}], "thinner": [], "new": [{"project": "M 81"}]}},
+            _sfg = re.search(r"// <sfglue>(.*?)// </sfglue>", _sfp_html, re.S)
+            _sf_fix = {"schema": "starfront-page/2", "camera": "ZWO Seestar S50 Pro (Starfront)", "building": 15, "canPull": True, "haveIndex": True,
+                       "scan": {"at": "2026-11-28T14:05:00+00:00", "fresh": True,
+                                "storage": {"usedGb": 82.0, "freeGb": 29.5, "totalGb": 111.5, "fullInNights": 3},
+                                "changes": {"known": True, "gone": [{"project": "M 42", "home": False, "lost": 361}],
+                                            "thinner": [{"project": "Helix", "goneFits": 832, "home": True}], "new": [{"project": "M 81"}]}},
+                       "summary": {"safe": 1, "safeGb": 14.0, "todo": 1, "todoGb": 19.2, "waiting": 0, "lost": 2},
                        "tunnel": {"lastOk": "2026-11-28T14:05:00+00:00"}, "roof": {"state": "closed", "closedHours": 3.1, "at": "2026-11-28T14:02:00+00:00"},
                        "override": None, "sourceCheck": "later", "device": "darklibrary of 0 files, 111.5 GB",
                        "live": {"running": False, "at": "2026-11-28T13:00:00+00:00", "last": {"project": "Helix", "ok": True, "words": "pulled and verified"}},
-                       "pulls": [{"at": "2026-11-27T15:40:00+00:00", "project": "M 31_mosaic", "files": 111, "bytes": 1.9e9, "rate": 2.3e6, "drops": 0,
-                                  "problems": 0, "stopped": False, "check": "later"}],
-                       "projects": [{"name": "Helix", "display": "Helix Nebula (NGC 7293)", "onSeestar": {"fits": 838, "gb": 14.0, "hours": 6.9, "targetHours": 20},
-                                     "home": 838, "shipped": 838, "verified": 838, "verdict": "safe", "words": "Safe to delete in the Seestar app", "action": None},
-                                    {"name": "NGC 2244 Satellite Cluster_mosaic", "onSeestar": {"fits": 1154, "gb": 19.2}, "home": 0, "shipped": 0, "verified": 0,
-                                     "verdict": "not-pulled", "words": "Not pulled yet", "action": "pull"},
+                       "pulls": [{"at": "2026-11-27T15:40:00+00:00", "project": "M 31_mosaic", "files": 111, "bytes": 1.9e9, "rate": 2.3e6, "drops": 2,
+                                  "problems": 0, "stopped": False, "check": "later"},
+                                 {"at": "2026-11-27T08:41:00+00:00", "project": "M 31_mosaic", "files": 1093, "bytes": 18.4e9, "rate": 1.9e6, "drops": 42,
+                                  "problems": 112, "stopped": False, "check": "done", "roofOverride": True},
+                                 {"at": "2026-11-26T20:00:00+00:00", "project": "M 44", "stopped": True, "byUser": True}],
+                       "projects": [{"name": "Helix", "display": "Helix Nebula (NGC 7293)",
+                                     "onSeestar": {"files": 838, "gb": 14.0, "notHome": 0, "notHomeGb": 0, "hours": 6.9, "targetHours": 20},
+                                     "home": 838, "shipped": 838, "verified": 838, "verdict": "safe", "words": "Safe to delete in the Seestar app",
+                                     "action": None, "note": "not read a second time from the telescope"},
+                                    {"name": "NGC 2244 Satellite Cluster_mosaic", "onSeestar": {"files": 1154, "gb": 19.2, "notHome": 1154, "notHomeGb": 19.2},
+                                     "home": 0, "shipped": 0, "verified": 0, "verdict": "not-pulled", "words": "Not pulled yet", "action": "pull", "lost": 2},
+                                    {"name": "M 31_mosaic", "onSeestar": {"files": 1205, "gb": 20.3, "notHome": 0, "notHomeGb": 0}, "home": 1205, "shipped": 1205,
+                                     "verified": 1205, "verdict": "check", "words": "1 copy did not match the telescope. Look before deleting anything",
+                                     "action": "check"},
                                     {"name": "<script>", "onSeestar": None, "home": 3, "shipped": 3, "verified": 1, "verdict": "gone", "words": "No longer on the Seestar"}]}
             _sf_live_fix = {"running": True, "project": "M 31_mosaic", "index": 5, "of": 6, "stage": "copying", "files": 1204, "filesDone": 812,
                             "bytes": 20.3e9, "bytesDone": 13.9e9, "rateNow": 2.1e6, "rateAvg": 1.9e6, "etaSeconds": 3300, "drops": 0,
                             "startedAt": "2026-11-28T14:10:00+00:00", "at": "2026-11-28T14:40:00+00:00"}
+            _sf_run_fix = {**_sf_fix, "live": _sf_live_fix}
+            _sf_stale_fix = {**_sf_fix, "scan": {**_sf_fix["scan"], "fresh": False}, "deviceMismatchAt": None,
+                             "summary": {"safe": 0, "todo": 0, "waiting": 1, "lost": 0},
+                             "override": {"until": "2026-11-28T23:59:00+00:00"},
+                             "projects": [{**_sf_fix["projects"][0], "verdict": "stale", "action": "scan",
+                                           "words": "Home and read back on the archive. Scan again before deleting"}]}
+            _sf_glue_js = r"""
+const els={}, calls=[], timers=[];
+function mkEl(id){ if(!els[id]) els[id]={id, style:{}, dataset:{}, hidden:false, textContent:"", _h:"", sets:0, attrs:{}, kids:{},
+  set innerHTML(v){ this._h=v; this.sets++; }, get innerHTML(){ return this._h; },
+  setAttribute(k,v){ this.attrs[k]=v; }, querySelector(q){ return this.kids[q]||null; }, firstElementChild:null}; return els[id]; }
+const $=q=>mkEl(q);
+let NOW=1.8e12; Date.now=()=>NOW;
+const setTimeout=(f,ms)=>{ timers.push(ms); return 1; }, clearTimeout=()=>{};
+let API={}, FAIL=false;
+async function api(path, body){ calls.push([path, body||null]); if(FAIL) throw new Error("down"); return JSON.parse(JSON.stringify(API[path]||{})); }
+async function startOp(path, body){ calls.push([path, body||null]); return {started:true}; }
+"""
+            _sf_glue_drive = r"""
+(async()=>{
+  const out={};
+  const doc=__RUN__, live=doc.live, sf={live, scannedAt:"a"};
+  API["/api/starfront/page"]=doc; API["/api/starfront/pull"]={started:true, words:"Started the pull of every project."};
+  API["/api/starfront/stop"]={ok:true, words:"The pull stops after the files on their way."};
+  $("#tab-starfront").style.display="";
+  // 1. the first tick draws the page once
+  sfTick(sf, {status:"idle"}); await null; await null; await null;
+  const page=$("#sfPage"); out.firstDraw=page.sets;
+  // the live box as the browser would have built it
+  const fill={style:{}}, bar={attrs:{}, setAttribute(k,v){this.attrs[k]=v;}, querySelector(){ return fill; }};
+  const box=$("#sfLiveBox"); box.firstElementChild={dataset:{key:sfLiveParts(live).key}}; box.kids["#sfLiveMeter .sfmeter"]=bar;
+  // 2. sixty seconds of ticks with the numbers moving: the box is never redrawn, only its bar and numbers change
+  for(let i=1;i<=28;i++){ NOW+=1000; sf.live={...live, filesDone:812+i, bytesDone:13.9e9+i*1e8, at:"2026-11-28T14:41:00+00:00"}; sfTick(sf, {status:"idle"}); await null; }
+  out.afterTicks=page.sets; out.nums=$("#sfLiveNums").textContent; out.pct=$("#sfLivePct").textContent; out.fill=fill.style.width; out.now=bar.attrs["aria-valuenow"];
+  // 3. two clicks on Stop before the answer comes back send one request, and the page says it is stopping
+  const b={disabled:false}; const n0=calls.length;
+  const p1=sfAct(b,"stop"), p2=sfAct(b,"stop"); await p1; await p2;
+  out.stopCalls=calls.slice(n0).filter(c=>c[0]==="/api/starfront/stop").length; out.stopBtn=b.disabled; out.toastStop=$("#sfToast").textContent;
+  await loadStarfront(true); out.stoppingShown=page.innerHTML.includes("Stopping after the files on their way") && !page.innerHTML.includes('data-sf="stop"');
+  // 4. a stage change (a new key) redraws
+  const s0=page.sets; NOW+=1000; sf.live={...live, stage:"shipping"}; sfTick(sf, {status:"idle"}); await null; await null; await null; out.redrawOnStage=page.sets>s0;
+  // 5. the panel gone: a click says so instead of nothing
+  FAIL=true; const b2={disabled:false}; await sfAct(b2,"pull-all"); out.toastDown=$("#sfToast").textContent; FAIL=false;
+  // 6. a scan that ends (here: failed) is reported on this page, in the engine's words
+  const b3={disabled:false}; await sfAct(b3,"scan"); out.toastScan=$("#sfToast").textContent;
+  NOW+=1000; sfTick(sf, {status:"idle", lastResult:"old words"}); await null; out.tooSoon=$("#sfToast").textContent;
+  NOW+=3000; sfTick(sf, {status:"idle", lastResult:"The scan did not finish: the tunnel is down."}); await null; await null; out.toastScanEnd=$("#sfToast").textContent;
+  // 7. the tab hidden without Starfront, and nothing fetched while another tab is open
+  $("#tab-starfront").style.display="none"; const c0=calls.length; NOW+=60000; sfTick(sf, {status:"idle"}); await null; out.quietWhenClosed=calls.length===c0;
+  sfTick(null, {}); out.tabHidden=$("#tabBtnStarfront").hidden;
+  console.log(JSON.stringify(out));
+})();
+"""
             _sfn = node_script(_node, (_sfm.group(1) if _sfm else "") + "\nconsole.log(JSON.stringify({page: sfPageHtml(" + json.dumps(_sf_fix)
+                               + "), running: sfPageHtml(" + json.dumps(_sf_run_fix) + "), stale: sfPageHtml(" + json.dumps(_sf_stale_fix)
+                               + "), first: sfPageHtml(" + json.dumps({"schema": "starfront-page/2", "canPull": True, "scan": None, "projects": [], "pulls": [],
+                                                                    "live": {"running": False}, "summary": {}})
+                               + "), wrong: sfPageHtml(" + json.dumps({**_sf_fix, "deviceMismatchAt": "2026-11-28T14:05:00+00:00"})
                                + "), live: sfLiveHtml(" + json.dumps(_sf_live_fix) + ", true, ''), listing: sfLiveHtml({running:true,project:'M 44',stage:'listing',listed:4210}, true, ''),"
+                               + " shipping: sfLiveHtml({running:true,project:'M 44',stage:'shipping'}, true, ''),"
+                               + " ended: sfLiveHtml({running:false,ended:'The pull ended without saying how. Look at the log.'}, true, '', {todo:1,hasScan:true}),"
+                               + " mac: sfLiveHtml({running:false}, false, 'Pulls run on the Windows PC.', {todo:1,hasScan:true}),"
                                + " err: sfPageHtml({error: 'x <b>'})}));\n", timeout=60)
             try:
                 _sfo = json.loads(_sfn.stdout.strip().splitlines()[-1])
             except (ValueError, IndexError):
                 _sfo = {"error": _sfn.stdout[-400:] + _sfn.stderr[-400:]}
             _pg = _sfo.get("page", "")
-            check("SF page: the page draws (in node, the served code): the header with the tunnel, the roof closed 3.1 h, the storage bar "
-                  "and the changes since the last scan; a project safe to delete says so in green with full bars; one not pulled has a "
-                  "Pull button; every project with files home has 'Check against the telescope'; recent pulls; the telescope; names are "
-                  "escaped; nothing reads 'undefined'",
-                  _sfm is not None and "Roof closed 3.1 h" in _pg and "82 of 111.5 GB" in _pg and "full in about 3 nights" in _pg
-                  and "gone: M 42" in _pg and "new: M 81" in _pg and 'sfverdict safe">Safe to delete in the Seestar app' in _pg
+            check("SF page: the page draws (in node, the served code): the header with the tunnel, 'Roof closed for 3.1 h', the storage bar "
+                  "and the changes since the last look in plain words; frames deleted before they came home are said in red, at the top "
+                  "and on the project; three tiles count what is safe, what is not home and what is being checked; a project safe to "
+                  "delete says so with its note; one not pulled has a Pull button; one with a mismatch has no green tick; 'Read again "
+                  "from the telescope' only where files are home; recent pulls say how each ended; names are escaped; no 'undefined', "
+                  "no long dash",
+                  _sfm is not None and "Roof closed for 3.1 h" in _pg and "29.5 GB free of 111.5 GB" in _pg and "full in about 3 nights" in _pg
+                  and "M 42 is no longer there" in _pg and "832 subs gone from Helix" in _pg and "new: M 81" in _pg
+                  and "Deleted from the telescope before they came home: 361 frames of M 42." in _pg
+                  and "2 frames were deleted from the telescope before they came home" in _pg
+                  and "<b>1 safe to delete</b><span>frees 14.0 GB on the Seestar" in _pg and "<b>1 not home yet</b><span>19.2 GB only on the Seestar: do not delete" in _pg
+                  and "<b>0 home, still being checked</b>" in _pg
+                  and 'sfverdict safe">Safe to delete in the Seestar app</span><div class="sub">not read a second time from the telescope' in _pg
                   and 'data-sf="pull" data-p="NGC%202244%20Satellite%20Cluster_mosaic"' in _pg and _pg.count('data-sf="check"') == 2
-                  and "Pull everything" in _pg and "111 files" in _pg and "remembered as darklibrary of 0 files" in _pg
-                  and "&lt;script&gt;" in _pg and "<script>" not in _pg and "undefined" not in _pg and "NaN" not in _pg,
-                  json.dumps(_sfo)[:1500])
+                  and _pg.count("read back ✓") == 1 and '<tr class="v-check">' in _pg
+                  and 'data-sf="pull-all"' in _pg and "Nothing is being pulled" in _pg and "pulled and verified" in _pg
+                  and "111 files · 1.9 GB" in _pg and "2 connection drops" in _pg and "112 files with problems" in _pg and "the roof check was off" in _pg
+                  and "Stopped by you" in _pg and "Clean" in _pg and "second read left for later" in _pg
+                  and "dark library of 0 files" in _pg and "Nothing on this page deletes anything" in _pg
+                  and "&lt;script&gt;" in _pg and "<script>" not in _pg and "undefined" not in _pg and "NaN" not in _pg and "—" not in _pg,
+                  json.dumps(_sfo)[:2500])
+            _rn, _stl = _sfo.get("running", ""), _sfo.get("stale", "")
+            check("SF page: while a pull runs nothing else can be started from the page (no Pull, no 'Read again', Scan greyed) and Stop "
+                  "is there; with an old look at the telescope the page says 'Scan again before deleting anything', the project's own "
+                  "button is Scan now, Scan is the main button and no tile counts it safe; with the roof check off there is a banner "
+                  "and its one button; before the first scan the page says to press Scan now and offers no Pull; a different device at "
+                  "the address is an alert",
+                  _rn.count('data-sf="stop"') == 1 and 'data-sf="pull"' not in _rn and 'data-sf="check"' not in _rn and 'data-sf="pull-all"' not in _rn
+                  and 'data-sf="scan" disabled' in _rn
+                  and "Scan again before deleting anything" in _stl and 'data-sf="scan" class="primary"' in _stl and _stl.count('data-sf="scan"') == 2
+                  and "<b>0 safe to delete</b>" in _stl and 'sfverdict stale"' in _stl
+                  and "Pulls are not waiting for the roof" in _stl and 'data-sf="roof-on"' in _stl and 'data-sf="roof-off"' not in _stl
+                  and 'data-sf="roof-off"' in _pg
+                  and "press Scan now" in _sfo.get("first", "") and 'data-sf="pull-all"' not in _sfo.get("first", "") and "sftiles" not in _sfo.get("first", "")
+                  and 'role="alert">A different device answered' in _sfo.get("wrong", ""),
+                  json.dumps({k_: _sfo.get(k_) for k_ in ("running", "stale", "first")})[:2500])
             _lv = _sfo.get("live", "")
-            check("SF page: the live box while a pull runs: 'Pulling now · M 31_mosaic · project 5 of 6 · copying', a bar at 68%, files, GB, "
-                  "the speeds, about 55 min left, and Stop; while it lists the telescope it counts the files found",
-                  "Pulling now · M 31_mosaic · project 5 of 6 · copying" in _lv and 'aria-valuenow="68"' in _lv and "812 of 1,204 files" in _lv
-                  and "13.90 GB of 20.30 GB" in _lv and "2.1 MB/s now" in _lv and "about 55 min left" in _lv and 'data-sf="stop"' in _lv
-                  and "4,210 files found so far" in _sfo.get("listing", "") and "x &lt;b&gt;" in _sfo.get("err", ""),
+            check("SF page: the live box while a pull runs: 'Pulling now · M 31_mosaic · project 5 of 6', Copying, a bar at 68%, files, GB, "
+                  "the speeds, about 55 min left, connection drops, and 'Stop the pull'; while it lists the telescope, and while it files "
+                  "into the archive, the bar is a moving stripe that claims no per cent; a pull that died says so; on the Mac the box says "
+                  "why there is no button",
+                  "Pulling now · M 31_mosaic · project 5 of 6" in _lv and ">Copying<" in _lv and 'aria-valuenow="68"' in _lv and "812 of 1,204 files" in _lv
+                  and "13.9 GB of 20.3 GB" in _lv and "2.1 MB/s now, 1.9 MB/s average" in _lv and "about 55 min left" in _lv
+                  and "0 connection drops" in _lv and 'data-sf="stop"' in _lv and ">Stop the pull<" in _lv
+                  and "4,210 files found so far" in _sfo.get("listing", "") and "aria-valuenow" not in _sfo.get("listing", "") and " busy" in _sfo.get("listing", "")
+                  and "Filing into the archive on E:" in _sfo.get("shipping", "") and "aria-valuenow" not in _sfo.get("shipping", "")
+                  and "ended without saying how" in _sfo.get("ended", "") and 'data-sf="pull-all"' in _sfo.get("ended", "")
+                  and "Pulls run on the Windows PC." in _sfo.get("mac", "") and "data-sf" not in _sfo.get("mac", "")
+                  and "x &lt;b&gt;" in _sfo.get("err", ""),
                   json.dumps(_sfo)[:1500])
+            _sfgn = node_script(_node, _sf_glue_js + (_sfm.group(1) if _sfm else "") + (_sfg.group(1) if _sfg else "")
+                                + _sf_glue_drive.replace("__RUN__", json.dumps(_sf_run_fix)), timeout=60)
+            try:
+                _sfgo = json.loads(_sfgn.stdout.strip().splitlines()[-1])
+            except (ValueError, IndexError):
+                _sfgo = {"error": _sfgn.stdout[-600:] + _sfgn.stderr[-900:]}
+            check("SF page: the page's own script, driven by a pretend browser (the review of 28 Nov 2026): the page is drawn once and then "
+                  "28 seconds of progress change only the bar and the numbers, never the box with Stop in it (a redraw under the mouse lost "
+                  "the click); two clicks on Stop send one request, the button greys and the page says it is stopping; a new stage redraws; "
+                  "with the importer gone a click says so; a scan's end is reported on this page in the engine's words (not before it can "
+                  "have run); nothing is fetched while another tab is open; the tab hides without Starfront",
+                  _sfg is not None and _sfgo.get("firstDraw") == 1 and _sfgo.get("afterTicks") == 1
+                  and "840 of 1,204 files" in str(_sfgo.get("nums")) and _sfgo.get("pct") == "82%" and _sfgo.get("fill") == "82.3%" and _sfgo.get("now") == 82
+                  and _sfgo.get("stopCalls") == 1 and _sfgo.get("stopBtn") is True and "stops after the files on their way" in str(_sfgo.get("toastStop"))
+                  and _sfgo.get("stoppingShown") is True and _sfgo.get("redrawOnStage") is True
+                  and "The importer did not answer" in str(_sfgo.get("toastDown"))
+                  and "Looking at the telescope now" in str(_sfgo.get("toastScan")) and "Looking at the telescope now" in str(_sfgo.get("tooSoon"))
+                  and _sfgo.get("toastScanEnd") == "The scan did not finish: the tunnel is down."
+                  and _sfgo.get("quietWhenClosed") is True and _sfgo.get("tabHidden") is True,
+                  json.dumps(_sfgo)[:1500])
         else:
             skip("SF page: node is not installed here, so the page's drawing is not checked")
     finally:

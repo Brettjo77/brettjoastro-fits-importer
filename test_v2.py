@@ -10412,48 +10412,160 @@ check("SF9 the ship counts each Starfront project's ledger rows into the status 
 SFQ.run("--starfront-scan", extra_env=SFP_DAY_ENV)
 _q6 = probe(SFQ.env, f"d = m.starfront_page_doc(now={SFP_DAY})\nprint(json.dumps(d, default=str))\n")
 _q6rows = {r["name"]: r for r in _q6.get("projects", [])}
-check("SF9 the page's document joins the small files: M 33 is 'safe' (everything the Seestar holds is home and "
-      "checked on the archive), the others say where they stand; the last pulls come newest first with their "
-      "numbers; the storage, the live file and the remembered telescope are there",
-      lambda: _q6.get("schema") == "starfront-page/1" and _q6rows["M 33"]["verdict"] == "safe"
-      and _q6rows["M 33"]["onSeestar"]["fits"] == 3 and _q6rows["M 33"]["verified"] == 3
-      and _q6rows["M 81"]["verdict"] in ("waiting", "shipping", "safe") and _q6rows["M 101"]["verdict"] in ("waiting", "shipping")
+check("SF9 the page's document joins the small files: M 33 is 'safe' (every file the scan saw is home by path, size "
+      "and time, every copy read back on the archive, the scan fresh); the others say where they stand; the tiles "
+      "count them; the last pulls come newest first; the storage, the live file and the remembered telescope are there",
+      lambda: _q6.get("schema") == "starfront-page/2" and _q6rows["M 33"]["verdict"] == "safe" and _q6rows["M 33"]["note"] == ""
+      and _q6rows["M 33"]["onSeestar"]["files"] == 3 and _q6rows["M 33"]["onSeestar"]["notHome"] == 0
+      and _q6rows["M 33"]["verified"] == 3 and _q6["haveIndex"] is True and _q6["scan"]["fresh"] is True
+      and _q6rows["M 81"]["verdict"] in ("waiting", "shipping") and _q6rows["M 101"]["verdict"] in ("waiting", "shipping")
+      and _q6["summary"]["safe"] == 1 and _q6["summary"]["waiting"] == 2 and _q6["summary"]["todo"] == 0
       and [p["project"] for p in _q6["pulls"]][:1] == ["M 101"] and _q6["pulls"][0]["files"] == 2
       and _q6["scan"]["storage"]["freeGb"] == 34.0 and _q6["live"]["running"] is False and _q6["device"],
       json.dumps(_q6, default=str)[:1800])
+# the review of 28 Nov 2026: Safe must not rest on an old look at the telescope
+_q6b = probe(SFQ.env,
+    "D = lambda **k: m.datetime(2026, 11, 7, 18, 0, tzinfo=m.timezone.utc) + m.timedelta(**k)\n"
+    "row = lambda d: {r['name']: r for r in d['projects']}['M 33']\n"
+    "next_day = m.starfront_page_doc(now=D(hours=20))\n"
+    "f = lambda at, now: m.sf_scan_fresh(m._utc_iso(at), now)\n"
+    "st = m.sf_status_read(); st['deviceMismatch'] = {'at': '2026-11-07T17:00:00+00:00'}; m.sf_status_write(st)\n"
+    "wrong = m.starfront_page_doc(now=D())\n"
+    "st = m.sf_status_read(); st.pop('deviceMismatch'); m.sf_status_write(st)\n"
+    "m.STARFRONT_SAFE_NEEDS_SOURCE_CHECK = True\n"
+    "st = m.sf_status_read(); keep = st['projects']['M 33']['archive']['sourceChecked']; st['projects']['M 33']['archive']['sourceChecked'] = 0; m.sf_status_write(st)\n"
+    "need = m.starfront_page_doc(now=D())\n"
+    "m.STARFRONT_SAFE_NEEDS_SOURCE_CHECK = False\n"
+    "noneed = m.starfront_page_doc(now=D())\n"
+    "st = m.sf_status_read(); st['projects']['M 33']['archive']['sourceChecked'] = keep; m.sf_status_write(st)\n"
+    "print(json.dumps({'nextDay': [row(next_day)['verdict'], row(next_day)['action'], next_day['scan']['fresh'], next_day['summary']['safe']],\n"
+    " 'wrong': [row(wrong)['verdict'], row(wrong)['words']], 'need': [row(need)['verdict'], row(need)['action']],\n"
+    " 'noneed': [row(noneed)['verdict'], row(noneed)['note']],\n"
+    " 'fresh': {'noon+3h': f(D(), D(hours=3)), 'noon+8h': f(D(), D(hours=8)), 'night+30min': f(D(hours=12), D(hours=12, minutes=30)),\n"
+    "           'night+2h': f(D(hours=12), D(hours=14)), 'predawn+3h': f(D(hours=-6), D(hours=-3)), 'ahead': f(D(hours=1), D()),\n"
+    "           'none': m.sf_scan_fresh(None, D()), '2days': f(D(hours=-48), D())}}))\n")
+check("SF9 Safe never rests on an old look at the telescope: the day after (a night at the site since the scan) the "
+      "same project reads 'scan again before deleting' with a Scan button and counts under 'still being checked'; "
+      "a scan is fresh for an hour, or for as long as the sun has been up at the site since it (noon + 3 h yes; "
+      "noon + 8 h, past sunset, no; a scan before dawn, no); a different device at the address means nothing is "
+      "safe; with STARFRONT_SAFE_NEEDS_SOURCE_CHECK the second read is asked for first, without it Safe carries "
+      "the note 'not read a second time from the telescope'",
+      lambda: _q6b["nextDay"] == ["stale", "scan", False, 0]
+      and _q6b["wrong"][0] == "stale" and "different device" in _q6b["wrong"][1]
+      and _q6b["need"] == ["source", "check"] and _q6b["noneed"] == ["safe", "not read a second time from the telescope"]
+      and _q6b["fresh"] == {"noon+3h": True, "noon+8h": False, "night+30min": True, "night+2h": False,
+                            "predawn+3h": False, "ahead": False, "none": False, "2days": False},
+      json.dumps(_q6b))
+# Brett's own case: part of a project deleted in the Seestar app, nothing new: still safe, without a pull
+os.remove(os.path.join(SFQ.mw, "M 33_sub", sorted(os.listdir(os.path.join(SFQ.mw, "M 33_sub")))[0]))
+_q6c_scan = SFQ.run("--starfront-scan", extra_env=SFP_DAY_ENV)
+_q6c = {r["name"]: r for r in probe(SFQ.env, f"print(json.dumps(m.starfront_page_doc(now={SFP_DAY}), default=str))\n")["projects"]}
+os.utime(sfp_sub(SFQ, "M 33", "20261106-210000"), (_sfdt(2026, 11, 7, 3, 0, tzinfo=_sftz.utc).timestamp(),) * 2)
+os.remove(os.path.join(SFQ.mw, "M 81_sub", sorted(os.listdir(os.path.join(SFQ.mw, "M 81_sub")))[0]))
+sfp_sub(SFQ, "M 51", "20261106-220000"); sfp_sub(SFQ, "M 51", "20261106-220100")
+SFQ.run("--starfront-scan", extra_env=SFP_DAY_ENV)
+os.remove(os.path.join(SFQ.mw, "M 51_sub", sorted(os.listdir(os.path.join(SFQ.mw, "M 51_sub")))[0]))
+_q6d_scan = SFQ.run("--starfront-scan", extra_env=SFP_DAY_ENV)
+_q6d_doc = probe(SFQ.env, f"print(json.dumps(m.starfront_page_doc(now={SFP_DAY}), default=str))\n")
+_q6d = {r["name"]: r for r in _q6d_doc["projects"]}
+check("SF9 files are compared one by one, never count with count: after one of M 33's three subs is deleted in the "
+      "Seestar app and nothing new has come, it is still safe (2 of 2 on the Seestar are home; the scan says 'all 1 "
+      "sub was home') and needs no pull; when a new sub then lands it reads '1 file not home yet' with a Pull "
+      "button, although 3 files are home in all and only 3 are on the Seestar",
+      lambda: _q6c["M 33"]["verdict"] == "safe" and _q6c["M 33"]["onSeestar"]["files"] == 2 and _q6c["M 33"]["home"] == 3
+      and "all 1 sub was home" in _q6c_scan.stdout
+      and _q6d["M 33"]["verdict"] == "more" and _q6d["M 33"]["words"] == "1 file not home yet" and _q6d["M 33"]["action"] == "pull"
+      and _q6d["M 33"]["onSeestar"]["files"] == 3 and _q6d["M 33"]["onSeestar"]["notHome"] == 1 and _q6d["M 33"]["home"] == 3,
+      json.dumps([_q6c.get("M 33"), _q6d.get("M 33")]) + _q6c_scan.stdout[:600])
+check("SF9 a sub deleted from the telescope before it came home is kept on the project's record (the scan's own "
+      "report is replaced by the next scan): M 51, never pulled, lost 1 frame; the page carries it on the row and "
+      "in the summary, and the scan said so as a warning",
+      lambda: _q6d["M 51"]["lost"] == 1 and _q6d["M 51"]["verdict"] == "not-pulled" and _q6d_doc["summary"]["lost"] == 1
+      and "none of its 1 sub had been brought home" in _q6d_scan.stdout + _q6d_scan.stderr
+      and sfp_status(SFQ)["projects"]["M 51"]["notHomeLoss"]["lost"] == 1,
+      json.dumps(_q6d.get("M 51")) + _q6d_scan.stdout[:500] + _q6d_scan.stderr[:300])
 _q7 = probe(SFQ.env,
-    "V = lambda *a: list(m.sf_page_verdict(*a))\n"
-    "sp = {'status': 'collecting', 'subs': 10}\n"
+    "V = lambda *a, **k: list(m.sf_page_verdict(*a, **k))\n"
+    "on = lambda nh, files=10, status='collecting': {'files': files, 'notHome': nh, 'status': status}\n"
+    "A = lambda **k: {'archive': {'home': 10, 'shipped': 10, 'verified': 10, 'sourceChecked': 10, **k}}\n"
+    "F = {'fresh': True}\n"
     "print(json.dumps({\n"
-    " 'pulling': V('A', sp, {}, {'running': True, 'project': 'A'}),\n"
-    " 'notpulled': V('A', sp, {}, {}),\n"
-    " 'more': V('A', sp, {'pulled': {'files': 7, 'of': 10}}, {}),\n"
-    " 'new': V('A', sp, {'pulled': {'files': 10, 'of': 10}}, {}),\n"
-    " 'shipping': V('A', sp, {'status': 'pulled-awaiting-clear', 'pulled': {'files': 10, 'of': 10, 'fits': 10}}, {}),\n"
-    " 'waiting': V('A', sp, {'status': 'pulled-awaiting-clear', 'archive': {'home': 10, 'shipped': 10, 'verified': 9}}, {}),\n"
-    " 'safe': V('A', sp, {'status': 'pulled-awaiting-clear', 'archive': {'home': 10, 'shipped': 10, 'verified': 10}}, {}),\n"
-    " 'check': V('A', sp, {'status': 'pulled-awaiting-clear', 'archive': {'home': 10, 'verified': 10, 'clearBlocked': 1}}, {}),\n"
-    " 'gone': V('A', None, {'archive': {'home': 10, 'verified': 10}}, {}),\n"
-    " 'stacks': V('A', {'status': 'stacks-only'}, {}, {})}))\n")
-check("SF9 every verdict in words: being pulled; not pulled (a Pull button); pull 3 more; new frames since the "
-      "pull; home but not yet shipped; on the archive and waiting for the night check; safe to delete in the "
-      "Seestar app only when every file is checked there; a mismatch says look first, never safe; a project "
-      "gone from the Seestar says whether all of it is checked on the archive; stacks only",
-      lambda: _q7["pulling"][0] == "pulling" and _q7["notpulled"] == ["not-pulled", "Not pulled yet", "pull"]
-      and _q7["more"][:2] == ["more", "Pull 3 more"] and _q7["more"][2] == "pull" and _q7["new"][0] == "new"
+    " 'pulling': V('A', on(3), A(), {'running': True, 'project': 'A'}, F),\n"
+    " 'notpulled': V('A', on(10), {}, {}, F),\n"
+    " 'more': V('A', on(3), A(home=7, shipped=7, verified=7), {}, F),\n"
+    " 'more1': V('A', on(1), A(), {}, F),\n"
+    " 'noindex': V('A', on(None), {'pulled': {'files': 10}}, {}, F),\n"
+    " 'shipping': V('A', on(0), A(shipped=4, verified=0), {}, F),\n"
+    " 'waiting': V('A', on(0), A(verified=9), {}, F),\n"
+    " 'safe': V('A', on(0), A(), {}, F),\n"
+    " 'safeNote': V('A', on(0), A(sourceChecked=0), {}, F),\n"
+    " 'stale': V('A', on(0), A(), {}, {'fresh': False}),\n"
+    " 'check': V('A', on(0), A(clearBlocked=1), {}, F),\n"
+    " 'gone': V('A', None, A(), {}, F), 'gonePart': V('A', None, A(verified=4), {}, F), 'goneNever': V('A', None, {}, {}, F),\n"
+    " 'stacksHome': V('A', on(0, 2, 'stacks-only'), A(home=12, shipped=12, verified=12), {}, F),\n"
+    " 'stacksNot': V('A', on(2, 2, 'stacks-only'), A(), {}, F),\n"
+    " 'blocked': [m.sf_row_blocked({'clearBlocked': True, 'verifiedAtImport': True}),\n"
+    "             m.sf_row_blocked({'clearBlocked': True, 'verifiedAtImport': True, 'sourceRehashed': True, 'sourceSha256': 'a', 'sha256': 'a', 'archiveVerifiedAt': 'x'}),\n"
+    "             m.sf_row_blocked({'verifiedAtImport': True})],\n"
+    " 'on': m.sf_on_seestar({'MyWorks/A_sub/a.fit': {'size': 5, 'mtimeNs': 1, 'project': 'A', 'part': 'subs', 'kind': 'fit'},\n"
+    "        'MyWorks/A_sub/a.jpg': {'size': 1, 'project': 'A', 'part': 'subs', 'kind': 'jpg'},\n"
+    "        'MyWorks/A/Stacked_2_A.fit': {'size': 9, 'mtimeNs': 2, 'project': 'A', 'part': 'stacks', 'kind': 'fit'},\n"
+    "        'MyWorks/A/Stacked_2_A.jpg': {'size': 3, 'mtimeNs': 3, 'project': 'A', 'part': 'stacks', 'kind': 'jpg'},\n"
+    "        'MyWorks/A/Stacked_2_A_thn.jpg': {'size': 1, 'project': 'A', 'part': 'stacks', 'kind': 'thn'},\n"
+    "        'MyWorks/A/lone.jpg': {'size': 1, 'project': 'A', 'part': 'stacks', 'kind': 'jpg'}},\n"
+    "       {'MyWorks/A_sub/a.fit': [5, 1], 'MyWorks/A/Stacked_2_A.fit': [9, 7]}),\n"
+    " 'has': [m.sf_home_has({'x': [5, 1]}, 'x', 5, 1), m.sf_home_has({'x': [5, 1]}, 'x', 5, 2), m.sf_home_has({'x': [5, None]}, 'x', 5, 2),\n"
+    "         m.sf_home_has({'x': 5}, 'x', 5, 2), m.sf_home_has({'x': [5, 1]}, 'x', 6, 1), m.sf_home_has({}, 'x', 5)]}))\n")
+check("SF9 every verdict in words: being pulled; not pulled (Pull); 3 files not home yet (Pull); pulled but not yet "
+      "counted file by file; home but not yet filed; on the archive and waiting for the night check; safe only "
+      "when every file is home and read back; the same with the note when the second read was left out; scan "
+      "again when the look is old; a mismatch says look first (and stops counting once the copy fetched afresh "
+      "has been proven and read back); a project gone from the Seestar says how much of what came home is read "
+      "back, or that it never came home; stacks only. The files counted on the Seestar are every .fit and a "
+      "stack's own JPG (never a sub's JPG, a thumbnail or a lone picture), each by path, size and time: a stack "
+      "re-saved since (another time) is not home",
+      lambda: _q7["pulling"][0] == "pulling" and _q7["notpulled"][:3] == ["not-pulled", "Not pulled yet", "pull"]
+      and _q7["more"][:3] == ["more", "3 files not home yet", "pull"] and _q7["more1"][1] == "1 file not home yet"
+      and _q7["noindex"][0] == "shipping" and "file-by-file count" in _q7["noindex"][1]
       and _q7["shipping"][0] == "shipping" and _q7["waiting"][0] == "waiting"
-      and _q7["safe"] == ["safe", "Safe to delete in the Seestar app", None] and _q7["check"][0] == "check"
-      and "look before deleting" in _q7["check"][1] and _q7["gone"][0] == "gone" and "all of it on the archive" in _q7["gone"][1]
-      and _q7["stacks"][0] == "stacks",
+      and _q7["safe"] == ["safe", "Safe to delete in the Seestar app", None, ""]
+      and _q7["safeNote"][0] == "safe" and _q7["safeNote"][3] == "not read a second time from the telescope"
+      and _q7["stale"][:3] == ["stale", "Home and read back on the archive. Scan again before deleting", "scan"]
+      and _q7["check"][0] == "check" and _q7["check"][2] == "check" and "before deleting anything" in _q7["check"][1]
+      and _q7["gone"][0] == "gone" and "the 10 files the importer brought home are all on the archive" in _q7["gone"][1]
+      and "4 of the 10 files" in _q7["gonePart"][1] and "never brought it home" in _q7["goneNever"][1]
+      and _q7["stacksHome"][0] == "safe" and _q7["stacksNot"][0] == "stacks"
+      and _q7["blocked"] == [True, False, False]
+      and _q7["on"] == {"A": {"files": 3, "bytes": 17, "notHome": 2, "notHomeBytes": 12}}
+      and _q7["has"] == [True, False, True, True, False, False],
       json.dumps(_q7))
 _q8 = probe({**SFQ.env}, "print(json.dumps(m.starfront_panel_status().get('live')))\n")
-check("SF9 the panel's Starfront status carries the live file (read every second), and a 'running' file whose "
-      "pull is no longer alive reads as not running",
+_q8b = probe(SFQ.env, "p = m.sf_state_path(m.SF_LIVE_FILE)\nres = {}\n"
+                      "m._write_json_file(p, {'running': True, 'pid': 999999, 'project': 'X', 'at': m._utc_iso()})\n"
+                      "res['dead'] = m.sf_live_read()\n"
+                      "m._write_json_file(p, {'running': True, 'pid': os.getpid(), 'project': 'X', 'at': m._utc_iso()})\n"
+                      "res['alive'] = m.sf_live_read()['running']\n"
+                      "m._write_json_file(p, {'running': True, 'pid': os.getpid(), 'project': 'X', 'at': '2026-11-01T00:00:00+00:00'})\n"
+                      "res['old'] = m.sf_live_read()\n"
+                      "m._write_json_file(p, {'running': False, 'at': m._utc_iso(), 'last': {'ok': True}})\n"
+                      "print(json.dumps(res))\n")
+check("SF9 the panel's Starfront status carries the live file (read every second); a 'running' file reads as ended, "
+      "in words, when its pull is no longer alive, and also when it has not been touched for five minutes whatever "
+      "its process number says (after a restart of the PC another program can carry that number)",
       lambda: isinstance(_q8, dict) and _q8.get("running") is False
-      and probe(SFQ.env, "import json as j\np = m.sf_state_path(m.SF_LIVE_FILE)\n"
-                         "m._write_json_file(p, {'running': True, 'pid': 999999, 'project': 'X'})\n"
-                         "print(j.dumps(m.sf_live_read()))\n").get("running") is False,
-      json.dumps(_q8))
+      and _q8b["dead"]["running"] is False and "ended without saying how" in _q8b["dead"]["ended"]
+      and _q8b["alive"] is True and _q8b["old"]["running"] is False,
+      json.dumps([_q8, _q8b])[:900])
+_q9_index = os.path.join(SFQ.state, "starfront-home-index.json")
+os.rename(_q9_index, _q9_index + ".was")
+_q9 = SFQ.run("--starfront-pull", "M 101", "--rehash-only", extra_env=SFP_DAY_ENV)
+_q9i = json.load(open(_q9_index, encoding="utf-8")) if os.path.exists(_q9_index) else {}
+check("SF9 the second read on its own (--rehash-only, the page's 'Read again from the telescope') also counts the "
+      "files for the page and writes the home index (schema starfront-home/2: each file's size and time)",
+      lambda: _q9.returncode == 0 and _q9i.get("schema") == "starfront-home/2"
+      and all(isinstance(v, list) and len(v) == 2 and isinstance(v[0], int) for v in _q9i["files"].values())
+      and any(k.startswith("MyWorks/M 101_sub/") for k in _q9i["files"]),
+      _q9.stdout[-500:] + _q9.stderr + json.dumps(_q9i)[:400])
 
 print("\n── Chain GD: the guards — the note in _verify, lost history, a failed nightly, agents really loaded (1.10.1) ──")
 # 31 Oct 2026: the archive's _verify folder was moved aside by hand. The

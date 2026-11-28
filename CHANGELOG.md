@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.11.1 (2026-11-28): the Starfront page, after its review
+
+Before installing the page Brett asked for it to be checked: "make sure this thing works, is accurate and looks great". Three reviews (does it work, is it right, how does it look) used the page against pretend telescopes and found real faults. All fixed here.
+
+- **"Safe to delete" is now only said when it is true today.** It needs every file the last look saw on the Seestar to be home (matched one by one: path, size and the camera's time, never one count against another), every copy read back on the archive, no copy that failed its check, your own telescope at the address, and a look that is still fresh: under an hour old, or taken in the site's daylight with the sun up ever since. After a night the page says "Scan again before deleting" with the button to do it. In 1.11.0 a project read Safe on yesterday's scan while last night's frames sat only on the telescope.
+- **Deleting part of a project in the Seestar app no longer confuses it.** What is left is compared with what is home, so a thinned project is still safe and needs no pull, and one new sub reads "1 file not home yet".
+- **Frames deleted before they came home stay said**, on the project and at the top of the page, until you have seen them (1.11.0 lost the warning at the next scan).
+- **The second read on its own** ("Read again from the telescope", `--rehash-only`) now updates the page's counts; a night's stack JPG counts as a file to bring home; one bad copy no longer blocks a project for ever once its fresh copy is proven.
+- **`STARFRONT_SAFE_NEEDS_SOURCE_CHECK`** in config.json (default false): true makes Safe wait for the second read from the telescope as well. Without it, Safe says under it "not read a second time from the telescope".
+- **The page scrolls** (on a wide screen 1.11.0 cut it off at the window's edge with no way down).
+- **Stop and Pull everything always take the click.** The live box was redrawn every second, under the mouse; now only its bar and numbers change. A second click while the first is on its way does nothing; while a pull runs the other buttons are put away.
+- **A pull that died no longer reads as running for ever.** The live file is touched every 15 seconds; one not touched for five minutes is a pull that ended, and the page says so.
+- **Every button answers where you can see it** (a message at the bottom of the window), and a scan started here reports its result here, a failed one too.
+- **Looks:** colour blocks for each project's state (green safe, amber wait, red not home), three tiles that count them, bars you can see, text that passes contrast in light and dark, a moving stripe while a stage has no count, one main button at a time, and a layout that stacks on a narrow window. Plain words: "connection drops", "read back", "Pull even if the roof is open (today only)".
+- Pull everything with no scan yet says to press Scan now.
+- Chain SF9 is now 12 checks; the panel's Starfront page block is 12, one of them driving the page's own script with a pretend browser for 28 seconds of a pull.
+
+Known, not in this release: when a copy that failed the check against the telescope had already been filed on the archive, the fresh copy fetched afterwards is not filed (nothing on the archive is ever overwritten). The project stays "look first", never Safe.
+
+Mac / Windows: the PC's page, as before; the same code on both.
+
+1113 end-to-end checks (868 engine + 245 panel). On Linux here: engine 862 passed, 4 skipped, the two Mac/PC-only owner lines; panel 245 passed.
+
 ## 1.11.0 (2026-11-28): the Starfront page
 
 Brett: "does the FITS importer web page give me indication as to what's going on?", then "can we plan and agree what a sixth page could look like dedicated to Starfront, the data on the Seestar, what's pulled, what's not?" Planned and agreed first; he chose buttons from the start.

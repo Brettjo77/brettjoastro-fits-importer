@@ -1028,13 +1028,16 @@ def starfront_start_pull(project, rehash_only=False):
     if (isinstance(live, dict) and live.get("running")) or _starfront_child_alive():
         what = live.get("project") if isinstance(live, dict) else None
         return {"started": False, "error": "A pull is already running" + (f" ({what})" if what else "")
-                + ". Wait for it, or press Stop."}
+                + ". Wait for it, or stop it first."}
     name = str(project or "").strip()
     if not name or len(name) > 200:
         return {"started": False, "error": "no project named"}
-    if name.lower() != "all":
-        scan = eng._read_json_file(eng.sf_state_path(eng.SF_LAST_SCAN_FILE))
-        names = {str(p.get("name")) for p in (scan.get("projects") or []) if isinstance(p, dict)}
+    scan = eng._read_json_file(eng.sf_state_path(eng.SF_LAST_SCAN_FILE))
+    names = {str(p.get("name")) for p in (scan.get("projects") or []) if isinstance(p, dict)}
+    if name.lower() == "all" and "all" not in {n.lower() for n in names}:
+        if not names:
+            return {"started": False, "error": "There is no scan to take the projects from yet. Press Scan now first."}
+    else:
         recs = (eng.sf_status_read().get("projects") or {})
         if name not in names and name not in recs:
             return {"started": False, "error": f"The last scan doesn't know a project called {name}. Scan first."}
@@ -1103,7 +1106,9 @@ def starfront_ignore_roof(on):
             eng.run_starfront_ignore_roof("today" if on else "off")
     except Exception as e:
         return {"ok": False, "error": f"The roof setting could not be changed: {e}"}
-    words = " ".join(l.strip(" ▸⚠✓") for l in buf.getvalue().splitlines() if l.strip())
+    # the page's own words (the engine's name a command line Brett does not use here)
+    words = ("Pulls no longer wait for the roof, until midnight tonight. A pull is still refused while the telescope "
+             "has saved a frame in the last two hours." if on else "Pulls wait for a closed roof again.")
     return {"ok": True, "words": words}
 
 
@@ -2156,37 +2161,80 @@ details.ad-sec[open]>summary::before{content:"▾ "}
 #log .lsp{height:7px}
 .result{font-size:12.5px;color:var(--ink2);margin-top:10px;min-height:18px}
 .result.sfwarn{color:var(--serious)} .sfnote{font-size:11.5px;color:var(--muted)}
-/* 1.11.0: the Starfront page */
+/* 1.11.0: the Starfront page (1.11.1: after three reviews: it scrolls, verdicts are colour blocks, rows stack when narrow) */
 .linkish{background:none;border:0;color:var(--accent);padding:0 4px;cursor:pointer;font:inherit;font-size:12.5px}
+@media(min-width:1001px){ #tab-starfront{flex:1;min-height:0;overflow-y:auto;padding:0 4px 12px} }
 .sfpage{display:flex;flex-direction:column;gap:14px;max-width:1180px;margin:0 auto}
 .sfpage .card{padding:16px 18px}
-.sfmuted{color:var(--muted)} .sfgood{color:var(--good)} .sfwarnc{color:var(--warning)} .sfbad{color:var(--serious)}
+.sfmuted{color:var(--muted)}
+.sfgood{color:color-mix(in srgb,var(--good) 75%,var(--ink))} .sfwarnc{color:color-mix(in srgb,var(--warning) 75%,var(--ink))}
+.sfbad{color:color-mix(in srgb,var(--serious) 80%,var(--ink))}
 .sfhead{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
 .sfhead h2{margin:0;font-size:18px}
 .sfrow{display:flex;gap:8px 16px;flex-wrap:wrap;align-items:center;margin-top:8px;font-size:13.5px}
 .sfdot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:baseline;background:var(--muted)}
 .sfdot.ok{background:var(--good)} .sfdot.warn{background:var(--warning)} .sfdot.bad{background:var(--serious)}
-.sfmeter{position:relative;height:12px;border-radius:6px;background:var(--surface2);border:1px solid var(--line);overflow:hidden;min-width:120px;flex:1}
+.sfbanner{margin-top:10px;padding:10px 12px;border-radius:10px;font-size:13.5px;font-weight:600;color:var(--ink);display:flex;gap:8px 14px;flex-wrap:wrap;align-items:center;
+  border-left:6px solid var(--warning);background:color-mix(in srgb,var(--warning) 16%,var(--surface))}
+.sfbanner.bad{border-left-color:#b3261e;background:color-mix(in srgb,#b3261e 14%,var(--surface))}
+.sfmeter{position:relative;height:12px;border-radius:6px;background:color-mix(in srgb,var(--ink) 10%,transparent);overflow:hidden;min-width:120px;flex:1}
 .sfmeter>i{position:absolute;left:0;top:0;bottom:0;background:var(--accent);border-radius:6px}
 .sfmeter.big{height:18px;border-radius:9px} .sfmeter.big>i{border-radius:9px}
 .sfmeter.good>i{background:var(--good)} .sfmeter.warn>i{background:var(--warning)}
+.sfmeter.busy>i{width:100%!important;background-image:repeating-linear-gradient(45deg,transparent 0 10px,rgba(255,255,255,.28) 10px 20px);background-size:28px 28px;animation:sfstripe 1s linear infinite}
+@keyframes sfstripe{from{background-position:0 0}to{background-position:28px 0}}
+@media (prefers-reduced-motion:reduce){ .sfmeter.busy>i{animation:none} }
+.sflive.on{border:2px solid var(--accent);background:color-mix(in srgb,var(--accent) 6%,var(--surface))}
+.sflive.on .sfmeter.big{height:22px;border-radius:11px}
+.sflive .sfpct{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;min-width:3.2ch;text-align:right}
 .sflive .sfnums{font-variant-numeric:tabular-nums;font-size:13.5px;margin-top:6px}
+button[data-sf="stop"]{border-color:var(--serious);color:color-mix(in srgb,var(--serious) 80%,var(--ink));font-weight:600}
+button[data-sf="roof-off"],button.sflink{background:none;border:0;padding:2px 0;color:var(--accent);text-decoration:underline;text-underline-offset:2px;font-size:12.5px;cursor:pointer}
+button[data-sf="roof-off"]{color:var(--muted)}
+.sftiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.sftile{border-radius:12px;padding:12px 14px;color:var(--ink);border-left:6px solid var(--muted);background:color-mix(in srgb,var(--muted) 10%,var(--surface))}
+.sftile b{display:block;font-size:22px;line-height:1.15;font-variant-numeric:tabular-nums}
+.sftile span{font-size:12.5px;color:var(--ink2)}
+.sftile.safe{background:#0a7a0a;border-left-color:#0a7a0a;color:#fff} .sftile.safe span{color:#fff}
+.sftile.todo{background:color-mix(in srgb,var(--accent) 12%,var(--surface));border-left-color:var(--accent)}
+.sftile.wait{background:color-mix(in srgb,var(--warning) 16%,var(--surface));border-left-color:var(--warning)}
+.sftile.lost{background:color-mix(in srgb,#b3261e 14%,var(--surface));border-left-color:#b3261e}
 .sftable{width:100%;border-collapse:collapse;font-size:13.5px}
 .sftable th{text-align:left;font-size:11px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding:6px 8px;border-bottom:1px solid var(--line)}
-.sftable td{padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+.sftable td{padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
 .sftable td.n{font-variant-numeric:tabular-nums;white-space:nowrap}
-.sftable .sub{font-size:11.5px;color:var(--muted)}
-.sfverdict{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:650;border:1px solid var(--line2)}
-.sfverdict.safe{color:var(--good);border-color:var(--good)} .sfverdict.check{color:var(--serious);border-color:var(--serious)}
-.sfverdict.waiting,.sfverdict.shipping{color:var(--warning);border-color:var(--warning)}
-.sfverdict.pulling,.sfverdict.more,.sfverdict.new,.sfverdict.not-pulled{color:var(--accent);border-color:var(--accent)}
-.sfmini{display:flex;flex-direction:column;gap:3px;margin-top:4px;max-width:170px}
-.sfmini .sfmeter{height:6px;min-width:0}
-.sfacts{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.sftable td:first-child{overflow-wrap:anywhere;min-width:160px}
+.sftable .sub{font-size:11.5px;color:var(--muted);white-space:normal}
+.sftable tr.v-safe td{background:color-mix(in srgb,var(--good) 7%,transparent)}
+.sfverdict{display:block;max-width:38ch;padding:7px 10px;border-radius:8px;border:0;border-left:4px solid var(--muted);font-size:13px;font-weight:650;line-height:1.35;color:var(--ink);background:color-mix(in srgb,var(--muted) 12%,var(--surface))}
+.sfverdict.safe{background:#0a7a0a;border-left-color:#0a7a0a;color:#fff}
+.sfverdict.check{background:#b3261e;border-left-color:#b3261e;color:#fff}
+.sfverdict.waiting,.sfverdict.shipping,.sfverdict.stale,.sfverdict.source{background:color-mix(in srgb,var(--warning) 16%,var(--surface));border-left-color:var(--warning)}
+.sfverdict.pulling,.sfverdict.more,.sfverdict.not-pulled{background:color-mix(in srgb,var(--accent) 12%,var(--surface));border-left-color:var(--accent)}
+.sfmini{margin-top:4px;max-width:170px}
+.sfmini .sfmeter{flex:none;height:6px;min-width:0;background:color-mix(in srgb,var(--ink) 14%,transparent)}
+.sfacts{display:flex;gap:6px 12px;flex-wrap:wrap;align-items:center;margin-top:6px}
 .sfacts button,.sfhead button,.sflive button{font-size:12.5px}
-.sfmsg{font-size:13px;min-height:1em}
 .sfwide{overflow-x:auto}
-@media (max-width:700px){ .sftable .hide-narrow{display:none} }
+#sfToast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:50;max-width:min(680px,calc(100vw - 32px));padding:11px 16px;border-radius:12px;
+  background:var(--ink);color:var(--surface);font-size:13.5px;font-weight:550;box-shadow:0 6px 24px rgba(0,0,0,.28)}
+#sfToast:empty{display:none}
+@media (max-width:900px){
+  .sftiles{grid-template-columns:1fr}
+  .sfwide{overflow:visible}
+  .sfproj thead{position:absolute;left:-9999px}
+  .sfproj,.sfproj tbody{display:block}
+  .sfproj tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 12px;padding:14px 0;border-bottom:1px solid var(--line)}
+  .sfproj td{display:block;padding:0;border:0;min-width:0}
+  .sfproj td.n{white-space:normal}
+  .sfproj td:first-child{grid-column:1/-1}
+  .sfproj td:last-child{grid-column:1/-1;grid-row:2}
+  .sfproj td[data-l]::before{content:attr(data-l);display:block;font-size:10.5px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-bottom:2px}
+  .sfproj tr.v-safe{background:color-mix(in srgb,var(--good) 7%,transparent);margin:0 -10px;padding:14px 10px;border-radius:10px}
+  .sfproj tr.v-safe td{background:none}
+  .sfverdict{max-width:none}
+}
+@media (max-width:700px){ .tabs{display:flex;overflow-x:auto;max-width:100%} .tabs button{flex:none;white-space:nowrap} .sfpulls .hide-narrow{display:none} }
 #sfScanned{font-weight:500;letter-spacing:.02em;text-transform:none;color:var(--muted)}
 /* ── question ── */
 .q{border:1px solid color-mix(in srgb, var(--warning) 55%, transparent);
@@ -2389,6 +2437,7 @@ button.linkbtn:disabled{opacity:.5;cursor:default}
 </div>
 <div id="tab-starfront" style="display:none">
   <div id="sfPage" class="sfpage"><p class="sfmuted">Reading the Starfront records…</p></div>
+  <div id="sfToast" role="status" aria-live="polite"></div>
 </div>
 <div id="tab-archive" style="display:none">
   <div class="ad-cols">
@@ -3224,7 +3273,7 @@ async function tick(){
     renderQuestion(s.question);
     renderDone(s.lastDone);
     renderStarfront(s.starfront,busy);
-    sfTick(s.starfront);
+    sfTick(s.starfront, s);
     // progress lines REPLACE the last entry, so compare content, not length
     const logSig=s.log.length+"|"+(s.log[s.log.length-1]||"");
     if(logSig!==lastLogSig){ lastLogSig=logSig; renderLog(s.log); }
@@ -3248,144 +3297,215 @@ $("#btnSfScan").onclick=()=>startOp("/api/starfront/scan",{});
 const SF_MON=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"], SF_DOW=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
 function sfWhen(iso){ if(!iso) return "?"; const s=String(iso); const t=Date.parse(s.slice(0,10)+"T12:00:00Z"); const d=isNaN(t)?null:new Date(t); const day=d?SF_DOW[d.getUTCDay()]+" "+d.getUTCDate()+" "+SF_MON[d.getUTCMonth()]:s.slice(0,10); return day+(s.length>=16&&s[10]==="T"?" "+s.slice(11,16):""); }
 function sfAge(h){ h=+h||0; if(h<1) return Math.max(1,Math.round(h*60))+" min"; if(h<36) return Math.round(h)+" h"; const d=Math.round(h/24); return d+" day"+(d===1?"":"s"); }
-// the Starfront page (1.11.0): pure functions, no DOM; test_app runs them in node
+// the Starfront page (1.11.0; 1.11.1 after three reviews): pure functions, no DOM; test_app runs them in node
 // <sfpage>
 const SFP_DOW=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"], SFP_MON=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 function sfpEsc(v){ return String(v==null?"":v).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
 function sfpN(n){ return (n==null||isNaN(+n))?"?":Math.round(+n).toLocaleString("en-GB"); }
-function sfpGB(b){ if(b==null||isNaN(+b)) return "?"; b=+b; return b>=1e9?(b/1e9).toFixed(2)+" GB":(b>=1e6?(b/1e6).toFixed(1)+" MB":Math.round(b/1e3)+" KB"); }
+function sfpS(n){ return (+n===1)?"":"s"; }
+function sfpGb(g){ if(g==null||isNaN(+g)) return "?"; g=+g; return g>=1?g.toFixed(1)+" GB":Math.round(g*1000)+" MB"; }
+function sfpGB(b){ return (b==null||isNaN(+b))?"?":sfpGb(+b/1e9); }
 function sfpRate(bps){ if(!bps) return "?"; bps=+bps; return bps>=1e6?(bps/1e6).toFixed(1)+" MB/s":Math.round(bps/1e3)+" KB/s"; }
 function sfpDur(sec){ if(sec==null||isNaN(+sec)) return "?"; sec=Math.round(+sec); if(sec<60) return sec+" s"; const m=Math.round(sec/60); if(m<60) return m+" min"; const h=Math.floor(m/60); return h+" h "+(m%60)+" min"; }
 function sfpWhen(iso){ if(!iso) return "?"; const d=new Date(iso); if(isNaN(d)) return sfpEsc(String(iso).slice(0,16)); return SFP_DOW[d.getDay()]+" "+d.getDate()+" "+SFP_MON[d.getMonth()]+" "+String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0"); }
+function sfpDay(ymd){ const t=Date.parse(String(ymd||"").slice(0,10)+"T12:00:00Z"); if(isNaN(t)) return sfpEsc(ymd||"?"); const d=new Date(t); return SFP_DOW[d.getUTCDay()]+" "+d.getUTCDate()+" "+SFP_MON[d.getUTCMonth()]; }
 function sfpPct(a,b){ a=+a||0; b=+b||0; return b>0?Math.max(0,Math.min(100,100*a/b)):0; }
-function sfpMeter(pct,cls){ return `<div class="sfmeter ${cls||""}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><i style="width:${pct.toFixed(1)}%"></i></div>`; }
-const SFP_STAGE={starting:"starting",listing:"listing the telescope's files",copying:"copying",checking:"reading the files again from the telescope",shipping:"filing into the archive"};
-function sfLiveHtml(live, canPull, pullWhy){
+function sfpMeter(pct,cls,label,text){ const busy=/\bbusy\b/.test(cls||""); return `<div class="sfmeter ${cls||""}" role="progressbar" aria-label="${sfpEsc(label||"progress")}" aria-valuemin="0" aria-valuemax="100"${busy?"":` aria-valuenow="${Math.round(pct)}"`}${text?` aria-valuetext="${sfpEsc(text)}"`:""}><i style="width:${pct.toFixed(1)}%"></i></div>`; }
+// what the live box says for a running pull: {key, pct, busy, pctText, stage, nums}
+function sfLiveParts(live){
   live=live||{};
+  const series=live.of?` · project ${sfpN(live.index)} of ${sfpN(live.of)}`:"";
+  const key=[live.running?1:0,live.project,live.stage,live.index,live.of].join("|");
+  let pct=0,busy=false,stage="Working",nums="";
+  if(live.stage==="listing"){ busy=true; stage="Listing the telescope's files"; nums=`${sfpN(live.listed||0)} file${sfpS(live.listed||0)} found so far`; }
+  else if(live.stage==="shipping"){ busy=true; pct=100; stage="Copied. Filing into the archive on E:"; nums="This part has no count: it ends by itself."; }
+  else if(live.stage==="copying"||live.stage==="checking"){
+    pct=live.bytes?sfpPct(live.bytesDone,live.bytes):sfpPct(live.filesDone,live.files);
+    stage=live.stage==="copying"?"Copying":"Reading the files again from the telescope";
+    const left=(live.etaSeconds==null)?"time left not known yet":(+live.etaSeconds<=5?"nearly done":`about ${sfpDur(live.etaSeconds)} left`);
+    const d=live.drops||0;
+    nums=`${sfpN(live.filesDone)} of ${sfpN(live.files)} files · ${sfpGB(live.bytesDone)} of ${sfpGB(live.bytes)} · ${sfpRate(live.rateNow)} now, ${sfpRate(live.rateAvg)} average · ${left} · ${sfpN(d)} connection drop${sfpS(d)}`;
+  }
+  else { busy=true; stage="Starting"; nums="Checking the roof, the tunnel and the telescope."; }
+  return {key,pct,busy,pctText:busy?"":Math.round(pct)+"%",stage,nums,title:`Pulling now · ${live.project||"?"}${series}`};
+}
+function sfLiveHtml(live, canPull, pullWhy, opts){
+  live=live||{}; opts=opts||{};
   if(!live.running){
     const last=live.last||null;
-    const lastLine=last?`<div class="sfrow sfmuted">Last pull ${sfpEsc(last.project?("of "+last.project):"")} ended ${sfpWhen(live.at)}: <span class="${last.ok?"sfgood":"sfwarnc"}">${sfpEsc(last.words||(last.ok?"done":"stopped"))}</span></div>`:(live.ended?`<div class="sfrow sfwarnc">${sfpEsc(live.ended)}</div>`:"");
-    return `<div class="card sflive"><div class="sfhead"><h2>Nothing is being pulled</h2>`
-      +(canPull?`<button type="button" data-sf="pull-all" title="Pull every project of the last scan, the smallest first; the roof and the telescope are checked first">Pull everything</button>`:`<span class="sfmuted">${sfpEsc(pullWhy||"")}</span>`)
-      +`</div>${lastLine}<div class="sfrow sfmuted">Automatic pulls run at 15:30 and 18:30 if the PC has the 'Astro Starfront pull' task.</div></div>`;
+    const lastLine=last?`<div class="sfrow sfmuted">The last pull ${sfpEsc(last.project?("("+last.project+") "):"")}ended ${sfpWhen(live.at)}: <span class="${last.ok?"sfgood":"sfwarnc"}">${sfpEsc(last.words||(last.ok?"done":"stopped"))}</span></div>`:(live.ended?`<div class="sfrow sfwarnc">${sfpEsc(live.ended)}</div>`:"");
+    let right="";
+    if(!canPull) right=`<span class="sfmuted">${sfpEsc(pullWhy||"")}</span>`;
+    else if(opts.todo>0) right=`<button type="button" class="primary" data-sf="pull-all" title="Pull every project of the last scan, the smallest first. The roof and the telescope are checked first. Nothing on the telescope is changed.">Pull everything</button>`;
+    else if(opts.hasScan) right=`<span class="sfmuted">Everything the last scan saw is home.</span>`;
+    return `<div class="card sflive" data-key="idle"><div class="sfhead"><h2>Nothing is being pulled</h2>${right}</div>${lastLine}</div>`;
   }
-  const pct=live.bytes?sfpPct(live.bytesDone,live.bytes):(live.files?sfpPct(live.filesDone,live.files):0);
-  const series=live.of?` · project ${sfpN(live.index)} of ${sfpN(live.of)}`:"";
-  const stage=SFP_STAGE[live.stage]||sfpEsc(live.stage||"working");
-  let nums="";
-  if(live.stage==="listing") nums=`${sfpN(live.listed||0)} files found so far`;
-  else if(live.files!=null) nums=`${Math.round(pct)}% · ${sfpN(live.filesDone)} of ${sfpN(live.files)} files · ${sfpGB(live.bytesDone)} of ${sfpGB(live.bytes)} · ${sfpRate(live.rateNow)} now, ${sfpRate(live.rateAvg)} average · `+(live.etaSeconds!=null?`about ${sfpDur(live.etaSeconds)} left`:"time left not known yet")+` · ${sfpN(live.drops||0)} link drop${(live.drops||0)===1?"":"s"}`;
-  else nums="working…";
-  return `<div class="card sflive"><div class="sfhead"><h2>Pulling now · ${sfpEsc(live.project||"?")}${series} · ${stage}</h2>`
-    +`<button type="button" data-sf="stop" title="Stop after the files on their way; everything that came home is kept, and pulling again carries on">Stop</button></div>`
-    +`<div class="sfrow">${sfpMeter(live.stage==="listing"?0:pct,"big")}</div><div class="sfnums">${nums}</div>`
-    +`<div class="sfrow sfmuted">Started ${sfpWhen(live.startedAt)} · updated ${sfpWhen(live.at)}</div></div>`;
+  const p=sfLiveParts(live);
+  return `<div class="card sflive on" data-key="${sfpEsc(p.key)}"><div class="sfhead"><h2>${sfpEsc(p.title)}</h2>`
+    +(opts.stopping?`<span class="sfwarnc">Stopping after the files on their way…</span>`:`<button type="button" data-sf="stop" title="Stops after the files on their way. Everything that came home is kept, and pulling again carries on from there.">Stop the pull</button>`)+`</div>`
+    +`<div class="sfrow"><span id="sfLiveStage">${sfpEsc(p.stage)}</span></div>`
+    +`<div class="sfrow"><span id="sfLiveMeter" style="display:flex;flex:1">${sfpMeter(p.pct,"big"+(p.busy?" busy":""),"The pull of "+(live.project||"the project"),p.busy?p.stage:p.pctText)}</span><span class="sfpct" id="sfLivePct">${p.pctText}</span></div>`
+    +`<div class="sfnums" id="sfLiveNums">${sfpEsc(p.nums)}</div>`
+    +`<div class="sfrow sfmuted">Started ${sfpWhen(live.startedAt)} · <span id="sfLiveUpd">updated ${sfpWhen(live.at)}</span></div></div>`;
 }
-function sfPageHtml(doc){
-  doc=doc||{};
+function sfPageHtml(doc, opts){
+  doc=doc||{}; opts=opts||{};
   if(doc.error) return `<div class="card"><p class="sfbad">${sfpEsc(doc.error)}</p></div>`;
-  const scan=doc.scan||{}, st=scan.storage||{}, roof=doc.roof||{}, tun=doc.tunnel||{}, ov=doc.override||null;
-  const roofCls=roof.state==="closed"?"ok":(roof.state==="open"?"warn":"bad");
-  const roofWords=roof.state?("Roof "+sfpEsc(roof.state)+(roof.closedHours!=null?" "+roof.closedHours+" h":"")+(roof.at?" (read "+sfpWhen(roof.at)+")":"")):"Roof not read yet";
-  const usedPct=st.totalGb?sfpPct(st.usedGb,st.totalGb):0;
-  const ch=scan.changes||{};
-  let chWords="";
+  const scan=doc.scan||null, st=(scan&&scan.storage)||{}, roof=doc.roof||{}, tun=doc.tunnel||{}, ov=doc.override||null, sum=doc.summary||{};
+  const running=!!(doc.live&&doc.live.running);
+  const roofCls=roof.state==="closed"?"ok":(roof.state==="open"?"warn":"");
+  const roofWords=roof.state?("Roof "+sfpEsc(roof.state)+(roof.closedHours!=null?" for "+roof.closedHours+" h":"")+(roof.at?" (read "+sfpWhen(roof.at)+")":"")):"Roof not read yet";
+  const usedPct=st.totalGb?sfpPct(st.usedGb,st.totalGb):0, full=usedPct>=85;
+  const ch=(scan&&scan.changes)||{};
+  const bits=[], lostBits=[];
   if(ch.known){
-    const bits=[];
-    (ch.gone||[]).forEach(g=>bits.push(`${g.home?"":"⚠ "}gone: ${sfpEsc(g.project)}`));
-    (ch.thinner||[]).forEach(t=>bits.push(`${t.home?"":"⚠ "}${sfpN(t.goneFits)} subs gone from ${sfpEsc(t.project)}`));
+    (ch.gone||[]).forEach(g=>{ bits.push(`${sfpEsc(g.project)} is no longer there`); if(g.home===false&&g.lost) lostBits.push(`${sfpN(g.lost)} frame${sfpS(g.lost)} of ${sfpEsc(g.project)}`); });
+    (ch.thinner||[]).forEach(t=>{ bits.push(`${sfpN(t.goneFits)} sub${sfpS(t.goneFits)} gone from ${sfpEsc(t.project)}`); if(t.home===false&&t.lost) lostBits.push(`${sfpN(t.lost)} frame${sfpS(t.lost)} of ${sfpEsc(t.project)}`); });
     (ch.new||[]).forEach(n=>bits.push(`new: ${sfpEsc(n.project)}`));
-    chWords=bits.length?bits.join(" · "):"nothing deleted, nothing new";
   }
-  let h=`<div class="card"><div class="sfhead"><h2>Starfront · ${sfpEsc((doc.camera||"Seestar").replace("ZWO ",""))}, Texas (building ${sfpEsc(doc.building||"?")})</h2>`
-    +`<span><button type="button" data-sf="scan" title="List the Seestar over the tunnel, read only">Scan now</button></span></div>`
-    +`<div class="sfrow"><span><span class="sfdot ${tun.lastOk?"ok":"bad"}"></span>Tunnel ${tun.lastOk?"last up "+sfpWhen(tun.lastOk):"not seen up yet"}</span>`
+  const scanPrimary=!scan||!scan.fresh;
+  let h=`<div class="card"><div class="sfhead"><h2>${sfpEsc((doc.camera||"The Seestar").replace("ZWO ","").replace(" (Starfront)",""))} in Texas · building ${sfpEsc(doc.building||"?")}</h2>`
+    +`<span><button type="button" data-sf="scan"${scanPrimary?' class="primary"':""}${running?" disabled":""} title="Look at what is on the Seestar now, over the tunnel. Read only: nothing on the telescope is changed.">Scan now</button></span></div>`;
+  if(doc.deviceMismatchAt) h+=`<div class="sfbanner bad" role="alert">A different device answered at the telescope's address (${sfpWhen(doc.deviceMismatchAt)}). Nothing is called safe to delete until a scan finds your telescope again.</div>`;
+  if(ov) h+=`<div class="sfbanner" role="status">Pulls are not waiting for the roof, until ${sfpWhen(ov.until)}. <button type="button" data-sf="roof-on">Wait for a closed roof again</button></div>`;
+  h+=`<div class="sfrow"><span><span class="sfdot ${tun.lastOk?"ok":""}"></span>Tunnel ${tun.lastOk?"last up "+sfpWhen(tun.lastOk):"not seen up yet"}</span>`
     +`<span><span class="sfdot ${roofCls}"></span>${roofWords}</span>`
-    +(ov?`<span class="sfwarnc">Roof check OFF until ${sfpWhen(ov.until)} <button type="button" data-sf="roof-on">Turn it back on</button></span>`
-        :`<span class="sfmuted">Roof check on <button type="button" data-sf="roof-off" title="Let pulls go ahead whatever the roof file says until midnight on the PC (a frame saved in the last two hours still refuses one)">Ignore the roof today</button></span>`)
-    +`<span class="sfmuted">Check against the telescope: ${doc.sourceCheck==="later"?"left for later":"during each pull"}</span></div>`
-    +(st.totalGb?`<div class="sfrow"><span>Seestar storage</span>${sfpMeter(usedPct,usedPct>85?"warn":"")}<span>${st.usedGb} of ${st.totalGb} GB · ${st.freeGb} GB free${st.fullInNights!=null?" · full in about "+st.fullInNights+" night"+(st.fullInNights===1?"":"s"):""}</span></div>`:"")
-    +`<div class="sfrow sfmuted">Last scan ${scan.at?sfpWhen(scan.at):"never"}${chWords?" · since the one before: "+chWords:""}</div>`
-    +`<div class="sfmsg" id="sfMsg" aria-live="polite"></div></div>`;
-  h+=`<div id="sfLiveBox">${sfLiveHtml(doc.live,doc.canPull,doc.pullWhy)}</div>`;
+    +(ov?"":`<span class="sfmuted">Pulls wait for a closed roof. <button type="button" data-sf="roof-off" title="For today only: pulls go ahead whatever the roof file says, until midnight on this PC. A pull is still refused while the telescope has saved a frame in the last two hours.">Pull even if the roof is open (today only)</button></span>`)
+    +`</div>`
+    +(st.totalGb?`<div class="sfrow"><span>Seestar storage</span>${sfpMeter(usedPct,full?"warn":"","Seestar storage used",st.usedGb+" of "+st.totalGb+" GB")}<span${full?' class="sfwarnc" style="font-weight:650"':""}>${st.freeGb} GB free of ${st.totalGb} GB${st.fullInNights!=null?" · full in about "+st.fullInNights+" night"+sfpS(st.fullInNights):""}</span></div>`:"")
+    +`<div class="sfrow sfmuted">${scan&&scan.at?"Last look at the telescope: "+sfpWhen(scan.at):"The telescope has not been looked at yet: press Scan now."}${bits.length?" · since the one before: "+bits.join(" · "):(ch.known?" · nothing deleted, nothing new since the one before":"")}</div>`
+    +(lostBits.length?`<div class="sfrow sfbad" style="font-weight:650">Deleted from the telescope before they came home: ${lostBits.join(", ")}.</div>`:"")
+    +(scan&&scan.at&&!scan.fresh&&!doc.deviceMismatchAt?`<div class="sfrow sfwarnc">The telescope may have taken frames since that look. Scan again before deleting anything.</div>`:"")
+    +(doc.sourceCheck==="later"?`<div class="sfrow sfmuted">The second read from the telescope is not done during pulls (your setting). “Read again from the telescope” on a project does it.</div>`:"")
+    +`</div>`;
   const rows=doc.projects||[];
-  h+=`<div class="card"><div class="eyebrow">Projects</div>`;
-  if(!rows.length) h+=`<p class="sfmuted">No projects yet: scan the telescope.</p>`;
+  if(rows.some(r=>r.onSeestar)){
+    h+=`<div class="sftiles">`
+      +`<div class="sftile ${sum.safe?"safe":""}"><b>${sfpN(sum.safe||0)} safe to delete</b><span>${sum.safe?"frees "+sfpGb(sum.safeGb)+" on the Seestar":"nothing can go from the Seestar yet"}</span></div>`
+      +`<div class="sftile ${sum.todo?"todo":""}"><b>${sfpN(sum.todo||0)} not home yet</b><span>${sum.todo?sfpGb(sum.todoGb)+" only on the Seestar: do not delete":"nothing is waiting to be pulled"}</span></div>`
+      +`<div class="sftile ${sum.waiting?"wait":""}"><b>${sfpN(sum.waiting||0)} home, still being checked</b><span>${sum.waiting?"leave on the Seestar for now":"nothing is waiting on a check"}</span></div>`
+      +`</div>`;
+  }
+  h+=`<div id="sfLiveBox">${sfLiveHtml(doc.live,doc.canPull,doc.pullWhy,{stopping:opts.stopping,todo:sum.todo||0,hasScan:!!scan})}</div>`;
+  h+=`<div class="card"><div class="eyebrow">Projects</div><p style="margin:6px 0 10px;font-size:13px">Nothing on this page deletes anything. You clear the Seestar yourself, in its app.</p>`;
+  if(!rows.length) h+=`<p class="sfmuted">No projects yet: press Scan now.</p>`;
   else{
-    h+=`<div class="sfwide"><table class="sftable"><thead><tr><th>Project</th><th>On the Seestar</th><th>Home (C:)</th><th class="hide-narrow">Archive (E:)</th><th>What to do</th></tr></thead><tbody>`;
+    h+=`<div class="sfwide"><table class="sftable sfproj"><thead><tr><th scope="col">Project</th><th scope="col">On the Seestar</th><th scope="col">Home on this PC</th><th scope="col">On the archive (E:)</th><th scope="col">What to do</th></tr></thead><tbody>`;
     rows.forEach(r=>{
-      const on=r.onSeestar;
-      const tot=on?on.fits:r.home;
-      const homeCls=on&&r.home>=on.fits&&on.fits>0?"sfgood":"";
-      const verCls=r.home>0&&r.verified>=r.home?"sfgood":"";
-      h+=`<tr><td><b>${sfpEsc(r.display||r.name)}</b><div class="sub">${sfpEsc(r.name)}${on&&on.hours!=null?" · "+(+on.hours).toFixed(1)+" of "+sfpEsc(on.targetHours)+" h":""}${on&&on.lastNight?" · last night "+sfpEsc(on.lastNight):""}</div></td>`
-        +`<td class="n">${on?sfpN(on.fits)+" files<div class=\"sub\">"+sfpEsc(on.gb)+" GB</div>":"<span class=\"sfmuted\">not there any more</span>"}</td>`
-        +`<td class="n"><span class="${homeCls}">${sfpN(r.home)}${homeCls?" ✓":""}</span><div class="sfmini">${sfpMeter(sfpPct(r.home,tot),homeCls?"good":"")}</div>${r.pulledAt?"<div class=\"sub\">pulled "+sfpWhen(r.pulledAt)+"</div>":""}</td>`
-        +`<td class="n hide-narrow"><span class="${verCls}">${sfpN(r.verified)} checked${verCls?" ✓":""}</span><div class="sub">${sfpN(r.shipped)} filed${r.archiveAt?" · counted "+sfpWhen(r.archiveAt):""}</div><div class="sfmini">${sfpMeter(sfpPct(r.verified,r.home),verCls?"good":"warn")}</div></td>`
+      const on=r.onSeestar, calm=r.verdict!=="check";
+      let homeCell, archCell;
+      if(on&&on.notHome!=null){
+        const got=on.files-on.notHome, all=on.notHome===0&&on.files>0&&calm;
+        homeCell=`<span class="${all?"sfgood":""}">${sfpN(got)} of ${sfpN(on.files)}${all?" ✓":""}</span><div class="sfmini">${sfpMeter(sfpPct(got,on.files),all?"good":"",(r.display||r.name)+": home",sfpN(got)+" of "+sfpN(on.files)+" files home")}</div>`;
+      } else if(r.home>0) homeCell=`${sfpN(r.home)} file${sfpS(r.home)}`;
+      else homeCell=`<span class="sfmuted">none</span>`;
+      if(r.pulledAt&&r.home>0) homeCell+=`<div class="sub">last pull ${sfpWhen(r.pulledAt)}</div>`;
+      if(r.home>0){
+        const allv=r.verified>=r.home&&calm;
+        archCell=`<span class="${allv?"sfgood":""}">${sfpN(r.verified)} of ${sfpN(r.home)} read back${allv?" ✓":""}</span><div class="sfmini">${sfpMeter(sfpPct(r.verified,r.home),allv?"good":"warn",(r.display||r.name)+": read back on the archive",sfpN(r.verified)+" of "+sfpN(r.home))}</div>`
+          +(r.shipped<r.home?`<div class="sub">${sfpN(r.shipped)} on the archive so far</div>`:"")+(r.archiveAt?`<div class="sub">counted ${sfpWhen(r.archiveAt)}</div>`:"");
+      } else archCell=`<span class="sfmuted">none</span>`;
+      const acts=[];
+      if(doc.canPull&&!running){
+        if(r.action==="pull") acts.push(`<button type="button" data-sf="pull" data-p="${sfpEsc(encodeURIComponent(r.name))}">Pull</button>`);
+        if(r.action==="scan") acts.push(`<button type="button" data-sf="scan">Scan now</button>`);
+        if(on&&r.home>0&&r.verdict!=="more"&&r.verdict!=="not-pulled") acts.push(`<button type="button" class="sflink" data-sf="check" data-p="${sfpEsc(encodeURIComponent(r.name))}" title="Reads this project's files again from the telescope and compares them with the copies at home. It copies nothing and changes nothing on the telescope.">Read again from the telescope</button>`);
+      }
+      h+=`<tr class="v-${sfpEsc(r.verdict)}"><td><b>${sfpEsc(r.display||r.name)}</b><div class="sub">${sfpEsc(r.name)}${on&&on.hours!=null&&on.targetHours?" · "+(+on.hours).toFixed(1)+" of "+sfpEsc(on.targetHours)+" h":""}${on&&on.lastNight?" · last night "+sfpDay(on.lastNight):""}</div></td>`
+        +`<td class="n" data-l="On the Seestar">${on?sfpN(on.files)+" file"+sfpS(on.files)+"<div class=\"sub\">"+sfpGb(on.gb)+"</div>":"<span class=\"sfmuted\">not there any more</span>"}</td>`
+        +`<td class="n" data-l="Home on this PC">${homeCell}</td>`
+        +`<td class="n" data-l="On the archive (E:)">${archCell}</td>`
         +`<td><span class="sfverdict ${sfpEsc(r.verdict)}">${sfpEsc(r.words)}</span>`
-        +`<div class="sfacts">`+(r.action==="pull"&&doc.canPull?`<button type="button" data-sf="pull" data-p="${sfpEsc(encodeURIComponent(r.name))}">Pull</button>`:"")
-        +(doc.canPull&&r.home>0&&r.verdict!=="pulling"?`<button type="button" data-sf="check" data-p="${sfpEsc(encodeURIComponent(r.name))}" title="Read this project's files again from the telescope and compare (the second check)">Check against the telescope</button>`:"")
-        +`</div></td></tr>`;
+        +(r.note?`<div class="sub">${sfpEsc(r.note)}</div>`:"")
+        +(r.lost?`<div class="sub sfbad" style="font-weight:650">${sfpN(r.lost)} frame${sfpS(r.lost)} ${r.lost===1?"was":"were"} deleted from the telescope before ${r.lost===1?"it":"they"} came home</div>`:"")
+        +(acts.length?`<div class="sfacts">${acts.join("")}</div>`:"")+`</td></tr>`;
     });
-    h+=`</tbody></table></div><p class="sfmuted" style="font-size:12px;margin:8px 0 0">“Safe to delete” means every file the Seestar holds is home and has been read back on the archive by the PC's night check, and nothing new has landed since the pull. Nothing on this page deletes anything: you clear the Seestar in its app.</p>`;
+    h+=`</tbody></table></div><p class="sfmuted" style="font-size:12px;margin:8px 0 0">“Safe to delete” means: every file the last look saw in the project is home, every copy has been read back on the archive by the PC's night check, and the telescope cannot have taken a frame since that look.${doc.haveIndex?"":" The file-by-file count starts after the next ship (09:30 and 21:30)."}</p>`;
   }
   h+=`</div>`;
   const pulls=doc.pulls||[];
   h+=`<div class="card"><div class="eyebrow">Recent pulls</div>`;
   if(!pulls.length) h+=`<p class="sfmuted">No pulls yet.</p>`;
   else{
-    h+=`<div class="sfwide"><table class="sftable"><thead><tr><th>When</th><th>Project</th><th>Copied</th><th class="hide-narrow">Speed</th><th>How it ended</th></tr></thead><tbody>`;
+    h+=`<div class="sfwide"><table class="sftable sfpulls"><thead><tr><th scope="col">When</th><th scope="col">Project</th><th scope="col">Copied</th><th scope="col" class="hide-narrow">Speed</th><th scope="col">How it ended</th></tr></thead><tbody>`;
     pulls.forEach(q=>{
-      const ended=q.stopped?`<span class="sfwarnc">stopped: ${sfpEsc(q.stoppedWhy||"")}</span>`:(q.problems?`<span class="sfbad">${sfpN(q.problems)} to look at</span>`:`<span class="sfgood">clean</span>`);
-      h+=`<tr><td class="n">${sfpWhen(q.at)}</td><td>${sfpEsc(q.project)}${q.rehashOnly?" <span class=\"sub\">(check only)</span>":""}</td>`
-        +`<td class="n">${q.files!=null?sfpN(q.files)+" files · "+sfpGB(q.bytes):"—"}</td>`
-        +`<td class="n hide-narrow">${q.rate?sfpRate(q.rate):"—"}${q.drops?" · "+sfpN(q.drops)+" drops":""}</td>`
-        +`<td>${ended}<div class="sub">${q.check==="later"?"check left for later":(q.check==="done"?"checked against the telescope":"")}${q.roofOverride?" · roof check was off":""}${q.seconds?" · "+sfpDur(q.seconds):""}</div></td></tr>`;
+      const ended=q.stopped?`<span class="sfwarnc">${q.byUser?"Stopped by you":"Stopped: "+sfpEsc(q.stoppedWhy||"")}</span>`:(q.problems?`<span class="sfbad">${sfpN(q.problems)} file${sfpS(q.problems)} with problems</span>`:`<span class="sfgood">Clean</span>`);
+      const sub=[q.check==="later"?"second read left for later":(q.check==="done"?"read again from the telescope":""),q.roofOverride?"the roof check was off":"",q.seconds?"took "+sfpDur(q.seconds):""].filter(Boolean).join(" · ");
+      h+=`<tr><td class="n">${sfpWhen(q.at)}</td><td>${sfpEsc(q.project)}${q.rehashOnly?" <span class=\"sub\">(second read only)</span>":""}</td>`
+        +`<td class="n">${q.files!=null?sfpN(q.files)+" file"+sfpS(q.files)+" · "+sfpGB(q.bytes):"n/a"}</td>`
+        +`<td class="n hide-narrow">${q.rate?sfpRate(q.rate):"n/a"}${q.drops?" · "+sfpN(q.drops)+" connection drop"+sfpS(q.drops):""}</td>`
+        +`<td>${ended}${sub?`<div class="sub">${sub}</div>`:""}</td></tr>`;
     });
     h+=`</tbody></table></div>`;
   }
   h+=`</div>`;
-  h+=`<div class="card sfmuted" style="font-size:12.5px">The telescope: ${doc.device?"remembered as "+sfpEsc(doc.device)+(doc.deviceRememberedAt?" ("+sfpWhen(doc.deviceRememberedAt)+")":""):"not met yet: scan it"}${doc.deviceMismatchAt?` · <span class="sfbad">a different device answered ${sfpWhen(doc.deviceMismatchAt)}</span>`:""}${doc.darklibrary&&doc.darklibrary.files!=null?" · dark library home: "+sfpN(doc.darklibrary.files)+" files":""}</div>`;
+  h+=`<div class="card sfmuted" style="font-size:12.5px">${doc.device?"The importer knows your telescope by its storage size and its dark library ("+sfpEsc(doc.device).replace("darklibrary of","dark library of")+")"+(doc.deviceRememberedAt?", since "+sfpWhen(doc.deviceRememberedAt):"")+".":"The importer has not met the telescope yet: press Scan now."}${doc.darklibrary&&doc.darklibrary.files!=null?" Dark library files home: "+sfpN(doc.darklibrary.files)+".":""}</div>`;
   return h;
 }
 // </sfpage>
 
+// <sfglue>
 // the Starfront page's glue: fetch the document when the tab opens and when
-// a pull starts or ends or a scan lands; redraw the live box every second
-let SFDOC=null, sfSig="", sfFetchedAt=0;
+// a pull starts or ends or a scan lands; between those, only the live box's
+// bar and numbers are touched (never its buttons: a redraw under the mouse
+// loses the click, found by review 28 Nov 2026)
+let SFDOC=null, sfSig="", sfFetchedAt=0, sfBusy=false, sfStopping=false, sfScanPending=0, sfToastTimer=null;
+function sfToast(text){
+  const t=$("#sfToast"); if(!t) return;
+  t.textContent=text||"";
+  if(sfToastTimer) clearTimeout(sfToastTimer);
+  if(text) sfToastTimer=setTimeout(()=>{ t.textContent=""; }, 14000);
+}
 async function loadStarfront(force){
   if(!force && Date.now()-sfFetchedAt<1500) return;
   sfFetchedAt=Date.now();
-  try{ SFDOC=await api("/api/starfront/page"); }catch(e){ SFDOC={error:"The Starfront page could not be read."}; }
-  const msg=$("#sfMsg")?$("#sfMsg").textContent:"";
-  $("#sfPage").innerHTML=sfPageHtml(SFDOC);
-  if(msg && $("#sfMsg")) $("#sfMsg").textContent=msg;
+  try{ SFDOC=await api("/api/starfront/page"); }catch(e){ SFDOC={error:"The importer did not answer. Is it running? Use Restart FITS Importer on the Desktop, then reload this page."}; }
+  if(!(SFDOC&&SFDOC.live&&SFDOC.live.running)) sfStopping=false;
+  $("#sfPage").innerHTML=sfPageHtml(SFDOC,{stopping:sfStopping});
 }
 function sfTabOpen(){ return $("#tab-starfront") && $("#tab-starfront").style.display!=="none"; }
-function sfTick(sf){
+function sfTick(sf, s){
   const btn=$("#tabBtnStarfront"); if(btn) btn.hidden=!sf;
   if(!sf || !sfTabOpen()) return;
   const live=sf.live||{};
+  if(sfScanPending && s && !(s.status!=="idle") && Date.now()-sfScanPending>2500){
+    sfScanPending=0; sfToast(s.lastResult||"The scan has ended."); loadStarfront(true); return;
+  }
   const sig=[live.running,live.project,live.stage,(live.last||{}).finishedAt,sf.scannedAt].join("|");
   if(sig!==sfSig || Date.now()-sfFetchedAt>30000){ sfSig=sig; loadStarfront(true); return; }
-  const box=$("#sfLiveBox"); if(box && SFDOC) box.innerHTML=sfLiveHtml(live, SFDOC.canPull, SFDOC.pullWhy);
+  const box=$("#sfLiveBox"); if(!box || !SFDOC || !live.running) return;
+  const card=box.firstElementChild, p=sfLiveParts(live);
+  if(!card || card.dataset.key!==p.key){ loadStarfront(true); return; }
+  const bar=box.querySelector("#sfLiveMeter .sfmeter"), fill=bar&&bar.querySelector("i");
+  if(fill && !p.busy){ fill.style.width=p.pct.toFixed(1)+"%"; bar.setAttribute("aria-valuenow",Math.round(p.pct)); bar.setAttribute("aria-valuetext",p.pctText); }
+  if($("#sfLivePct")) $("#sfLivePct").textContent=p.pctText;
+  if($("#sfLiveNums")) $("#sfLiveNums").textContent=p.nums;
+  if($("#sfLiveUpd")) $("#sfLiveUpd").textContent="updated "+sfpWhen(live.at);
 }
-async function sfAct(act, project){
-  const say=t=>{ if($("#sfMsg")) $("#sfMsg").textContent=t||""; };
-  let r;
-  if(act==="scan"){ r=await startOp("/api/starfront/scan"); say(r&&r.started?"Scanning the telescope: the Activity log on the Panel page shows it; this page updates when it ends.":(r&&r.error)||""); return; }
-  if(act==="pull-all") r=await api("/api/starfront/pull",{project:"all"});
-  else if(act==="pull") r=await api("/api/starfront/pull",{project});
-  else if(act==="check") r=await api("/api/starfront/pull",{project,rehashOnly:true});
-  else if(act==="stop") r=await api("/api/starfront/stop",{});
-  else if(act==="roof-off") r=await api("/api/starfront/ignore-roof",{on:true});
-  else if(act==="roof-on") r=await api("/api/starfront/ignore-roof",{on:false});
-  say((r&&(r.words||r.error))||"");
-  setTimeout(()=>loadStarfront(true), 1200);
+async function sfAct(b, act, project){
+  if(sfBusy) return;
+  sfBusy=true; b.disabled=true;
+  let r=null;
+  try{
+    if(act==="scan"){ r=await startOp("/api/starfront/scan",{}); if(r&&r.started) sfScanPending=Date.now(); sfToast(r&&r.started?"Looking at the telescope now. This page updates when the scan ends.":(r&&r.error)||"The scan did not start."); return; }
+    if(act==="pull-all") r=await api("/api/starfront/pull",{project:"all"});
+    else if(act==="pull") r=await api("/api/starfront/pull",{project});
+    else if(act==="check") r=await api("/api/starfront/pull",{project,rehashOnly:true});
+    else if(act==="stop"){ r=await api("/api/starfront/stop",{}); if(r&&r.ok) sfStopping=true; }
+    else if(act==="roof-off") r=await api("/api/starfront/ignore-roof",{on:true});
+    else if(act==="roof-on") r=await api("/api/starfront/ignore-roof",{on:false});
+    sfToast((r&&(r.words||r.error))||"");
+  }catch(e){
+    sfToast("The importer did not answer. Is it running? Use Restart FITS Importer on the Desktop, then reload this page.");
+  }finally{
+    sfBusy=false;
+    setTimeout(()=>loadStarfront(true), act==="scan"?0:1200);
+  }
 }
+// </sfglue>
 document.addEventListener("click",ev=>{
-  const b=ev.target.closest && ev.target.closest("#tab-starfront button[data-sf]"); if(!b) return;
-  sfAct(b.dataset.sf, b.dataset.p?decodeURIComponent(b.dataset.p):undefined);
+  const b=ev.target.closest && ev.target.closest("#tab-starfront button[data-sf]"); if(!b || b.disabled) return;
+  sfAct(b, b.dataset.sf, b.dataset.p?decodeURIComponent(b.dataset.p):undefined);
 });
 if($("#btnSfOpenPage")) $("#btnSfOpenPage").onclick=()=>{ const t=$("#tabBtnStarfront"); if(t){ t.hidden=false; t.click(); } };
 function renderStarfront(sf,busy){
