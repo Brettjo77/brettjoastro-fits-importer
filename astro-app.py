@@ -977,7 +977,134 @@ def starfront_state():
                        if _starfront_scan_fn() is None else "The Starfront scan runs on the PC.")}
     for key, name in STARFRONT_FLAGS:
         out[key] = os.path.exists(os.path.join(eng.STATE_DIR, name))
+    # 1.11.0: the running pull, for the Starfront page's bar (one small file)
+    live = es.get("live") if isinstance(es.get("live"), dict) else {}
+    out["live"] = live
+    out["canPull"] = _starfront_pull_why() is None
+    out["pullWhy"] = _starfront_pull_why() or ""
     return out
+
+
+# ── the Starfront page's buttons (1.11.0) ───────────────────────────────────
+# A pull runs for hours, so the panel never runs one itself: it starts the
+# engine as its own process, as the scheduled task and PowerShell do, with
+# the output kept in starfront-pull-panel.log in the state folder. The pull's
+# live file (starfront-pull-live.json) is what the page watches; Stop is the
+# flag file the pull checks every second; the import lock still allows one
+# pull at a time, whoever started it. The desktop app sets its own command
+# (STARFRONT_PULL_CMD: a list the project and flags are added to).
+STARFRONT_PULL_CMD = None
+STARFRONT_PULL_LOG = "starfront-pull-panel.log"
+_SF_CHILD = {"proc": None, "at": None, "what": None}
+
+
+def _starfront_pull_why():
+    """None when this panel can start a pull, else why not (plain words)."""
+    if not callable(getattr(eng, "starfront_page_doc", None)):
+        return "This importer can't pull from the panel yet: update it."
+    if not _starfront_scan_here():
+        return "The Starfront pull runs on the PC."
+    if STARFRONT_PULL_CMD is None and getattr(sys, "frozen", False):
+        return "This app can't start a pull itself yet: run it from PowerShell."
+    return None
+
+
+def _starfront_child_alive():
+    proc = _SF_CHILD.get("proc")
+    return proc is not None and proc.poll() is None
+
+
+def starfront_start_pull(project, rehash_only=False):
+    """Start --starfront-pull PROJECT|all [--rehash-only] as its own process.
+    Returns {"started": bool, "error"/"words"}. Refused while a pull runs."""
+    why = _starfront_pull_why()
+    if why:
+        return {"started": False, "error": why}
+    live = {}
+    try:
+        live = eng.sf_live_read()
+    except Exception:
+        live = {}
+    if (isinstance(live, dict) and live.get("running")) or _starfront_child_alive():
+        what = live.get("project") if isinstance(live, dict) else None
+        return {"started": False, "error": "A pull is already running" + (f" ({what})" if what else "")
+                + ". Wait for it, or press Stop."}
+    name = str(project or "").strip()
+    if not name or len(name) > 200:
+        return {"started": False, "error": "no project named"}
+    if name.lower() != "all":
+        scan = eng._read_json_file(eng.sf_state_path(eng.SF_LAST_SCAN_FILE))
+        names = {str(p.get("name")) for p in (scan.get("projects") or []) if isinstance(p, dict)}
+        recs = (eng.sf_status_read().get("projects") or {})
+        if name not in names and name not in recs:
+            return {"started": False, "error": f"The last scan doesn't know a project called {name}. Scan first."}
+    args = ["--starfront-pull", name] + (["--rehash-only"] if rehash_only else [])
+    cmd = (list(STARFRONT_PULL_CMD) + args if STARFRONT_PULL_CMD is not None
+           else [_python_with_console(), "-X", "utf8", ENGINE_PATH] + args)
+    what = ("the check against the telescope for " if rehash_only else "the pull of ") + \
+           ("every project" if name.lower() == "all" else name)
+    if getattr(eng, "TEST_ROOT", None):
+        eng._test_record("starfront-pull", argv=cmd)
+        _SF_CHILD.update({"proc": None, "at": time.time(), "what": what})
+        return {"started": True, "words": f"Started {what} (test mode: recorded, not run)."}
+    log_path = os.path.join(eng.STATE_DIR, STARFRONT_PULL_LOG)
+    try:
+        logf = open(log_path, "a", encoding="utf-8")
+        logf.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')}  started from the panel: {' '.join(args)} ===\n")
+        logf.flush()
+        flags = 0
+        if eng.IS_WINDOWS:
+            flags = (getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+                     | getattr(subprocess, "DETACHED_PROCESS", 0))
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=logf, stderr=subprocess.STDOUT,
+                                close_fds=True, creationflags=flags, start_new_session=not eng.IS_WINDOWS)
+        logf.close()
+    except OSError as e:
+        return {"started": False, "error": f"The pull could not be started: {e}"}
+    _SF_CHILD.update({"proc": proc, "at": time.time(), "what": what})
+    return {"started": True, "words": f"Started {what}. Its progress shows here; its full output is in {log_path}."}
+
+
+def _python_with_console():
+    """The Python to run the engine with: python.exe beside pythonw.exe on the
+    PC (the panel runs under pythonw), else this one."""
+    exe = sys.executable or "python"
+    if eng.IS_WINDOWS and os.path.basename(exe).lower() == "pythonw.exe":
+        cand = os.path.join(os.path.dirname(exe), "python.exe")
+        if os.path.isfile(cand):
+            return cand
+    return exe
+
+
+def starfront_stop():
+    """Ask the running pull to stop (the flag file). Never kills anything."""
+    try:
+        live = eng.sf_live_read()
+    except Exception:
+        live = {}
+    if not (isinstance(live, dict) and live.get("running")):
+        return {"ok": False, "error": "Nothing is being pulled right now."}
+    try:
+        with open(eng.sf_state_path(eng.SF_STOP_FLAG), "w", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S") + " from the panel\n")
+    except OSError as e:
+        return {"ok": False, "error": f"Stop could not be asked for: {e}"}
+    return {"ok": True, "words": "Stop asked: the pull finishes the files on their way, keeps everything that "
+                                 "came home, and stops. Pull again later to carry on."}
+
+
+def starfront_ignore_roof(on):
+    """--starfront-ignore-roof today|off, here (it only writes one small file)."""
+    if not callable(getattr(eng, "run_starfront_ignore_roof", None)):
+        return {"ok": False, "error": "This importer has no roof override: update it."}
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            eng.run_starfront_ignore_roof("today" if on else "off")
+    except Exception as e:
+        return {"ok": False, "error": f"The roof setting could not be changed: {e}"}
+    words = " ".join(l.strip(" ▸⚠✓") for l in buf.getvalue().splitlines() if l.strip())
+    return {"ok": True, "words": words}
 
 
 # The status line's command (U9). None: this engine's own --status --json, run
@@ -1314,7 +1441,7 @@ LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 # _observatory_page and Handler._cross_site_costly. "/observatory?json=1" stays
 # refused with the rest.
 COSTLY_GET = ("/dashboard", "/observatory", "/api/archive/", "/api/state", "/api/status",
-              "/api/report-text", "/report")
+              "/api/report-text", "/report", "/api/starfront/")
 
 
 def _observatory_page(path):
@@ -1519,6 +1646,18 @@ class Handler(BaseHTTPRequestHandler):
             # "Open in Astro Desk" link lands here with ?target=&code=&scope=)
             self._html(PAGE.replace("__ASTRO_TOKEN__", TOKEN).replace("__ASTRO_BOOT__", BOOT)
                        .replace("__STATUS_TIP__", STATUS_TIP))
+        elif self.path == "/api/starfront/page":
+            # 1.11.0: the Starfront page's document (small files only; never the ledger)
+            try:
+                doc = eng.starfront_page_doc() if callable(getattr(eng, "starfront_page_doc", None)) else None
+            except Exception as e:
+                doc = {"error": f"The Starfront page could not be read: {e}"}
+            if doc is None:
+                doc = {"error": "This importer has no Starfront page yet: update it."}
+            doc["canPull"] = _starfront_pull_why() is None
+            doc["pullWhy"] = _starfront_pull_why() or ""
+            doc["childRunning"] = _starfront_child_alive()
+            self._json(doc)
         elif self.path == "/api/projects":
             # The project layer's own file (projects.json, written by
             # --projects). Read-only; None when it hasn't been built yet.
@@ -1654,6 +1793,22 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/api/starfront/scan":
             # Starfront (phase 1): Scan now, read only; no camera needed
             self._json(_started(APP.do_starfront_scan()))
+        elif self.path == "/api/starfront/pull":
+            project, rehash = body.get("project"), body.get("rehashOnly", False)
+            if not isinstance(project, str) or not isinstance(rehash, bool):
+                self._json({"started": False, "error": "bad request"}, 400)
+            else:
+                r = starfront_start_pull(project, rehash_only=rehash)
+                self._json(r, 200 if r.get("started") else 409)
+        elif self.path == "/api/starfront/stop":
+            r = starfront_stop()
+            self._json(r, 200 if r.get("ok") else 409)
+        elif self.path == "/api/starfront/ignore-roof":
+            on = body.get("on")
+            if not isinstance(on, bool):
+                self._json({"ok": False, "error": "bad request"}, 400)
+            else:
+                self._json(starfront_ignore_roof(on))
         elif self.path == "/api/discard":
             name, night, reason = body.get("name"), body.get("night"), body.get("reason")
             if not isinstance(name, str) or not name.strip() \
@@ -2001,6 +2156,37 @@ details.ad-sec[open]>summary::before{content:"▾ "}
 #log .lsp{height:7px}
 .result{font-size:12.5px;color:var(--ink2);margin-top:10px;min-height:18px}
 .result.sfwarn{color:var(--serious)} .sfnote{font-size:11.5px;color:var(--muted)}
+/* 1.11.0: the Starfront page */
+.linkish{background:none;border:0;color:var(--accent);padding:0 4px;cursor:pointer;font:inherit;font-size:12.5px}
+.sfpage{display:flex;flex-direction:column;gap:14px;max-width:1180px;margin:0 auto}
+.sfpage .card{padding:16px 18px}
+.sfmuted{color:var(--muted)} .sfgood{color:var(--good)} .sfwarnc{color:var(--warning)} .sfbad{color:var(--serious)}
+.sfhead{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
+.sfhead h2{margin:0;font-size:18px}
+.sfrow{display:flex;gap:8px 16px;flex-wrap:wrap;align-items:center;margin-top:8px;font-size:13.5px}
+.sfdot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:baseline;background:var(--muted)}
+.sfdot.ok{background:var(--good)} .sfdot.warn{background:var(--warning)} .sfdot.bad{background:var(--serious)}
+.sfmeter{position:relative;height:12px;border-radius:6px;background:var(--surface2);border:1px solid var(--line);overflow:hidden;min-width:120px;flex:1}
+.sfmeter>i{position:absolute;left:0;top:0;bottom:0;background:var(--accent);border-radius:6px}
+.sfmeter.big{height:18px;border-radius:9px} .sfmeter.big>i{border-radius:9px}
+.sfmeter.good>i{background:var(--good)} .sfmeter.warn>i{background:var(--warning)}
+.sflive .sfnums{font-variant-numeric:tabular-nums;font-size:13.5px;margin-top:6px}
+.sftable{width:100%;border-collapse:collapse;font-size:13.5px}
+.sftable th{text-align:left;font-size:11px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding:6px 8px;border-bottom:1px solid var(--line)}
+.sftable td{padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+.sftable td.n{font-variant-numeric:tabular-nums;white-space:nowrap}
+.sftable .sub{font-size:11.5px;color:var(--muted)}
+.sfverdict{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:650;border:1px solid var(--line2)}
+.sfverdict.safe{color:var(--good);border-color:var(--good)} .sfverdict.check{color:var(--serious);border-color:var(--serious)}
+.sfverdict.waiting,.sfverdict.shipping{color:var(--warning);border-color:var(--warning)}
+.sfverdict.pulling,.sfverdict.more,.sfverdict.new,.sfverdict.not-pulled{color:var(--accent);border-color:var(--accent)}
+.sfmini{display:flex;flex-direction:column;gap:3px;margin-top:4px;max-width:170px}
+.sfmini .sfmeter{height:6px;min-width:0}
+.sfacts{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.sfacts button,.sfhead button,.sflive button{font-size:12.5px}
+.sfmsg{font-size:13px;min-height:1em}
+.sfwide{overflow-x:auto}
+@media (max-width:700px){ .sftable .hide-narrow{display:none} }
 #sfScanned{font-weight:500;letter-spacing:.02em;text-transform:none;color:var(--muted)}
 /* ── question ── */
 .q{border:1px solid color-mix(in srgb, var(--warning) 55%, transparent);
@@ -2147,6 +2333,7 @@ button.linkbtn:disabled{opacity:.5;cursor:default}
   <button class="on" data-tab="panel" title="Import from a camera; the activity log">Panel</button>
   <button data-tab="archive" title="What is ready to process, in progress, still capturing or done, with Open in Explorer; and every folder on the archive">To process</button>
   <button data-tab="observatory" title="The whole archive at a glance: targets, coverage, pipeline, nights, sky, scopes">Observatory</button>
+  <button data-tab="starfront" id="tabBtnStarfront" hidden title="The Starfront Seestar in Texas: what is on it, what is home and on the archive, what is safe to delete, and the pull running now">Starfront</button>
   <button data-tab="dash" title="This computer's ledger: SAFE verdicts, discards, events and recent activity">Ledger</button>
   <button data-tab="report" title="The ledger's report">Report</button>
 </div>
@@ -2174,6 +2361,7 @@ button.linkbtn:disabled{opacity:.5;cursor:default}
         <div class="row" style="margin-top:10px">
           <button id="btnSfScan" title="List the Starfront Seestar's share over the tunnel and write the scan's summary; read only, nothing on the Seestar is changed">Scan now</button>
           <span class="sfnote" id="sfNote"></span>
+          <button type="button" class="linkish" id="btnSfOpenPage" title="The Starfront page: what is on the Seestar, what is home, what is safe to delete, and the pull running now">Open the Starfront page ›</button>
         </div>
       </div>
     </div>
@@ -2198,6 +2386,9 @@ button.linkbtn:disabled{opacity:.5;cursor:default}
 <div id="tab-observatory" style="display:none">
   <div class="ad-head" id="obsHead"><span class="ad-note" id="obsNote" aria-live="polite">Working it out…</span><button type="button" id="obsRefresh" title="Rebuild the To process list and this page from your records now">Refresh now</button></div>
   <iframe id="obsFrame" title="Observatory"></iframe>
+</div>
+<div id="tab-starfront" style="display:none">
+  <div id="sfPage" class="sfpage"><p class="sfmuted">Reading the Starfront records…</p></div>
 </div>
 <div id="tab-archive" style="display:none">
   <div class="ad-cols">
@@ -2236,13 +2427,14 @@ let busy=false, lastLogSig="", lastScanStamp="", curScan=null;
 document.querySelectorAll(".tabs button").forEach(b=>b.addEventListener("click",()=>{
   document.querySelectorAll(".tabs button").forEach(x=>x.classList.remove("on"));
   b.classList.add("on");
-  ["panel","report","dash","observatory","archive"].forEach(t=>$("#tab-"+t).style.display = b.dataset.tab===t?"":"none");
+  ["panel","report","dash","observatory","archive","starfront"].forEach(t=>$("#tab-"+t).style.display = b.dataset.tab===t?"":"none");
   // 1.7.5: the Observatory fills the window; the panel's footer line stays off it
   document.querySelectorAll(".foot").forEach(f=>f.style.display = b.dataset.tab==="observatory"?"none":"");
   if(b.dataset.tab==="dash" && !dashShown) showDash();
   if(b.dataset.tab==="observatory") loadObservatory();
   if(b.dataset.tab==="report") loadReport();
   if(b.dataset.tab==="archive") loadDesk();
+  if(b.dataset.tab==="starfront") loadStarfront(true);
 }));
 
 // The Ledger (the Dashboard until phase 2) is built by the importer in the background (dashboardAt in
@@ -3032,6 +3224,7 @@ async function tick(){
     renderQuestion(s.question);
     renderDone(s.lastDone);
     renderStarfront(s.starfront,busy);
+    sfTick(s.starfront);
     // progress lines REPLACE the last entry, so compare content, not length
     const logSig=s.log.length+"|"+(s.log[s.log.length-1]||"");
     if(logSig!==lastLogSig){ lastLogSig=logSig; renderLog(s.log); }
@@ -3055,6 +3248,146 @@ $("#btnSfScan").onclick=()=>startOp("/api/starfront/scan",{});
 const SF_MON=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"], SF_DOW=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
 function sfWhen(iso){ if(!iso) return "?"; const s=String(iso); const t=Date.parse(s.slice(0,10)+"T12:00:00Z"); const d=isNaN(t)?null:new Date(t); const day=d?SF_DOW[d.getUTCDay()]+" "+d.getUTCDate()+" "+SF_MON[d.getUTCMonth()]:s.slice(0,10); return day+(s.length>=16&&s[10]==="T"?" "+s.slice(11,16):""); }
 function sfAge(h){ h=+h||0; if(h<1) return Math.max(1,Math.round(h*60))+" min"; if(h<36) return Math.round(h)+" h"; const d=Math.round(h/24); return d+" day"+(d===1?"":"s"); }
+// the Starfront page (1.11.0): pure functions, no DOM; test_app runs them in node
+// <sfpage>
+const SFP_DOW=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"], SFP_MON=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+function sfpEsc(v){ return String(v==null?"":v).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+function sfpN(n){ return (n==null||isNaN(+n))?"?":Math.round(+n).toLocaleString("en-GB"); }
+function sfpGB(b){ if(b==null||isNaN(+b)) return "?"; b=+b; return b>=1e9?(b/1e9).toFixed(2)+" GB":(b>=1e6?(b/1e6).toFixed(1)+" MB":Math.round(b/1e3)+" KB"); }
+function sfpRate(bps){ if(!bps) return "?"; bps=+bps; return bps>=1e6?(bps/1e6).toFixed(1)+" MB/s":Math.round(bps/1e3)+" KB/s"; }
+function sfpDur(sec){ if(sec==null||isNaN(+sec)) return "?"; sec=Math.round(+sec); if(sec<60) return sec+" s"; const m=Math.round(sec/60); if(m<60) return m+" min"; const h=Math.floor(m/60); return h+" h "+(m%60)+" min"; }
+function sfpWhen(iso){ if(!iso) return "?"; const d=new Date(iso); if(isNaN(d)) return sfpEsc(String(iso).slice(0,16)); return SFP_DOW[d.getDay()]+" "+d.getDate()+" "+SFP_MON[d.getMonth()]+" "+String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0"); }
+function sfpPct(a,b){ a=+a||0; b=+b||0; return b>0?Math.max(0,Math.min(100,100*a/b)):0; }
+function sfpMeter(pct,cls){ return `<div class="sfmeter ${cls||""}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><i style="width:${pct.toFixed(1)}%"></i></div>`; }
+const SFP_STAGE={starting:"starting",listing:"listing the telescope's files",copying:"copying",checking:"reading the files again from the telescope",shipping:"filing into the archive"};
+function sfLiveHtml(live, canPull, pullWhy){
+  live=live||{};
+  if(!live.running){
+    const last=live.last||null;
+    const lastLine=last?`<div class="sfrow sfmuted">Last pull ${sfpEsc(last.project?("of "+last.project):"")} ended ${sfpWhen(live.at)}: <span class="${last.ok?"sfgood":"sfwarnc"}">${sfpEsc(last.words||(last.ok?"done":"stopped"))}</span></div>`:(live.ended?`<div class="sfrow sfwarnc">${sfpEsc(live.ended)}</div>`:"");
+    return `<div class="card sflive"><div class="sfhead"><h2>Nothing is being pulled</h2>`
+      +(canPull?`<button type="button" data-sf="pull-all" title="Pull every project of the last scan, the smallest first; the roof and the telescope are checked first">Pull everything</button>`:`<span class="sfmuted">${sfpEsc(pullWhy||"")}</span>`)
+      +`</div>${lastLine}<div class="sfrow sfmuted">Automatic pulls run at 15:30 and 18:30 if the PC has the 'Astro Starfront pull' task.</div></div>`;
+  }
+  const pct=live.bytes?sfpPct(live.bytesDone,live.bytes):(live.files?sfpPct(live.filesDone,live.files):0);
+  const series=live.of?` · project ${sfpN(live.index)} of ${sfpN(live.of)}`:"";
+  const stage=SFP_STAGE[live.stage]||sfpEsc(live.stage||"working");
+  let nums="";
+  if(live.stage==="listing") nums=`${sfpN(live.listed||0)} files found so far`;
+  else if(live.files!=null) nums=`${Math.round(pct)}% · ${sfpN(live.filesDone)} of ${sfpN(live.files)} files · ${sfpGB(live.bytesDone)} of ${sfpGB(live.bytes)} · ${sfpRate(live.rateNow)} now, ${sfpRate(live.rateAvg)} average · `+(live.etaSeconds!=null?`about ${sfpDur(live.etaSeconds)} left`:"time left not known yet")+` · ${sfpN(live.drops||0)} link drop${(live.drops||0)===1?"":"s"}`;
+  else nums="working…";
+  return `<div class="card sflive"><div class="sfhead"><h2>Pulling now · ${sfpEsc(live.project||"?")}${series} · ${stage}</h2>`
+    +`<button type="button" data-sf="stop" title="Stop after the files on their way; everything that came home is kept, and pulling again carries on">Stop</button></div>`
+    +`<div class="sfrow">${sfpMeter(live.stage==="listing"?0:pct,"big")}</div><div class="sfnums">${nums}</div>`
+    +`<div class="sfrow sfmuted">Started ${sfpWhen(live.startedAt)} · updated ${sfpWhen(live.at)}</div></div>`;
+}
+function sfPageHtml(doc){
+  doc=doc||{};
+  if(doc.error) return `<div class="card"><p class="sfbad">${sfpEsc(doc.error)}</p></div>`;
+  const scan=doc.scan||{}, st=scan.storage||{}, roof=doc.roof||{}, tun=doc.tunnel||{}, ov=doc.override||null;
+  const roofCls=roof.state==="closed"?"ok":(roof.state==="open"?"warn":"bad");
+  const roofWords=roof.state?("Roof "+sfpEsc(roof.state)+(roof.closedHours!=null?" "+roof.closedHours+" h":"")+(roof.at?" (read "+sfpWhen(roof.at)+")":"")):"Roof not read yet";
+  const usedPct=st.totalGb?sfpPct(st.usedGb,st.totalGb):0;
+  const ch=scan.changes||{};
+  let chWords="";
+  if(ch.known){
+    const bits=[];
+    (ch.gone||[]).forEach(g=>bits.push(`${g.home?"":"⚠ "}gone: ${sfpEsc(g.project)}`));
+    (ch.thinner||[]).forEach(t=>bits.push(`${t.home?"":"⚠ "}${sfpN(t.goneFits)} subs gone from ${sfpEsc(t.project)}`));
+    (ch.new||[]).forEach(n=>bits.push(`new: ${sfpEsc(n.project)}`));
+    chWords=bits.length?bits.join(" · "):"nothing deleted, nothing new";
+  }
+  let h=`<div class="card"><div class="sfhead"><h2>Starfront · ${sfpEsc((doc.camera||"Seestar").replace("ZWO ",""))}, Texas (building ${sfpEsc(doc.building||"?")})</h2>`
+    +`<span><button type="button" data-sf="scan" title="List the Seestar over the tunnel, read only">Scan now</button></span></div>`
+    +`<div class="sfrow"><span><span class="sfdot ${tun.lastOk?"ok":"bad"}"></span>Tunnel ${tun.lastOk?"last up "+sfpWhen(tun.lastOk):"not seen up yet"}</span>`
+    +`<span><span class="sfdot ${roofCls}"></span>${roofWords}</span>`
+    +(ov?`<span class="sfwarnc">Roof check OFF until ${sfpWhen(ov.until)} <button type="button" data-sf="roof-on">Turn it back on</button></span>`
+        :`<span class="sfmuted">Roof check on <button type="button" data-sf="roof-off" title="Let pulls go ahead whatever the roof file says until midnight on the PC (a frame saved in the last two hours still refuses one)">Ignore the roof today</button></span>`)
+    +`<span class="sfmuted">Check against the telescope: ${doc.sourceCheck==="later"?"left for later":"during each pull"}</span></div>`
+    +(st.totalGb?`<div class="sfrow"><span>Seestar storage</span>${sfpMeter(usedPct,usedPct>85?"warn":"")}<span>${st.usedGb} of ${st.totalGb} GB · ${st.freeGb} GB free${st.fullInNights!=null?" · full in about "+st.fullInNights+" night"+(st.fullInNights===1?"":"s"):""}</span></div>`:"")
+    +`<div class="sfrow sfmuted">Last scan ${scan.at?sfpWhen(scan.at):"never"}${chWords?" · since the one before: "+chWords:""}</div>`
+    +`<div class="sfmsg" id="sfMsg" aria-live="polite"></div></div>`;
+  h+=`<div id="sfLiveBox">${sfLiveHtml(doc.live,doc.canPull,doc.pullWhy)}</div>`;
+  const rows=doc.projects||[];
+  h+=`<div class="card"><div class="eyebrow">Projects</div>`;
+  if(!rows.length) h+=`<p class="sfmuted">No projects yet: scan the telescope.</p>`;
+  else{
+    h+=`<div class="sfwide"><table class="sftable"><thead><tr><th>Project</th><th>On the Seestar</th><th>Home (C:)</th><th class="hide-narrow">Archive (E:)</th><th>What to do</th></tr></thead><tbody>`;
+    rows.forEach(r=>{
+      const on=r.onSeestar;
+      const tot=on?on.fits:r.home;
+      const homeCls=on&&r.home>=on.fits&&on.fits>0?"sfgood":"";
+      const verCls=r.home>0&&r.verified>=r.home?"sfgood":"";
+      h+=`<tr><td><b>${sfpEsc(r.display||r.name)}</b><div class="sub">${sfpEsc(r.name)}${on&&on.hours!=null?" · "+(+on.hours).toFixed(1)+" of "+sfpEsc(on.targetHours)+" h":""}${on&&on.lastNight?" · last night "+sfpEsc(on.lastNight):""}</div></td>`
+        +`<td class="n">${on?sfpN(on.fits)+" files<div class=\"sub\">"+sfpEsc(on.gb)+" GB</div>":"<span class=\"sfmuted\">not there any more</span>"}</td>`
+        +`<td class="n"><span class="${homeCls}">${sfpN(r.home)}${homeCls?" ✓":""}</span><div class="sfmini">${sfpMeter(sfpPct(r.home,tot),homeCls?"good":"")}</div>${r.pulledAt?"<div class=\"sub\">pulled "+sfpWhen(r.pulledAt)+"</div>":""}</td>`
+        +`<td class="n hide-narrow"><span class="${verCls}">${sfpN(r.verified)} checked${verCls?" ✓":""}</span><div class="sub">${sfpN(r.shipped)} filed${r.archiveAt?" · counted "+sfpWhen(r.archiveAt):""}</div><div class="sfmini">${sfpMeter(sfpPct(r.verified,r.home),verCls?"good":"warn")}</div></td>`
+        +`<td><span class="sfverdict ${sfpEsc(r.verdict)}">${sfpEsc(r.words)}</span>`
+        +`<div class="sfacts">`+(r.action==="pull"&&doc.canPull?`<button type="button" data-sf="pull" data-p="${sfpEsc(encodeURIComponent(r.name))}">Pull</button>`:"")
+        +(doc.canPull&&r.home>0&&r.verdict!=="pulling"?`<button type="button" data-sf="check" data-p="${sfpEsc(encodeURIComponent(r.name))}" title="Read this project's files again from the telescope and compare (the second check)">Check against the telescope</button>`:"")
+        +`</div></td></tr>`;
+    });
+    h+=`</tbody></table></div><p class="sfmuted" style="font-size:12px;margin:8px 0 0">“Safe to delete” means every file the Seestar holds is home and has been read back on the archive by the PC's night check, and nothing new has landed since the pull. Nothing on this page deletes anything: you clear the Seestar in its app.</p>`;
+  }
+  h+=`</div>`;
+  const pulls=doc.pulls||[];
+  h+=`<div class="card"><div class="eyebrow">Recent pulls</div>`;
+  if(!pulls.length) h+=`<p class="sfmuted">No pulls yet.</p>`;
+  else{
+    h+=`<div class="sfwide"><table class="sftable"><thead><tr><th>When</th><th>Project</th><th>Copied</th><th class="hide-narrow">Speed</th><th>How it ended</th></tr></thead><tbody>`;
+    pulls.forEach(q=>{
+      const ended=q.stopped?`<span class="sfwarnc">stopped: ${sfpEsc(q.stoppedWhy||"")}</span>`:(q.problems?`<span class="sfbad">${sfpN(q.problems)} to look at</span>`:`<span class="sfgood">clean</span>`);
+      h+=`<tr><td class="n">${sfpWhen(q.at)}</td><td>${sfpEsc(q.project)}${q.rehashOnly?" <span class=\"sub\">(check only)</span>":""}</td>`
+        +`<td class="n">${q.files!=null?sfpN(q.files)+" files · "+sfpGB(q.bytes):"—"}</td>`
+        +`<td class="n hide-narrow">${q.rate?sfpRate(q.rate):"—"}${q.drops?" · "+sfpN(q.drops)+" drops":""}</td>`
+        +`<td>${ended}<div class="sub">${q.check==="later"?"check left for later":(q.check==="done"?"checked against the telescope":"")}${q.roofOverride?" · roof check was off":""}${q.seconds?" · "+sfpDur(q.seconds):""}</div></td></tr>`;
+    });
+    h+=`</tbody></table></div>`;
+  }
+  h+=`</div>`;
+  h+=`<div class="card sfmuted" style="font-size:12.5px">The telescope: ${doc.device?"remembered as "+sfpEsc(doc.device)+(doc.deviceRememberedAt?" ("+sfpWhen(doc.deviceRememberedAt)+")":""):"not met yet: scan it"}${doc.deviceMismatchAt?` · <span class="sfbad">a different device answered ${sfpWhen(doc.deviceMismatchAt)}</span>`:""}${doc.darklibrary&&doc.darklibrary.files!=null?" · dark library home: "+sfpN(doc.darklibrary.files)+" files":""}</div>`;
+  return h;
+}
+// </sfpage>
+
+// the Starfront page's glue: fetch the document when the tab opens and when
+// a pull starts or ends or a scan lands; redraw the live box every second
+let SFDOC=null, sfSig="", sfFetchedAt=0;
+async function loadStarfront(force){
+  if(!force && Date.now()-sfFetchedAt<1500) return;
+  sfFetchedAt=Date.now();
+  try{ SFDOC=await api("/api/starfront/page"); }catch(e){ SFDOC={error:"The Starfront page could not be read."}; }
+  const msg=$("#sfMsg")?$("#sfMsg").textContent:"";
+  $("#sfPage").innerHTML=sfPageHtml(SFDOC);
+  if(msg && $("#sfMsg")) $("#sfMsg").textContent=msg;
+}
+function sfTabOpen(){ return $("#tab-starfront") && $("#tab-starfront").style.display!=="none"; }
+function sfTick(sf){
+  const btn=$("#tabBtnStarfront"); if(btn) btn.hidden=!sf;
+  if(!sf || !sfTabOpen()) return;
+  const live=sf.live||{};
+  const sig=[live.running,live.project,live.stage,(live.last||{}).finishedAt,sf.scannedAt].join("|");
+  if(sig!==sfSig || Date.now()-sfFetchedAt>30000){ sfSig=sig; loadStarfront(true); return; }
+  const box=$("#sfLiveBox"); if(box && SFDOC) box.innerHTML=sfLiveHtml(live, SFDOC.canPull, SFDOC.pullWhy);
+}
+async function sfAct(act, project){
+  const say=t=>{ if($("#sfMsg")) $("#sfMsg").textContent=t||""; };
+  let r;
+  if(act==="scan"){ r=await startOp("/api/starfront/scan"); say(r&&r.started?"Scanning the telescope: the Activity log on the Panel page shows it; this page updates when it ends.":(r&&r.error)||""); return; }
+  if(act==="pull-all") r=await api("/api/starfront/pull",{project:"all"});
+  else if(act==="pull") r=await api("/api/starfront/pull",{project});
+  else if(act==="check") r=await api("/api/starfront/pull",{project,rehashOnly:true});
+  else if(act==="stop") r=await api("/api/starfront/stop",{});
+  else if(act==="roof-off") r=await api("/api/starfront/ignore-roof",{on:true});
+  else if(act==="roof-on") r=await api("/api/starfront/ignore-roof",{on:false});
+  say((r&&(r.words||r.error))||"");
+  setTimeout(()=>loadStarfront(true), 1200);
+}
+document.addEventListener("click",ev=>{
+  const b=ev.target.closest && ev.target.closest("#tab-starfront button[data-sf]"); if(!b) return;
+  sfAct(b.dataset.sf, b.dataset.p?decodeURIComponent(b.dataset.p):undefined);
+});
+if($("#btnSfOpenPage")) $("#btnSfOpenPage").onclick=()=>{ const t=$("#tabBtnStarfront"); if(t){ t.hidden=false; t.click(); } };
 function renderStarfront(sf,busy){
   const card=$("#sfCard"); if(!card) return;
   if(!sf){ card.hidden=true; return; }

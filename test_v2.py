@@ -8295,7 +8295,8 @@ check("SF2 the Starfront section's source holds no delete and no write aimed at 
       and _sf2_calls[r"\bopen\(.*[\"'](?:[wax]|r\+)b?\+?[\"']"] == ["_sf_test_damage", "read_roof", "sf_stats_say"]
       and "sf_state_path(SF_PULLS_LOG)" in _sf2src[_sf2src.index("def sf_stats_say"):_sf2src.index("def sf_pulls_log")]
       and _sf2_calls[r"_atomic_write_json\("] == ["sf_write_receipt"]
-      and set(a.strip() for a in _sf2_json) <= {"sf_state_path(SF_STATUS_FILE)", "path", "inv_path", "hdr_path", "sf_state_path(SF_LAST_SCAN_FILE)"}
+      and set(a.strip() for a in _sf2_json) <= {"sf_state_path(SF_STATUS_FILE)", "path", "inv_path", "hdr_path", "sf_state_path(SF_LAST_SCAN_FILE)",
+                                                "sf_state_path(SF_LIVE_FILE)", "sf_state_path(SF_HOME_INDEX)"}     # 1.11.0: the page's files
       and "sf_guard_write(" in _sf2src[_sf2src.index("def _sf_local_move"):_sf2src.index("def sf_set_aside")]
       and "sf_guard_write(path)" in _sf2src[_sf2src.index("def _sf_local_makedirs"):_sf2src.index("def _sf_local_copy")]
       and "sf_guard_write(dst)" in _sf2src[_sf2src.index("def _sf_local_copy"):_sf2src.index("def _sf_local_move")]
@@ -10125,8 +10126,8 @@ check("SF6 projects deleted in the Seestar app are said, with facts, before anyt
       "re-saved under a new name is NOT a loss; the scan itself goes on (exit 0) and the scan file keeps the report",
       lambda: _sc3.returncode == 0
       and "gone: NGC 1499_mosaic, 4 .fit files and 1 stack JPG" in _sc3.stdout
-      and "all of it was home: the importer brought 4 .fit files home on" in _sc3.stdout
-      and "1 sub gone from M 45 (the project is still there); never pulled through the importer" in _sc3.stdout + _sc3.stderr
+      and "all 3 subs were home" in _sc3.stdout
+      and "1 sub gone from M 45 (the project is still there); none of its 1 sub had been brought home by the importer" in _sc3.stdout + _sc3.stderr
       and "new: IC 434, 1 .fit file" in _sc3.stdout
       and "Deleted on the telescope before the importer had all of it: M 45" in _sc3.stdout + _sc3.stderr
       and "gone from M 42" not in _sc3.stdout + _sc3.stderr
@@ -10151,7 +10152,7 @@ check("SF6 a telescope emptied in the Seestar app: the scan first says what went
       "an empty Seestar of the same model looks the same, and what to run if Brett deleted them; it counts "
       "nothing and changes nothing (exit 1, caches byte for byte), and the alarm says the same in short",
       lambda: _sc4.returncode == 1
-      and "gone: M 42, 4 .fit files" in _sc4.stdout + _sc4.stderr and "never pulled through the importer" in _sc4.stdout + _sc4.stderr
+      and "gone: M 42, 4 .fit files" in _sc4.stdout + _sc4.stderr and "none of its 3 subs had been brought home by the importer" in _sc4.stdout + _sc4.stderr
       and "gone: M 45, 1 .fit file" in _sc4.stdout + _sc4.stderr and "gone: IC 434" in _sc4.stdout + _sc4.stderr
       and "now: 0 projects on the telescope" in _sc4.stdout
       and "has the same storage size and dark library as yours" in _sc4.stdout + _sc4.stderr
@@ -10188,14 +10189,22 @@ _scu = probe(SFC.env,
     "ch = m.sf_telescope_changes(inv, {}, {'A': {'pulled': {'files': 1, 'fits': 1}, 'pulledAt': '2026-11-20T10:00:00Z'}})\n"
     "print(json.dumps({'gone': ch['gone'], 'notHome': ch['notHome'],\n"
     "  'none': m.sf_telescope_changes({}, {}, {})['known'],\n"
-    "  'w0': m.sf_home_words(None, 3), 'w1': m.sf_home_words({'pulled': {'files': 5}}, 5)}))\n")
+    "  'w0': m.sf_home_words(None, 3), 'w1': m.sf_home_words({'pulled': {'files': 5}}, 5),\n"
+    "  'x': m.sf_telescope_changes(inv, {}, {}, home={'MyWorks/A_sub/a1.fit': 10, 'MyWorks/A/Stacked_2_A.fit': 20})['gone'],\n"
+    "  'y': m.sf_telescope_changes(inv, {}, {}, home={'MyWorks/A_sub/a1.fit': 10})['gone'],\n"
+    "  'z': m.sf_telescope_changes(inv, {}, {}, home={'MyWorks/A_sub/a1.fit': 11})['gone']}))\n")
 check("SF6 the report counts only the frames (a .fit, and a stack's JPG; a sub's JPG and a thumbnail are left out); "
-      "part of a project home is said with the numbers ('only 1 of its 2 .fit files…'); an old pull's record "
-      "without a .fit count uses its file count; with no earlier scan there is nothing to report",
-      lambda: _scu["gone"][0]["fits"] == 2 and _scu["gone"][0]["stackJpgs"] == 0 and _scu["gone"][0]["home"] is False
-      and "only 1 of its 2 .fit files had been brought home by the importer on 2026-11-20" in _scu["gone"][0]["words"]
-      and _scu["notHome"] == ["A"] and _scu["none"] is False
-      and _scu["w0"][0] is False and _scu["w1"][0] is True,
+      "with the home index (1.11.0) each file gone is looked up by its path and size: all home is safe, a stack "
+      "not home is said apart and never makes a sub look lost, a different size is not home; without the index a "
+      "smaller count from the last pull is NOT called a loss (Rosette, 28 Nov 2026: a later pull of a thinned "
+      "project counts less), only 'never pulled' is; with no earlier scan there is nothing to report",
+      lambda: _scu["gone"][0]["fits"] == 2 and _scu["gone"][0]["stackJpgs"] == 0 and _scu["gone"][0]["home"] is None
+      and "pulled through the importer on 2026-11-20 (1 .fit files at its last pull)" in _scu["gone"][0]["words"]
+      and _scu["notHome"] == [] and _scu["none"] is False
+      and _scu["w0"][0] is False and _scu["w1"][0] is True
+      and _scu["x"][0]["home"] is True and _scu["x"][0]["words"] == "all 1 sub was home"
+      and _scu["y"][0]["home"] is True and "1 of its 1 stack was not" in _scu["y"][0]["words"]
+      and _scu["z"][0]["home"] is False and "none of its 1 sub had been brought home" in _scu["z"][0]["words"],
       json.dumps(_scu))
 
 # ── Chain SF, 1.10.8: the roof share's guest sign-in; "ignore the roof today" ──
@@ -10314,6 +10323,137 @@ _sl6 = probe({**SFL.env, "STARFRONT_SOURCE_CHECK": "sometimes"},
     "print(json.dumps({'v': m.STARFRONT_SOURCE_CHECK, 'later': m.sf_source_check_later()}))\n")
 check("SF8 a setting that is neither 'now' nor 'later' keeps the check in the pull (the safe default)",
       lambda: _sl6.get("v") == "now" and _sl6.get("later") is None, json.dumps(_sl6))
+
+# ── Chain SF, 1.11.0: the panel's Starfront page (the live file, Stop, the archive tally, the verdicts) ──
+print("\n── Chain SF, 1.11.0: the live file, Stop, the archive tally and the page's verdicts ──")
+# Brett, 28 Nov 2026: "does the FITS importer web page give me indication as to what's going on?"
+SFQ = sfp_env("SFQ", darks=0)
+SFQ.env.update({"STARFRONT_WORKERS": "2", "ASTRO_TEST_UNBUFFERED": "1", "ASTRO_TEST_SF_TIME_SCALE": "0.001"})
+os.makedirs(os.path.join(SFQ.archive, "S50P"))                       # the archive is there, so the pulls ship
+for _proj, _n in (("M 33", 3), ("M 81", 2), ("M 101", 2)):
+    for _i in range(_n):
+        os.utime(sfp_sub(SFQ, _proj, f"20261105-2{_i}0000"), (_sfdt(2026, 11, 6, 3, 0, tzinfo=_sftz.utc).timestamp(),) * 2)
+sfq_roof(SFQ, 15, "Roof Status: CLOSED\n", (2026, 11, 7, 0, 0))
+SFQ.run("--starfront-scan", extra_env=SFP_DAY_ENV)
+_SFQ_SPY = ("extra['live'] = []\n_w = m._write_json_file\n"
+            "def spy(path, data):\n"
+            "    if os.path.basename(path) == m.SF_LIVE_FILE: extra['live'].append(dict(data))\n"
+            "    return _w(path, data)\n"
+            "m._write_json_file = spy\n")
+_q1 = sfp_pull(SFQ, "M 33", before=_SFQ_SPY)
+_q1live = _q1["extra"]["live"]
+_q1stages = [d.get("stage") for d in _q1live if d.get("running")]
+_q1copy = [d for d in _q1live if d.get("stage") == "copying"]
+check("SF9 a pull keeps the live file as it goes: it starts ('starting', the project, its pid), lists the telescope "
+      "('listing', with a count of files found), copies (files and bytes done of the total, the speeds, the time "
+      "left), ships, and ends with running false and how it ended ('pulled and verified'); a dry run writes none",
+      lambda: _q1["ok"] is True and _q1stages[0] == "starting" and "listing" in _q1stages and "shipping" in _q1stages
+      and any(d.get("listed", 0) >= 3 for d in _q1live if d.get("stage") == "listing")
+      and _q1copy and _q1copy[-1]["files"] == 3 and _q1copy[-1]["project"] == "M 33"
+      and isinstance(_q1copy[-1]["pid"], int) and "bytesDone" in _q1copy[-1] and "etaSeconds" in _q1copy[-1]
+      and _q1live[-1]["running"] is False and _q1live[-1]["last"]["project"] == "M 33" and _q1live[-1]["last"]["ok"] is True
+      and "pulled and verified" in _q1live[-1]["last"]["words"]
+      and sfp_pull(SFQ, "M 81", dry_run=True, before=_SFQ_SPY)["extra"]["live"] == [],
+      json.dumps(_q1live)[:1500])
+_q2 = sfp_pull(SFQ, "M 81", before=_SFQ_SPY + (
+    "_cw = m._sf_copy_work\nn_done = [0]\n"
+    "def cw(job, ctx):\n"
+    "    r = _cw(job, ctx); n_done[0] += 1\n"
+    "    if n_done[0] == 1: open(m.sf_state_path(m.SF_STOP_FLAG), 'w').close()\n"
+    "    return r\n"
+    "m._sf_copy_work = cw\n"), env={**SFQ.env, "STARFRONT_WORKERS": "1", "ASTRO_TEST_SF_SLOW_MS": "80"})
+_q2st = sfp_status(SFQ)["projects"]["M 81"]
+check("SF9 Stop (the flag file starfront-stop, which the panel's button writes) ends a running pull cleanly: it stops "
+      "after the file in flight, says it was stopped from the panel, keeps what came home (1 of 2), does not talk "
+      "about the roof; the flag is left as it is (nothing here deletes anything)",
+      lambda: _q2["ok"] is False and _q2.get("stopped") == "stopped from the panel (Stop was pressed)"
+      and _q2st["pulled"]["files"] == 1 and _q2st["pulled"]["of"] == 2
+      and os.path.exists(os.path.join(SFQ.state, "starfront-stop"))
+      and _q2["extra"]["live"][-1]["running"] is False,
+      json.dumps({k: _q2.get(k) for k in ("ok", "stopped", "reason")}) + json.dumps(_q2st))
+_q3stop = os.path.join(SFQ.state, "starfront-stop")
+os.utime(_q3stop, (time.time() - 600,) * 2)                                     # the Stop of the run before, ten minutes ago
+_q3 = SFQ.run("--starfront-pull", "M 81", extra_env=SFP_DAY_ENV)
+check("SF9 a Stop flag written before a pull began is not a Stop for it (only one written after the pull began "
+      "counts): it is left alone, and the pull carries on to the end (the second file of M 81 comes home)",
+      lambda: _q3.returncode == 0 and "stopped from the panel" not in _q3.stdout + _q3.stderr
+      and sfp_status(SFQ)["projects"]["M 81"]["pulled"]["files"] == 2 and os.path.exists(_q3stop),
+      _q3.stdout[-900:] + _q3.stderr)
+_q4 = probe(SFQ.env, _SFQ_SPY.replace("extra['live']", "live") .replace("live = []", "live = []") +
+    "_inner = m._starfront_pull_inner\n"
+    "def inner(project, **kw):\n"
+    "    r = _inner(project, **kw)\n"
+    "    if project == 'M 101': open(m.sf_state_path(m.SF_STOP_FLAG), 'w').close()\n"
+    "    return r\n"
+    "m._starfront_pull_inner = inner\n"
+    f"r = m.run_starfront_pull_all(now={SFP_DAY})\n"
+    "print('\\n' + json.dumps({'ok': r['ok'], 'done': r['done'], 'flag': m.sf_stop_requested(),"
+    " 'last': live[-1], 'mid': [d for d in live if d.get('running')][:1]}, default=str))\n")
+check("SF9 in a series, Stop ends the series between projects: the project being pulled finishes, the next is not "
+      "started, the live file kept 'project n of N' while it ran and ends with running false; once the series is over "
+      "the flag no longer counts for anything",
+      lambda: _q4.get("ok") is False and _q4.get("done") == ["M 101"] and _q4.get("flag") is False
+      and _q4["last"]["running"] is False and _q4["mid"] and _q4["mid"][0]["index"] == 1 and _q4["mid"][0]["of"] == 3,
+      json.dumps(_q4)[:1200])
+_q5a = sfp_status(SFQ)["projects"]["M 33"].get("archive") or {}
+_arch_files = [f for f in sfp_files(SFQ.archive) if f.startswith("S50P-Starfront/") and "M 33" in f]
+pc_put_rows(os.path.join(SFQ.archive, "_verify", "pc", "verified.jsonl"),
+            [{"relpath": f, "sha256": sfp_sha(os.path.join(SFQ.archive, f)), "size": os.path.getsize(os.path.join(SFQ.archive, f)),
+              "verifiedAt": "2026-11-28T033000"} for f in _arch_files], "a")
+_q5ship = SFQ.run("--ship")
+_q5b = sfp_status(SFQ)["projects"]["M 33"].get("archive") or {}
+check("SF9 the ship counts each Starfront project's ledger rows into the status file for the page: after the pull "
+      "(which ships) M 33 has 3 home, 3 checked against the telescope, 3 shipped, none yet checked on the archive; "
+      "once the night check has read them (verified.jsonl) the next ship counts 3 checked on the archive",
+      lambda: _q5a.get("home") == 3 and _q5a.get("sourceChecked") == 3 and _q5a.get("shipped") == 3
+      and _q5a.get("verified") == 0 and _q5a.get("at") and len(_arch_files) == 3
+      and _q5ship.returncode == 0 and _q5b.get("verified") == 3 and _q5b.get("display"),
+      json.dumps(_q5a) + json.dumps(_q5b) + str(_arch_files) + _q5ship.stdout[-400:])
+SFQ.run("--starfront-scan", extra_env=SFP_DAY_ENV)
+_q6 = probe(SFQ.env, f"d = m.starfront_page_doc(now={SFP_DAY})\nprint(json.dumps(d, default=str))\n")
+_q6rows = {r["name"]: r for r in _q6.get("projects", [])}
+check("SF9 the page's document joins the small files: M 33 is 'safe' (everything the Seestar holds is home and "
+      "checked on the archive), the others say where they stand; the last pulls come newest first with their "
+      "numbers; the storage, the live file and the remembered telescope are there",
+      lambda: _q6.get("schema") == "starfront-page/1" and _q6rows["M 33"]["verdict"] == "safe"
+      and _q6rows["M 33"]["onSeestar"]["fits"] == 3 and _q6rows["M 33"]["verified"] == 3
+      and _q6rows["M 81"]["verdict"] in ("waiting", "shipping", "safe") and _q6rows["M 101"]["verdict"] in ("waiting", "shipping")
+      and [p["project"] for p in _q6["pulls"]][:1] == ["M 101"] and _q6["pulls"][0]["files"] == 2
+      and _q6["scan"]["storage"]["freeGb"] == 34.0 and _q6["live"]["running"] is False and _q6["device"],
+      json.dumps(_q6, default=str)[:1800])
+_q7 = probe(SFQ.env,
+    "V = lambda *a: list(m.sf_page_verdict(*a))\n"
+    "sp = {'status': 'collecting', 'subs': 10}\n"
+    "print(json.dumps({\n"
+    " 'pulling': V('A', sp, {}, {'running': True, 'project': 'A'}),\n"
+    " 'notpulled': V('A', sp, {}, {}),\n"
+    " 'more': V('A', sp, {'pulled': {'files': 7, 'of': 10}}, {}),\n"
+    " 'new': V('A', sp, {'pulled': {'files': 10, 'of': 10}}, {}),\n"
+    " 'shipping': V('A', sp, {'status': 'pulled-awaiting-clear', 'pulled': {'files': 10, 'of': 10, 'fits': 10}}, {}),\n"
+    " 'waiting': V('A', sp, {'status': 'pulled-awaiting-clear', 'archive': {'home': 10, 'shipped': 10, 'verified': 9}}, {}),\n"
+    " 'safe': V('A', sp, {'status': 'pulled-awaiting-clear', 'archive': {'home': 10, 'shipped': 10, 'verified': 10}}, {}),\n"
+    " 'check': V('A', sp, {'status': 'pulled-awaiting-clear', 'archive': {'home': 10, 'verified': 10, 'clearBlocked': 1}}, {}),\n"
+    " 'gone': V('A', None, {'archive': {'home': 10, 'verified': 10}}, {}),\n"
+    " 'stacks': V('A', {'status': 'stacks-only'}, {}, {})}))\n")
+check("SF9 every verdict in words: being pulled; not pulled (a Pull button); pull 3 more; new frames since the "
+      "pull; home but not yet shipped; on the archive and waiting for the night check; safe to delete in the "
+      "Seestar app only when every file is checked there; a mismatch says look first, never safe; a project "
+      "gone from the Seestar says whether all of it is checked on the archive; stacks only",
+      lambda: _q7["pulling"][0] == "pulling" and _q7["notpulled"] == ["not-pulled", "Not pulled yet", "pull"]
+      and _q7["more"][:2] == ["more", "Pull 3 more"] and _q7["more"][2] == "pull" and _q7["new"][0] == "new"
+      and _q7["shipping"][0] == "shipping" and _q7["waiting"][0] == "waiting"
+      and _q7["safe"] == ["safe", "Safe to delete in the Seestar app", None] and _q7["check"][0] == "check"
+      and "look before deleting" in _q7["check"][1] and _q7["gone"][0] == "gone" and "all of it on the archive" in _q7["gone"][1]
+      and _q7["stacks"][0] == "stacks",
+      json.dumps(_q7))
+_q8 = probe({**SFQ.env}, "print(json.dumps(m.starfront_panel_status().get('live')))\n")
+check("SF9 the panel's Starfront status carries the live file (read every second), and a 'running' file whose "
+      "pull is no longer alive reads as not running",
+      lambda: isinstance(_q8, dict) and _q8.get("running") is False
+      and probe(SFQ.env, "import json as j\np = m.sf_state_path(m.SF_LIVE_FILE)\n"
+                         "m._write_json_file(p, {'running': True, 'pid': 999999, 'project': 'X'})\n"
+                         "print(j.dumps(m.sf_live_read()))\n").get("running") is False,
+      json.dumps(_q8))
 
 print("\n── Chain GD: the guards — the note in _verify, lost history, a failed nightly, agents really loaded (1.10.1) ──")
 # 31 Oct 2026: the archive's _verify folder was moved aside by hand. The

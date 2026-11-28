@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.11.0 (2026-11-28): the Starfront page
+
+Brett: "does the FITS importer web page give me indication as to what's going on?", then "can we plan and agree what a sixth page could look like dedicated to Starfront, the data on the Seestar, what's pulled, what's not?" Planned and agreed first; he chose buttons from the start.
+
+- **A sixth tab, Starfront.** The tunnel, the roof (and Ignore the roof today), the Seestar's storage as a bar, and what changed since the last scan. The pull running now: a progress bar, the project and its place in the run, files and GB done, the speed, the time left, the link drops, and **Stop**. Every project: on the Seestar, home on C:, on the archive and checked there, and what to do (Pull, Pull N more, new frames since the pull, waiting for the ship or the night check, **Safe to delete in the Seestar app**, or look first after a mismatch), with Pull and **Check against the telescope** buttons. The last ten pulls. The remembered telescope. Nothing on the page deletes anything.
+- **The buttons start the importer as its own process** (its output in `starfront-pull-panel.log`), so a panel restart never stops a pull; one pull at a time, whoever started it. **Stop** is a flag file the pull reads every second: it stops after the files on their way and keeps everything. Only a Stop pressed after the pull began counts, so the flag is never deleted and an old one never stops a later pull.
+- **Every pull keeps a live file** (`starfront-pull-live.json`): the stage (listing, copying, checking, filing into the archive), counts, speeds and time left. The minute of listing the telescope at a project's start now says so and counts the files found, on the screen too.
+- **Each ship and each pull count the Starfront files** per project (home, checked against the telescope, filed, checked on the archive) into `starfront-status.json`, and keep a list of every Starfront file home (`starfront-home-index.json`).
+- **Fixed: the scan's "was it home?" for files deleted on the telescope** is now exact, file by file, from that list. On 28 Nov it said only 1 of Rosette's 353 files had been brought home: it had compared the last pull's count (a re-run after Brett had thinned the project counted only what was left) with the scan before. Without the list (before the first ship of 1.11.0) a smaller count is no longer called a loss.
+- The Observatory's Starfront card no longer says pulls come later.
+- Eight checks in a new chain SF9; SF6 updated; nine Starfront-page checks in the panel suite.
+
+Mac / Windows: the page shows on the PC, where the Starfront pull runs; a Mac shows no Starfront tab unless its config names the share.
+
+1105 end-to-end checks (864 engine + 241 panel). On Linux here: engine 858 passed, 4 skipped, the two Mac/PC-only owner lines; panel 241 passed.
+
 ## 1.10.9 (2026-11-27): the second read of the telescope can wait
 
 Watching M 31's 1,204 files being read again from the telescope after the copy, Brett asked: "do we have to do this? Is there not a better, more efficient way?" The second read proves the telescope's bytes are the copy's, the proof a clear would need; but nothing deletes from the Starfront telescope yet (Brett clears it in the Seestar app after the archive's check), every copy is already checked twice on the PC, and the link is WireGuard, which checks every packet. It doubled every pull's traffic.

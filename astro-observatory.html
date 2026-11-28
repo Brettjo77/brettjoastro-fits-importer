@@ -2804,7 +2804,7 @@ function sfStorageCard(sf){ const card=el("div","card reveal"); const m=sfStorag
   if(m&&m.warn){ const n=el("div","sfnote"); n.append(glyph("warn")); n.append(el("span",null,m.warn)); card.append(n); } return card; }
 /* (e) the status lines */
 function sfStatusCard(sf){ const card=el("div","card reveal"); card.append(el("h2",null,"Tunnel, roof and the scan")); const ul=el("div","sum sfsum"); ul.style.marginTop="12px"; for(const l of sfStatusLines(sf)){ ul.append(el("div","k",l.k)); const v=el("div","v"+(l.warn?" sfwarn":""),l.v); ul.append(v); } card.append(ul);
-  card.append(el("p","sub prose","Phase 1 is read only: the PC lists the share, reads headers and the roof file, and writes nothing on the Seestar. Pull and clear come later.")); return card; }
+  card.append(el("p","sub prose","The PC lists the share and pulls the frames home; nothing on the Seestar is ever written or deleted. The panel\u2019s Starfront tab shows each pull as it runs and what is safe to delete in the Seestar app.")); return card; }
 RENDER.starfront=function(root){
   const sf=SF(); if(!sf){ root.append(el("p","sub","No Starfront scan yet. Once the PC has run its Starfront scan and rebuilt the record, this view shows the remote Seestar's projects, nights, storage, tunnel and roof.")); return; }
   const head=el("div","layerhead"); const h2=el("h2"); h2.append(camDot(sf.camera),document.createTextNode("Starfront")); const st=el("span","site",sf.site); st.title="Site: "+sf.site; h2.append(st); head.append(h2); head.append(el("div","sub",sf.camera+" · "+sfLastScanTxt(sf)+(sf.paused?" · scans paused":"")+(sf.tunnel&&!sf.tunnel.up?" · tunnel down":""))); root.append(head);

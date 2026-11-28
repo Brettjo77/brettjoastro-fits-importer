@@ -56,7 +56,7 @@ from collections import defaultdict, deque
 from datetime import date, datetime, timedelta, timezone
 
 # One version for every platform (1.5.0: the Windows 11 edition joins the Mac).
-VERSION = "1.10.9"
+VERSION = "1.11.0"
 IS_WINDOWS = os.name == "nt"
 IS_MAC = sys.platform == "darwin"
 PLATFORM = "windows" if IS_WINDOWS else ("mac" if IS_MAC else "linux")
@@ -1048,6 +1048,9 @@ SF_STATUS_FILE = "starfront-status.json"
 SF_ROOF_LOG = "starfront-roof.jsonl"
 SF_LAST_SCAN_FILE = "starfront-last-scan.json"
 SF_PULLS_LOG = "starfront-pulls.jsonl"     # one row of statistics per pull or source check (1.10.4)
+SF_LIVE_FILE = "starfront-pull-live.json"  # what a running pull is doing, for the panel's Starfront page (1.11.0)
+SF_STOP_FLAG = "starfront-stop"            # the panel's Stop: a running pull stops cleanly when it sees it (1.11.0)
+SF_HOME_INDEX = "starfront-home-index.json"  # every Starfront file this computer has home, by its path on the telescope (1.11.0)
 SF_PAUSE_FLAG = "starfront-pause"
 SF_VPN_HOLD_FLAG = "starfront-vpn-hold"
 SF_LEDGER_SAVE_EVERY = 25           # the pull saves the ledger after this many files, and at the end
@@ -5996,6 +5999,8 @@ def _run_ship(state, dry_run=False, mount=None, checksum=True, lock=None):
     stamped = _ship_apply_verified(state, mount)
     if stamped:
         success(f"{stamped} frame(s) confirmed verified by the PC sweep")
+    if not dry_run:
+        sf_archive_tally_quietly(state)      # 1.11.0: the Starfront page's archive columns
     rows = own_ship_rows(mount)
     resent = _ship_apply_problems(state, mount, rows)
     if resent:
@@ -6151,6 +6156,7 @@ def _run_ship(state, dry_run=False, mount=None, checksum=True, lock=None):
     publish_receipts(mount)
     state.publish_mirror()
     rebuild_projects_quietly(state)         # this computer's own list, as fresh as its ship
+    sf_archive_tally_quietly(state)
     return True
 
 def publish_receipts(mount=None):
@@ -14014,6 +14020,8 @@ def _sf_scandir(path):
                 continue
             st = e.stat(follow_symlinks=False)
             out.append((e.name, e.is_dir(follow_symlinks=False), int(st.st_size), int(st.st_mtime_ns), False))
+    if _SF_LIVE_CTX["project"] and _SF_LIVE_CTX["stage"] in ("starting", "listing"):
+        sf_live_listed(_SF_LIVE_CTX["listed"] + sum(1 for row in out if not row[1]))
     return out
 
 _SF_DENIED_ONCE = False                       # the ASTRO_TEST_SF_DENY_ONCE hook has fired
@@ -14672,12 +14680,47 @@ def sf_tally(entries):
         what = sf_counted(rel, part, kind)
         if not what or not project:
             continue
-        t = out.setdefault(project, {"fits": 0, "stackJpgs": 0, "bytes": 0, "subRels": set()})
+        t = out.setdefault(project, {"fits": 0, "stackJpgs": 0, "bytes": 0, "subRels": set(), "stackRels": set(),
+                                     "sizes": {}})
         t["fits" if what == "fit" else "stackJpgs"] += 1
         t["bytes"] += int(size or 0)
+        t["sizes"][rel] = int(size or 0)
         if what == "fit" and part in ("subs", "panels"):
             t["subRels"].add(rel)
+        elif what == "fit":
+            t["stackRels"].add(rel)
     return out
+
+def sf_home_words_exact(subs, stacks, sizes, home):
+    """(safe, words) from the home index (1.11.0): each file gone from the
+    telescope looked up, by its path and size, among the Starfront files this
+    computer has home. Safe when every sub is home; a stack the Seestar
+    re-saved after the pull is said apart."""
+    def is_home(rel):
+        h = home.get(rel)
+        return h is not None and int(h) == int(sizes.get(rel, -1))
+    sh = sum(1 for r in subs if is_home(r))
+    kh = sum(1 for r in stacks if is_home(r))
+    n, k = len(subs), len(stacks)
+    stack_words = ""
+    if k and kh < k:
+        stack_words = (f"; {k - kh} of its {k} stack{'' if k == 1 else 's'} {'was' if k - kh == 1 else 'were'} not "
+                       f"(the Seestar's own stacked picture, re-made from the subs)")
+    if not n:
+        return (kh == k), ("all of it was home" if kh == k else f"{k - kh} of its {k} stacks were not home")
+    if sh == n:
+        return True, f"all {n:,} sub{'' if n == 1 else 's'} {'was' if n == 1 else 'were'} home{stack_words}"
+    if sh == 0:
+        return False, (f"none of its {n:,} sub{'' if n == 1 else 's'} had been brought home by the importer "
+                       f"(not kept anywhere unless you copied them by hand){stack_words}")
+    return False, (f"{n - sh:,} of its {n:,} subs had not been brought home by the importer (not kept anywhere "
+                   f"unless you copied them by hand){stack_words}")
+
+def sf_home_index_read():
+    """{path on the telescope: size} of every Starfront file home here, or
+    None before the first ship of 1.11.0 has written it."""
+    d = _read_json_file(sf_state_path(SF_HOME_INDEX))
+    return d.get("files") if d.get("schema") == "starfront-home/1" and isinstance(d.get("files"), dict) else None
 
 def sf_home_words(rec, fits_listed):
     """(safe, words): what the importer had brought home of a project, from
@@ -14691,13 +14734,17 @@ def sf_home_words(rec, fits_listed):
     when = f" on {when}" if when else ""
     if fits >= fits_listed:
         return True, f"all of it was home: the importer brought {fits:,} .fit file{'' if fits == 1 else 's'} home{when}"
-    return False, (f"only {fits:,} of its {fits_listed:,} .fit files had been brought home by the importer{when}; "
-                   f"the other {fits_listed - fits:,} are not kept anywhere unless you copied them by hand")
+    # the status record counts only the LAST pull's listing (a later pull of a thinned project counts
+    # less), so a smaller number here is not proof of a loss: said as such (26 Nov 2026, Rosette)
+    return None, (f"pulled through the importer{when} ({fits:,} .fit files at its last pull); the exact count, "
+                  f"file by file, shows after the next ship")
 
-def sf_telescope_changes(inv_before, files, status_projects, last_at=None):
+def sf_telescope_changes(inv_before, files, status_projects, last_at=None, home=None):
     """The facts of what changed since the last scan: gone projects, files
     gone from a project still there, new projects, and what is there now.
-    Pure: reads only its arguments."""
+    Pure: reads only its arguments. `home` (the home index, 1.11.0) makes
+    "was it home?" exact, file by file; without it the words come from the
+    status record's count of the last pull, said as such."""
     before = sf_tally((rel, e.get("size"), e.get("project"), e.get("part"), e.get("kind"))
                       for rel, e in (inv_before or {}).items() if isinstance(e, dict))
     now = sf_tally((rel, row[0], row[2], row[3], None) for rel, row in (files or {}).items())
@@ -14706,13 +14753,19 @@ def sf_telescope_changes(inv_before, files, status_projects, last_at=None):
     for name in sorted(before):
         b = before[name]
         if name not in now:
-            safe, words = sf_home_words(sp.get(name), b["fits"])
+            if home is not None:
+                safe, words = sf_home_words_exact(b["subRels"], b["stackRels"], b["sizes"], home)
+            else:
+                safe, words = sf_home_words(sp.get(name), b["fits"])
             gone.append({"project": name, "fits": b["fits"], "stackJpgs": b["stackJpgs"],
                          "gb": round(b["bytes"] / 1e9, 2), "home": safe, "words": words})
             continue
         lost = b["subRels"] - now[name]["subRels"]
         if lost:
-            safe, words = sf_home_words(sp.get(name), b["fits"])
+            if home is not None:
+                safe, words = sf_home_words_exact(lost, set(), b["sizes"], home)
+            else:
+                safe, words = sf_home_words(sp.get(name), b["fits"])
             thinner.append({"project": name, "goneFits": len(lost), "home": safe, "words": words})
     for name in sorted(now):
         if name not in before:
@@ -14722,7 +14775,7 @@ def sf_telescope_changes(inv_before, files, status_projects, last_at=None):
               "gb": round(now[name]["bytes"] / 1e9, 2)} for name in sorted(now)]
     return {"since": last_at, "known": bool(before), "gone": gone, "thinner": thinner, "new": new, "there": there,
             "changed": bool(gone or thinner or new),
-            "notHome": [g["project"] for g in gone + thinner if not g["home"]]}
+            "notHome": [g["project"] for g in gone + thinner if g["home"] is False]}
 
 def sf_changes_record(ch):
     """The changes report as it is kept in the scan file (no file lists)."""
@@ -14743,11 +14796,11 @@ def sf_say_changes(ch, disk=None):
         line = (f"  gone: {g['project']}, {g['fits']:,} .fit file{'' if g['fits'] == 1 else 's'}"
                 + (f" and {g['stackJpgs']} stack JPG{'' if g['stackJpgs'] == 1 else 's'}" if g["stackJpgs"] else "")
                 + f", {g['gb']} GB; {g['words']}")
-        (info if g["home"] else warn)(line)
+        (warn if g["home"] is False else info)(line)
     for t in ch["thinner"]:
         line = (f"  {t['goneFits']:,} sub{'' if t['goneFits'] == 1 else 's'} gone from {t['project']} (the project "
                 f"is still there); {t['words']}")
-        (info if t["home"] else warn)(line)
+        (warn if t["home"] is False else info)(line)
     for n in ch["new"]:
         info(f"  new: {n['project']}, {n['fits']:,} .fit file{'' if n['fits'] == 1 else 's'}, {n['gb']} GB")
     if ch["notHome"]:
@@ -14816,12 +14869,18 @@ def run_starfront_scan(now=None):
     remembered = sf_device_remembered(status)
     t0 = time.monotonic()
     try:
+        if _SF_LIVE_CTX["project"]:
+            info("Listing the telescope's files (a minute or two over the tunnel)...")
+            sf_live_file_write(stage="listing", force=True)
         listing = sf_signed_in(lambda: sf_list_share(STARFRONT_SHARE))
+        if _SF_LIVE_CTX["project"]:
+            _SF_LIVE_CTX["listed"] = len(listing.get("files") or {})
+            sf_live_file_write(stage="listing", force=True)
         files = listing["files"]
         disk = sf_disk_usage(STARFRONT_SHARE)
         # first the facts: what is there, and what changed since the last
         # scan (1.10.7), said before anything is judged
-        changes = sf_telescope_changes(inv_before, files, projects_before, last_at)
+        changes = sf_telescope_changes(inv_before, files, projects_before, last_at, home=sf_home_index_read())
         sf_say_changes(changes, disk)
         # which telescope is this? Decided before a single file is opened
         seen = sf_device_fingerprint(listing["darkPairs"], disk[0] if disk else None)
@@ -15745,6 +15804,10 @@ def sf_pull_watcher(now_utc):
     def check():
         t = time.monotonic()
         now = now_utc + timedelta(seconds=t - t0)
+        if t - last.get("stop", 0.0) >= 1.0 * scale:
+            last["stop"] = t
+            if sf_stop_requested():
+                return SF_STOP_WORDS
         if STARFRONT_DAYTIME_ONLY and t - last["sun"] >= SF_PULL_SUN_EVERY * scale:
             last["sun"] = t
             if sf_sun_altitude(STARFRONT_LAT, STARFRONT_LON, now) <= 0:
@@ -15899,6 +15962,121 @@ def sf_stats_tick(stats, drops=0, force=False):
         log(sf_stats_text(stats, drops, now))
     if not force:
         sf_live_show(stats)
+    sf_live_file_write(stats=stats, drops=drops, force=force)
+
+# ── the live file and the Stop flag (1.11.0, the panel's Starfront page) ──────
+# Brett, 28 Nov 2026: "does the FITS importer web page give me indication as
+# to what's going on?" A pull, whoever started it (the panel's buttons, the
+# scheduled task, PowerShell), keeps starfront-pull-live.json in the state
+# folder: the stage, the project and its place in a series, files and bytes
+# done of the total, the speed, the time left, the link drops, at most every
+# SF_LIVE_FILE_EVERY seconds. At the end it says running false and how it
+# ended; it is never deleted. A dry run writes nothing. The flag file
+# starfront-stop (the panel's Stop) ends a pull cleanly, as an open roof
+# does: what finished is kept, and running it again carries on. Nothing here
+# deletes anything, the flag included: a Stop counts only when the flag was
+# written after the pull (or the series) began, so an old one is left alone.
+SF_LIVE_FILE_EVERY = 2.0
+_SF_LIVE_CTX = {"project": None, "index": None, "of": None, "series": False, "startedAt": None,
+                "startedWall": None, "last": 0.0, "stage": None, "listed": 0}
+
+def sf_live_file_write(stage=None, stats=None, drops=0, force=False):
+    """Write what the running pull is doing (only inside a pull)."""
+    ctx = _SF_LIVE_CTX
+    if not ctx["project"]:
+        return
+    now = time.monotonic()
+    if not force and now - ctx["last"] < SF_LIVE_FILE_EVERY * _sf_scale():
+        return
+    ctx["last"] = now
+    if stage:
+        ctx["stage"] = stage
+    elif stats is not None:
+        ctx["stage"] = "copying" if str(stats.get("label", "")).lower().startswith("copy") else "checking"
+    doc = {"running": True, "pid": os.getpid(), "project": ctx["project"], "index": ctx["index"], "of": ctx["of"],
+           "stage": ctx["stage"], "startedAt": ctx["startedAt"], "at": _utc_iso(), "drops": int(drops)}
+    if ctx["stage"] == "listing":
+        doc["listed"] = ctx["listed"]
+    if stats is not None:
+        recent, whole = sf_stats_rates(stats, now)
+        left = stats["bytes"] - stats["doneBytes"]
+        rate = recent if recent > 0 else whole
+        doc.update({"files": stats["files"], "filesDone": stats["doneFiles"], "bytes": stats["bytes"],
+                    "bytesDone": stats["doneBytes"], "rateNow": round(recent or 0), "rateAvg": round(whole or 0),
+                    "etaSeconds": round(left / rate) if left > 0 and rate > 0 else (0 if left <= 0 else None)})
+    try:
+        _write_json_file(sf_state_path(SF_LIVE_FILE), doc)
+    except OSError as e:
+        debug(f"the live file was not written: {e}")
+
+def sf_live_listed(n):
+    """Files found so far while the share is listed at a pull's start: kept
+    for the panel, and said on a screen, so the minute of listing is not a
+    silent one (Brett, 27 Nov 2026: "how do I know if it is doing something?")."""
+    ctx = _SF_LIVE_CTX
+    if not ctx["project"]:
+        return
+    ctx["listed"] = int(n)
+    sf_live_file_write(stage="listing")
+    if sf_live_on():
+        now = time.monotonic()
+        if now - _SF_LIVE["last"] >= SF_LIVE_EVERY * _sf_scale():
+            _SF_LIVE["last"] = now
+            text = f"  Listing the telescope: {n:,} files so far"
+            pad = max(0, _SF_LIVE["shown"] - len(text))
+            try:
+                sys.stdout.write("\r" + text + " " * pad)
+                sys.stdout.flush()
+                _SF_LIVE["shown"] = len(text) + pad
+            except (OSError, ValueError):
+                pass
+
+def sf_live_begin(project, index=None, of=None):
+    """A pull of `project` starts (a series sets index and of)."""
+    ctx = _SF_LIVE_CTX
+    if not ctx["series"]:
+        ctx["startedAt"], ctx["startedWall"] = _utc_iso(), time.time()
+    ctx.update({"project": str(project), "index": index, "of": of, "stage": "starting", "listed": 0})
+    sf_live_file_write(stage="starting", force=True)
+
+def sf_live_end(ok, words, project=None, final=False):
+    """A pull (or, final, the whole series) has ended: running false, how it ended."""
+    ctx = _SF_LIVE_CTX
+    if ctx["series"] and not final:
+        return
+    doc = {"running": False, "at": _utc_iso(), "startedAt": ctx["startedAt"],
+           "last": {"project": project or ctx["project"], "ok": bool(ok), "words": str(words or ""),
+                    "of": ctx["of"], "finishedAt": _utc_iso()}}
+    ctx.update({"project": None, "index": None, "of": None, "series": False, "stage": None, "listed": 0,
+                "startedWall": None})
+    try:
+        _write_json_file(sf_state_path(SF_LIVE_FILE), doc)
+    except OSError as e:
+        debug(f"the live file was not written: {e}")
+
+def sf_live_read():
+    """The live file as the panel reads it; a 'running' file whose pull is no
+    longer alive (a closed window, a crash) reads as not running."""
+    d = _read_json_file(sf_state_path(SF_LIVE_FILE))
+    if not d:
+        return {}
+    if d.get("running") and isinstance(d.get("pid"), int) and not pid_alive(d["pid"]):
+        d = {**d, "running": False, "ended": "the pull's window closed or it stopped without saying so"}
+    return d
+
+def sf_stop_requested():
+    """Was Stop pressed for THIS pull (or series)? Only a flag written after it
+    began counts; one from before, which nothing was running to see, is left
+    alone and never stops a later pull."""
+    began = _SF_LIVE_CTX.get("startedWall")
+    if began is None:
+        return False
+    try:
+        return os.stat(sf_state_path(SF_STOP_FLAG)).st_mtime >= began
+    except OSError:
+        return False
+
+SF_STOP_WORDS = "stopped from the panel (Stop was pressed)"
 
 def sf_stats_close(stats, drops=0):
     """The stage is over: its facts as a plain dict (what is saved)."""
@@ -15920,7 +16098,7 @@ def sf_stop_is_watch(why):
     """Did a pull stop because of the hour or the roof (sf_pull_watcher),
     and not because the link failed?"""
     w = str(why or "")
-    return w.startswith("night has fallen") or "roof has opened" in w
+    return w.startswith("night has fallen") or "roof has opened" in w or w == SF_STOP_WORDS
 
 def sf_stats_block(st):
     """The lines of the statistics block, from the saved facts."""
@@ -16335,7 +16513,21 @@ def sf_write_receipt(state, plan, copied, home, complete, now_utc):
     success(f"AstroLog receipt saved → {scope_name}/{os.path.basename(rpath)}")
     return rpath
 
-def run_starfront_pull(project, dry_run=False, rehash_only=False, now=None, have_lock=False):
+def run_starfront_pull(project, dry_run=False, rehash_only=False, now=None, have_lock=False, index=None, of=None):
+    """One project's pull with the live file around it (1.11.0): the panel's
+    Starfront page reads it while the pull runs. A dry run writes nothing."""
+    if dry_run:
+        return _starfront_pull_inner(project, dry_run=dry_run, rehash_only=rehash_only, now=now,
+                                         have_lock=have_lock)
+    sf_live_begin(str(project or "").strip() or "?", index=index, of=of)
+    r = {"ok": False, "reason": "the pull ended without a result"}
+    try:
+        r = _starfront_pull_inner(project, dry_run=dry_run, rehash_only=rehash_only, now=now, have_lock=have_lock)
+        return r
+    finally:
+        sf_live_end(r.get("ok"), sf_pull_all_line(str(project or ""), r), project=str(project or ""))
+
+def _starfront_pull_inner(project, dry_run=False, rehash_only=False, now=None, have_lock=False):
     """--starfront-pull PROJECT [--dry-run] [--rehash-only]. Every guard is
     checked again at the start (the pause flag, a telescope the importer has
     met, daytime at the site, the tunnel, the roof closed for two hours, the
@@ -16389,7 +16581,13 @@ def _sf_pull_locked(name, dry_run, rehash_only, now_utc, tz, facts):
     dest_root = SEESTAR_DEST_S50PRO_STARFRONT
     sf_guard_write(dest_root)
     try:
+        if _SF_LIVE_CTX["project"]:
+            info("Listing the telescope's files (a minute or two over the tunnel)...")
+            sf_live_file_write(stage="listing", force=True)
         listing = sf_signed_in(lambda: sf_list_share(STARFRONT_SHARE))
+        if _SF_LIVE_CTX["project"]:
+            _SF_LIVE_CTX["listed"] = len(listing.get("files") or {})
+            sf_live_file_write(stage="listing", force=True)
         disk = sf_disk_usage(STARFRONT_SHARE)
     except OSError as e:
         return _sf_pull_refused(f"the telescope's share could not be listed ({e})."
@@ -16582,6 +16780,7 @@ def _sf_pull_locked(name, dry_run, rehash_only, now_utc, tz, facts):
                 status["darklibrary"] = {"files": dark["files"], "copied": dark["copied"], "kept": dark["kept"],
                                          "at": _utc_iso(), "folder": os.path.join(dest_root, "darklibrary")}
             sf_status_write(status)
+            sf_archive_tally_quietly(state)     # 1.11.0: the page's columns and the home index, as fresh as the pull
     stopped = run["stopped"] or reread["stopped"] or dark.get("stopped")
     for rel, what in dark.get("problems") or []:
         problems.append((rel, what))
@@ -16592,6 +16791,8 @@ def _sf_pull_locked(name, dry_run, rehash_only, now_utc, tz, facts):
     sf_say_source_check(reread, home)
     if copied:
         sf_write_receipt(state, plan, copied, home, complete=home["allHome"], now_utc=now_utc)
+    if copied:
+        sf_live_file_write(stage="shipping", force=True)
     shipped = ship_after_import(state) if copied else None
     if shipped is not True:
         state.publish_mirror()
@@ -16621,7 +16822,7 @@ def _sf_pull_locked(name, dry_run, rehash_only, now_utc, tz, facts):
                 + (f" It will start again once the roof has been closed for {STARFRONT_ROOF_CLOSED_HOURS} "
                    f"hour{'' if STARFRONT_ROOF_CLOSED_HOURS == 1 else 's'}"
                    + (" and it is daytime at the site." if STARFRONT_DAYTIME_ONLY else ".")
-                   if sf_stop_is_watch(stopped) else ""))
+                   if sf_stop_is_watch(stopped) and stopped != SF_STOP_WORDS else ""))
         error(text)
         notify_push("Starfront", text)
         notify(text, "Starfront")
@@ -16707,10 +16908,15 @@ def run_starfront_pull_all(dry_run=False, rehash_only=False, now=None):
          + (f" (from the scan of {str(scan.get('scannedAt'))[:16].replace('T', ' ')} UTC)" if scan.get("scannedAt") else "")
          + (f". Left out, no saved subs: {', '.join(left_out)}." if left_out else "."))
     t0, results = time.monotonic(), []
+    if not dry_run:
+        _SF_LIVE_CTX.update({"series": True, "startedAt": _utc_iso(), "startedWall": time.time(), "of": len(names)})
     for i, name in enumerate(names):
+        if not dry_run and i and sf_stop_requested():
+            info(f"Stop was pressed: the series ends here, before {name}.")
+            break
         print()
         info(f"Project {i + 1} of {len(names)}: {name}")
-        r = run_starfront_pull(name, dry_run=dry_run, rehash_only=rehash_only, now=now)
+        r = run_starfront_pull(name, dry_run=dry_run, rehash_only=rehash_only, now=now, index=i + 1, of=len(names))
         results.append((name, r))
         nothing_home = rehash_only and r.get("refused") and str(r.get("reason") or "").startswith("nothing of ")
         if not r.get("ok") and not nothing_home:
@@ -16758,6 +16964,8 @@ def run_starfront_pull_all(dry_run=False, rehash_only=False, now=None):
                     + (f", {len(not_started)} not started" if not_started else ""))
         notify_push("Starfront", text)
         notify(text, "Starfront")
+    if not dry_run:
+        sf_live_end(ok, head + (f"; stopped at {failed}" if failed else "") + ".", project=failed, final=True)
     return {"ok": ok, "all": True, "projects": names, "leftOut": left_out, "done": done, "failedAt": failed,
             "notStarted": not_started, "results": [dict(r, project=r.get("project") or n) for n, r in results]}
 
@@ -17012,6 +17220,174 @@ def sf_unit_and_scope(section, contract, units, out_scopes, in_window, unit_rows
              "lastOut": max(nights) if nights else None, "site": STARFRONT_SITE, "starfront": True}
     return units, out_scopes + [scope]
 
+# ── the Starfront page (1.11.0) ─────────────────────────────────────────────
+# One page in the panel for the hosted telescope: what is on it, what is home,
+# what is on the archive and checked there, what to do with each project, the
+# pull running now and the last pulls. The panel never loads the ledger for
+# it: the ship (and so every pull, which ships) counts the Starfront ledger
+# rows per Seestar project into starfront-status.json (sf_archive_tally), and
+# starfront_page_doc() joins small files only.
+
+def sf_archive_tally(state, write=True):
+    """{project: {home, sourceChecked, shipped, verified, clearBlocked,
+    stackJpgs, display}} from this computer's Starfront ledger rows (.fit
+    files counted; a stack's JPG apart), and, with write, kept per project in
+    the status file as `archive` with the time. Nothing is written when there
+    are no Starfront rows (the Mac)."""
+    if not getattr(state, "ledger", None):
+        return {}
+    out, home_index = {}, {}
+    for key, e in (state.ledger.get("files") or {}).items():
+        if not isinstance(e, dict) or e.get("camera") != STARFRONT_CAMERA:
+            continue
+        rel = str(key).split("|cam=")[0]
+        if e.get("verifiedAtImport") and not e.get("clearBlocked") and isinstance(e.get("size"), int):
+            home_index[rel] = e["size"]
+        parts = rel.split("/")
+        if len(parts) < 3 or parts[0] != "MyWorks":
+            continue
+        proj = sf_project_folder(parts[1])[0]
+        if not proj:
+            continue
+        t = out.setdefault(proj, {"home": 0, "sourceChecked": 0, "shipped": 0, "verified": 0, "clearBlocked": 0,
+                                  "stackJpgs": 0, "display": None})
+        if e.get("displayName") and not t["display"]:
+            t["display"] = e["displayName"]
+        if e.get("sourceType") == "stack-jpg":
+            t["stackJpgs"] += 1
+            continue
+        if e.get("verifiedAtImport"):
+            t["home"] += 1
+        if e.get("sourceRehashed") and e.get("sourceSha256") == e.get("sha256"):
+            t["sourceChecked"] += 1
+        if e.get("archiveLocation"):
+            t["shipped"] += 1
+        if e.get("archiveVerifiedAt"):
+            t["verified"] += 1
+        if e.get("clearBlocked"):
+            t["clearBlocked"] += 1
+    if write and out:
+        st = sf_status_read()
+        at = _utc_iso()
+        for proj, t in out.items():
+            st["projects"].setdefault(proj, {})["archive"] = {**t, "at": at}
+        sf_status_write(st)
+        _write_json_file(sf_state_path(SF_HOME_INDEX), {"schema": "starfront-home/1", "at": at, "files": home_index})
+    return out
+
+def sf_archive_tally_quietly(state):
+    """The tally, never in the way of the ship that asked for it."""
+    try:
+        sf_archive_tally(state)
+    except Exception as e:                  # a page's numbers are a courtesy; the ship is the work
+        debug(f"the Starfront archive tally was not kept: {e}")
+
+def sf_page_verdict(name, scan_proj, rec, live):
+    """(key, words, action) for one project on the Starfront page. key: pulling,
+    safe, waiting, shipping, more, new, check, stacks, not-pulled, gone;
+    action: "pull" when a Pull button belongs on the row, else None."""
+    rec = rec if isinstance(rec, dict) else {}
+    ar = rec.get("archive") if isinstance(rec.get("archive"), dict) else {}
+    pulled = rec.get("pulled") if isinstance(rec.get("pulled"), dict) else {}
+    if isinstance(live, dict) and live.get("running") and live.get("project") == name:
+        return "pulling", "Being pulled now", None
+    if int(ar.get("clearBlocked") or 0):
+        n = int(ar["clearBlocked"])
+        return ("check", f"{n} file{'' if n == 1 else 's'} did not match when read again from the telescope: "
+                         f"look before deleting anything", None)
+    home = int(ar.get("home") if ar else (pulled.get("fits") if pulled.get("fits") is not None else pulled.get("files") or 0))
+    if scan_proj is None:
+        if ar and home and int(ar.get("verified") or 0) >= home:
+            return "gone", "No longer on the Seestar · all of it on the archive and checked there", None
+        if ar and home:
+            return "gone", (f"No longer on the Seestar · {int(ar.get('verified') or 0):,} of {home:,} checked on the "
+                            f"archive so far"), None
+        return "gone", "No longer on the Seestar", None
+    status = rec.get("status") or scan_proj.get("status")
+    if status == "pulled-awaiting-clear" and home:
+        if int(ar.get("verified") or 0) >= home:
+            return "safe", "Safe to delete in the Seestar app", None
+        if int(ar.get("shipped") or 0) >= home:
+            return "waiting", "Home and on the archive: waiting for the night check to read it there", None
+        return "shipping", "Home: waiting for the ship to the archive (09:30 and 21:30, or the next pull)", None
+    if int(pulled.get("files") or 0):
+        of, got = int(pulled.get("of") or 0), int(pulled.get("files") or 0)
+        if of and got < of:
+            return "more", f"Pull {of - got:,} more", "pull"
+        return "new", "New frames since the pull", "pull"
+    if status == "stacks-only":
+        return "stacks", "Stacks only: nothing to pull", None
+    return "not-pulled", "Not pulled yet", "pull"
+
+def starfront_page_doc(now=None):
+    """Everything the panel's Starfront page shows, from small files only:
+    the last scan, the status file (with the archive tallies), the roof and
+    its override, the remembered telescope, the live file, the last pulls."""
+    now_utc = now or _sf_now()
+    if now_utc.tzinfo is None:
+        now_utc = now_utc.replace(tzinfo=timezone.utc)
+    scan = _read_json_file(sf_state_path(SF_LAST_SCAN_FILE))
+    scan = scan if scan.get("schema") == SF_SCAN_SCHEMA else {}
+    st = sf_status_read()
+    live = sf_live_read()
+    roof_rows = sf_roof_log(limit=1)
+    by_scan = {str(p.get("name")): p for p in (scan.get("projects") or []) if isinstance(p, dict) and p.get("name")}
+    recs = st.get("projects") if isinstance(st.get("projects"), dict) else {}
+    names = list(by_scan) + [n for n, r in recs.items() if n not in by_scan and isinstance(r, dict)
+                             and (r.get("pulled") or r.get("archive"))]
+    rows = []
+    for name in names:
+        sp, rec = by_scan.get(name), recs.get(name) if isinstance(recs.get(name), dict) else {}
+        key, words, action = sf_page_verdict(name, sp, rec, live)
+        ar = rec.get("archive") if isinstance(rec.get("archive"), dict) else {}
+        pulled = rec.get("pulled") if isinstance(rec.get("pulled"), dict) else {}
+        rows.append({
+            "name": name, "display": ar.get("display") or (sp or {}).get("target") or name,
+            "onSeestar": ({"fits": int(sp.get("subs") or 0) + int(sp.get("stacks") or 0) + int(sp.get("panels") or 0),
+                           "subs": int(sp.get("subs") or 0), "gb": sp.get("gb"), "hours": sp.get("hours"),
+                           "targetHours": sp.get("targetHours"), "percent": sp.get("percent"),
+                           "lastNight": sp.get("lastNight"), "nights": len(sp.get("nights") or [])} if sp else None),
+            "home": int(ar.get("home") if ar else (pulled.get("fits") if pulled.get("fits") is not None else pulled.get("files") or 0)),
+            "sourceChecked": int(ar.get("sourceChecked") or rec.get("sourceRehashed") or 0),
+            "shipped": int(ar.get("shipped") or 0), "verified": int(ar.get("verified") or 0),
+            "archiveAt": ar.get("at"), "pulledAt": rec.get("pulledAt"),
+            "verdict": key, "words": words, "action": action})
+    order = {"pulling": 0, "check": 1, "more": 2, "new": 3, "not-pulled": 4, "shipping": 5, "waiting": 6, "safe": 7,
+             "stacks": 8, "gone": 9}
+    rows.sort(key=lambda r: (order.get(r["verdict"], 5), str(r["name"]).lower()))
+    pulls = []
+    for r in reversed(sf_pulls_log(limit=10)):
+        c = r.get("copy") if isinstance(r.get("copy"), dict) else {}
+        sc = r.get("sourceCheck") if isinstance(r.get("sourceCheck"), dict) else {}
+        pulls.append({"at": r.get("at"), "project": r.get("project"), "files": c.get("files"), "of": c.get("of"),
+                      "bytes": c.get("bytes"), "rate": c.get("bytesPerSecond"),
+                      "drops": int(c.get("drops") or 0) + int(sc.get("drops") or 0), "problems": r.get("problems"),
+                      "stopped": r.get("stopped"), "stoppedWhy": r.get("stoppedWhy"),
+                      "check": ("later" if r.get("sourceCheckLater") else ("done" if sc.get("files") else None)),
+                      "rehashOnly": bool(r.get("rehashOnly")), "roofOverride": r.get("roofOverride"),
+                      "seconds": r.get("seconds")})
+    roof = roof_rows[-1] if roof_rows else {}
+    closed_h = None
+    if roof.get("state") == "closed":
+        try:
+            tz = sf_zone()
+            closed_h = sf_roof_closed_hours(roof, now_utc, tz) if tz else None
+        except Exception as e:              # the page shows 'closed' without the hours
+            debug(f"roof hours not worked out for the page: {e}")
+    return {"schema": "starfront-page/1", "now": _utc_iso(now_utc), "configured": bool(STARFRONT_SHARE),
+            "camera": STARFRONT_CAMERA, "building": STARFRONT_BUILDING,
+            "scan": {"at": scan.get("scannedAt"), "storage": scan.get("storage"), "changes": scan.get("changes"),
+                     "files": scan.get("files"), "incomplete": scan.get("incomplete")} if scan else None,
+            "tunnel": st.get("tunnel") or {},
+            "roof": {"state": roof.get("state"), "at": roof.get("at"), "since": roof.get("since"),
+                     "closedHours": round(closed_h, 1) if isinstance(closed_h, (int, float)) else None},
+            "override": sf_roof_override(now_utc),
+            "sourceCheck": STARFRONT_SOURCE_CHECK,
+            "device": sf_device_words(st.get("device")) if sf_device_remembered(st) else None,
+            "deviceRememberedAt": (st.get("device") or {}).get("rememberedAt") if isinstance(st.get("device"), dict) else None,
+            "deviceMismatchAt": (st.get("deviceMismatch") or {}).get("at") if isinstance(st.get("deviceMismatch"), dict) else None,
+            "darklibrary": st.get("darklibrary"), "live": live, "pulls": pulls, "projects": rows}
+
 def starfront_panel_status():
     """What the panel's Starfront line shows: the last scan and its age, the
     tunnel's last good time, the roof, the flags."""
@@ -17029,7 +17405,9 @@ def starfront_panel_status():
             # Phase 2: the telescope remembered, the last daily scan, a pull under way
             "device": sf_device_words(st.get("device")) if sf_device_remembered(st) else None,
             "deviceMismatchAt": (st.get("deviceMismatch") or {}).get("at") if isinstance(st.get("deviceMismatch"), dict) else None,
-            "dailyScanNight": st.get("dailyScanNight"), "pulling": sf_pull_running(st)}
+            "dailyScanNight": st.get("dailyScanNight"), "pulling": sf_pull_running(st),
+            # 1.11.0: the live file, for the Starfront page's bar (read every second by the panel)
+            "live": sf_live_read()}
 
 
 def run_projects(state, extra_ledgers=(), dry_run=False):
