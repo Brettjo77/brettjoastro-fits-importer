@@ -56,7 +56,7 @@ from collections import defaultdict, deque
 from datetime import date, datetime, timedelta, timezone
 
 # One version for every platform (1.5.0: the Windows 11 edition joins the Mac).
-VERSION = "1.11.1"
+VERSION = "1.11.2"
 IS_WINDOWS = os.name == "nt"
 IS_MAC = sys.platform == "darwin"
 PLATFORM = "windows" if IS_WINDOWS else ("mac" if IS_MAC else "linux")
@@ -5754,6 +5754,182 @@ def _ship_one(src, dst, loc, expect_sha, expect_size, rows, log, ship_id, stamp,
     _ship_row(log, "shipped", loc, size_src, sha, ship_id, shippedAt=stamp)
     preserve_creation_time(src, dst)
     return "shipped", sha, None
+
+# ── The archive's records, rebuilt from this computer's ledger (1.11.2) ──────
+# On 27 Nov 2026 the archive's _verify folder was deleted by hand (not moved:
+# there was nothing to rejoin). The importer started an empty one and said so
+# (the 1.10.1 alarm), and most of it comes back by itself: the snapshot and
+# the receipts at each computer's next ship, the inventory at the nightly. What
+# does not: the ship logs. The PC's check reads only what a ship log calls
+# shipped, so a copy filed before the folder went and not yet read back would
+# wait for the night check for ever. --rebuild-verify writes those rows again
+# into THIS computer's own ship log, from its own ledger (rule 6: each
+# computer does its own), and the PC's check then proves each copy from its
+# bytes, as after any ship. It stamps nothing itself and touches no frame.
+def rebuild_verify_plan(state, mount, everything=False, progress=None):
+    """What this computer's ledger says it filed on the archive, against the
+    records there now. Read only. Returns {"queue": [(loc, size, sha,
+    shippedAt)], "filed", "logged", "passed", "stamped", "gone": [loc],
+    "othersize": [(loc, found, wanted)], "nohash", "outside"}."""
+    rows = []
+    for _k, e in state.ledger.get("files", {}).items():
+        if e.get("archiveLocation"):
+            rows.append((e["archiveLocation"], e.get("size"), e.get("sha256"),
+                         e.get("archiveShippedAt"), bool(e.get("archiveVerifiedAt"))))
+    for _k, c in (state.ledger.get("calibration") or {}).items():
+        for copy in (c.get("archive") or {}).values():
+            if isinstance(copy, dict) and copy.get("location"):
+                rows.append((copy["location"], c.get("size"), c.get("sha256"),
+                             copy.get("shippedAt"), bool(copy.get("verifiedAt"))))
+    logged, passed = set(), set()
+    for logf in _ship_log_files(mount):
+        for r in _read_jsonl_rows(logf):
+            if r.get("state", "shipped") == "shipped" and isinstance(r.get("relpath"), str):
+                logged.add((_relkey(r["relpath"]), r.get("sha256")))
+    for r in _verified_rows(mount):
+        passed.add((_relkey(r.get("relpath", "")), r.get("sha256")))
+    plan = {"queue": [], "filed": len(rows), "logged": 0, "passed": 0, "stamped": 0,
+            "gone": [], "othersize": [], "nohash": 0, "outside": 0}
+    todo, seen = [], set()
+    for loc, size, sha, shipped_at, stamped in rows:
+        pair = (_relkey(loc), sha)
+        if pair in seen:
+            continue
+        seen.add(pair)
+        if pair in passed:
+            plan["passed"] += 1
+        elif pair in logged:
+            plan["logged"] += 1
+        elif stamped and not everything:
+            plan["stamped"] += 1
+        elif not isinstance(size, int) or not sha:
+            plan["nohash"] += 1
+        else:
+            todo.append((loc, size, sha, shipped_at))
+    for n, (loc, size, sha, shipped_at) in enumerate(todo, 1):
+        if progress and (n % 50 == 0 or n == len(todo)):
+            progress(n, len(todo))
+        rel = safe_relpath(loc, mount)
+        if rel is None:
+            plan["outside"] += 1
+            continue
+        _p, st = _find_spelling(mount, loc, rel)
+        if st is None:
+            plan["gone"].append(loc)
+        elif st.st_size != size:
+            plan["othersize"].append((loc, st.st_size, size))
+        else:
+            plan["queue"].append((loc, size, sha, shipped_at))
+    return plan
+
+def archive_watch_accept(mount=None):
+    """Take the archive's records as they stand now as what this computer
+    remembers (after a rebuild: the old logs are gone for good, so 'smaller
+    than I remember' would stand for ever). Clears the 'history-lost' alarm.
+    Only --rebuild-verify --apply calls this: a person asked for it."""
+    mount = mount or ARCHIVE_MOUNT
+    d = _watch_load()
+    for path in _own_archive_logs(mount):
+        key = os.path.normcase(os.path.abspath(path))
+        try:
+            d["files"][key] = {"size": os.path.getsize(path), "seenAt": _utc_iso()}
+        except OSError:
+            d["files"].pop(key, None)
+    cleared = _alarm_clear(d, "history-lost", "The archive's records as they stand today are this computer's "
+                                              "starting point again; the lost-history alarm is cleared.")
+    _watch_save(d)
+    return cleared
+
+def run_rebuild_verify(state, apply=False, everything=False, mount=None):
+    """--rebuild-verify [--all] [--apply]: see the note above. Returns a
+    summary dict; ok False when nothing could be looked at."""
+    mount = mount or ARCHIVE_MOUNT
+    res = {"ok": True, "filed": 0, "queued": 0, "gone": 0, "othersize": 0, "written": False}
+    if not state.has_ledger():
+        info("Nothing has been imported on this computer, so it has filed nothing on the archive.")
+        return res
+    ok, why = _ship_mount(mount)
+    if not ok:
+        warn(f"Archive not reachable at {mount} ({ARCHIVE_LABEL}): {why}. Nothing looked at.")
+        res["ok"] = False
+        return res
+    live = sys.stdout.isatty() if hasattr(sys.stdout, "isatty") else False
+    def bar(n, total):
+        if live:
+            show_progress(n, total, "Looking on the archive")
+        elif n == total or n % 2000 == 0:
+            print(f"  Looking on the archive: {n:,} of {total:,}", flush=True)
+    plan = rebuild_verify_plan(state, mount, everything=everything, progress=bar)
+    q = plan["queue"]
+    res.update(filed=plan["filed"], queued=len(q), gone=len(plan["gone"]), othersize=len(plan["othersize"]))
+    on_pc = ship_sides()[0] == "pc"
+    info(f"This computer's ledger says it filed {plan['filed']:,} copies on the archive. Of those:")
+    log(f"  {plan['passed']:,} have the night check's pass on the archive's records now")
+    log(f"  {plan['logged']:,} are in a ship log now, waiting for the night check")
+    if not everything:
+        log(f"  {plan['stamped']:,} were read back and passed before, as the ledger remembers "
+            f"(--all queues these too, to rebuild the archive's whole list)")
+    log(f"  {len(q):,} are in no record on the archive: these are queued for the night check")
+    if plan["nohash"]:
+        log(f"  {plan['nohash']:,} have no size or hash in the ledger, so nothing could prove them: left out")
+    for loc in plan["gone"][:10]:
+        warn(f"  not at its recorded place on the archive: {loc}")
+    if len(plan["gone"]) > 10:
+        warn(f"  ... and {len(plan['gone']) - 10:,} more not at their recorded place")
+    for loc, found, wanted in plan["othersize"][:10]:
+        warn(f"  another size on the archive ({found:,} bytes, the ledger says {wanted:,}): {loc}")
+    if len(plan["othersize"]) > 10:
+        warn(f"  ... and {len(plan['othersize']) - 10:,} more with another size")
+    if plan["gone"] or plan["othersize"] or plan["outside"]:
+        warn(f"{len(plan['gone']) + len(plan['othersize']) + plan['outside']:,} copies are not queued: "
+             f"they are not where, or what, the ledger recorded. Nothing was changed for them.")
+    alarm = any(a["kind"] == "history-lost" for a in active_alarms())
+    if not apply:
+        info("[dry-run] Nothing written. Run it again with --apply to queue them"
+             + (" and clear the lost-history alarm." if alarm else "."))
+        return res
+    if q:
+        lock = _archive_ship_lock(mount, op="rebuild")
+        if lock is None:
+            warn("A ship is running, or its lock is held, so nothing was written. Try again when it has finished.")
+            res["ok"] = False
+            return res
+        try:
+            slog = ship_log_path(mount)
+            _confine(slog, "the ship log")
+            os.makedirs(os.path.dirname(slog), exist_ok=True)
+            ship_id, stamp, ident = uuid.uuid4().hex[:12], now_stamp(), machine_identity()
+            with open(slog, "a", encoding="utf-8") as f:
+                for n, (loc, size, sha, shipped_at) in enumerate(q, 1):
+                    f.write(json.dumps({"schema": SHIP_ROW_SCHEMA, "state": "shipped", "relpath": loc, "size": size,
+                                        "sha256": sha, "machine": MACHINE_LABEL, "machineId": ident["slug"],
+                                        "shipId": ship_id, "at": _utc_iso(), "shippedAt": shipped_at or stamp,
+                                        "requeued": True, "requeuedBy": "ledger"}) + "\n")
+                    if n % 500 == 0 or n == len(q):
+                        f.flush()
+                        os.fsync(f.fileno())
+                        if live:
+                            show_progress(n, len(q), "Queueing")
+                        elif n == len(q) or n % 5000 == 0:
+                            print(f"  Queued {n:,} of {len(q):,}", flush=True)
+        finally:
+            lock.release()
+        res["written"] = True
+        state.history_event("rebuild-verify", queued=len(q), everything=bool(everything))
+        state.save_ledger()
+    ensure_verify_note(mount)
+    write_ledger_snapshot(state, mount)
+    publish_receipts(mount)
+    archive_watch_accept(mount)
+    if q:
+        success(f"Queued {len(q):,} copies in this computer's ship log. The PC's night check reads each one "
+                f"from the archive and passes it only when its bytes match the ledger"
+                + (" (tonight at 03:30, or now with --sweep); the ship after that marks them checked."
+                   if on_pc else
+                   " (at 03:30 on the PC); this Mac's ship after that marks them checked."))
+    else:
+        success("Nothing needed queueing: every copy this computer filed is in the archive's records.")
+    return res
 
 def _ship_mount(mount):
     """(True, "") once the archive is reachable, mounting the share first when
@@ -17729,7 +17905,13 @@ def main():
                         "(moved there by hand): record them in the ledger with proof from the PC's "
                         "inventory hashes; a dry run unless --apply (1.7.3)")
     p.add_argument("--apply", action="store_true",
-                   help="with --adopt-archive: write the ledger; with --rejoin-verify: do the join")
+                   help="with --adopt-archive: write the ledger; with --rejoin-verify: do the join; "
+                        "with --rebuild-verify: queue the copies and clear the alarm")
+    p.add_argument("--rebuild-verify", action="store_true",
+                   help="after the archive's _verify folder was lost: queue again, from this computer's own "
+                        "ledger, every copy it filed that is in no record on the archive, so the PC's night "
+                        "check reads it back; --all also queues the copies checked before; a dry run unless "
+                        "--apply (1.11.2)")
     p.add_argument("--rejoin-verify", metavar="FOLDER",
                    help="archive PC: join a _verify folder that was moved aside back into the live one "
                         "(old log rows first, then the live rows; files only the old one has come back; "
@@ -17987,6 +18169,15 @@ def main():
         else:
             locked(lambda: run_tidy_stacks(state))
         return
+    if args.rebuild_verify:
+        if not acquire_lock("rebuild-verify"):
+            sys.exit(1)
+        try:
+            reload()
+            got = run_rebuild_verify(state, apply=args.apply, everything=args.all)
+        finally:
+            release_lock()
+        sys.exit(0 if got.get("ok") else 1)
     if args.adopt_archive:
         if not acquire_lock("adopt"):
             sys.exit(1)

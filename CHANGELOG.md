@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.11.2 (2026-11-28): the archive's records rebuilt after `_verify` was deleted
+
+On 27 Nov the archive's `_verify` folder was deleted by hand, for good (not moved, so there was nothing to rejoin). No image was in it and both computers' ledgers are their own, so nothing was lost; the importer began an empty one and raised its alarm. Most of it comes back by itself: each computer's snapshot and receipts at its next ship, the inventory and the project list at the PC's nightly. One part does not: the ship logs. The PC's night check reads only what a ship log calls shipped, so a copy filed before the folder went, and not yet read back, would have waited for the night check for ever.
+
+- **`--rebuild-verify`** looks, from this computer's own ledger, at every copy it filed on the archive, and says how many are in no record there now. It is a dry run: nothing is written.
+- **`--rebuild-verify --apply`** writes those copies again into this computer's own ship log (marked `requeued`), puts its snapshot and receipts back, and clears the lost-history alarm. The PC's night check then reads each copy from the archive and passes it only when its bytes match the ledger, as after any ship; the ship after that marks them checked. The rebuild itself proves nothing and stamps nothing.
+- **`--all`** with it also queues the copies that were checked before, so the archive's own checked list is whole again (the night check then reads every one of them once more).
+- A copy that is not at its recorded place, or has another size, is named and never queued. Nothing on the archive is touched. While a ship is running it writes nothing and says to try again. Running it twice queues nothing twice.
+- Run it once on each computer: each rebuilds only its own (rule 6).
+- Nine checks in a new chain RV.
+
+Mac / Windows: the same command on both; each computer queues its own copies, and the PC's night check does the reading.
+
+1122 end-to-end checks (877 engine + 245 panel). On Linux here: engine 871 passed, 4 skipped, the two Mac/PC-only owner lines; panel 245 passed.
+
 ## 1.11.1 (2026-11-28): the Starfront page, after its review
 
 Before installing the page Brett asked for it to be checked: "make sure this thing works, is accurate and looks great". Three reviews (does it work, is it right, how does it look) used the page against pretend telescopes and found real faults. All fixed here.

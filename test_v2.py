@@ -10969,5 +10969,158 @@ check("GD an import folder that is missing or empty (a disk not connected) tells
 
 
 # ═══════════════ Summary ═════════════════════════════════════════════════════
+print("\n── Chain RV: the archive's records rebuilt from the ledger after _verify was deleted (1.11.2) ──")
+# 27 Nov 2026: the archive's _verify folder was deleted by hand, for good. The
+# importer started an empty one and raised its alarm, but the copies filed
+# before that and not yet read back had lost their place in the night check's
+# queue for ever: the check reads only what a ship log calls shipped.
+RV = teh.Env("RV", asiair=False, seestar=True)
+RV.env.update(D7_MAC)
+os.makedirs(os.path.join(RV.archive, "S30P"))
+for st in ("20260910-224402", "20260910-225402", "20260910-230402"):
+    RV.add_seestar_sub("M 27", st)
+RV.run("--no-ship")
+assert "Shipped 3 file(s)" in RV.run("--ship").stdout
+RV.run("--sweep", extra_env=PCX)                 # the night check passes the three
+RV.run("--ship")                                 # and this ship stamps them in the ledger
+for st in ("20260911-224402", "20260911-225402"):
+    RV.add_seestar_sub("M 27", st)
+RV.run("--no-ship")
+assert "Shipped 2 file(s)" in RV.run("--ship").stdout   # two more filed, not yet read back
+_rv_log = os.path.join(RV.archive, "_verify", "mac", "shipped.jsonl")
+_rv_ver = os.path.join(RV.archive, "_verify", "pc", "verified.jsonl")
+_rv_watch = os.path.join(RV.state, "archive-watch.json")
+
+def rv_rows(path, **match):
+    out = []
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if all(r.get(k) == v for k, v in match.items()):
+                    out.append(r)
+    except OSError:
+        pass
+    return out
+
+def rv_stamped():
+    return sorted(e["filename"] for e in RV.ledger()["files"].values() if e.get("archiveVerifiedAt"))
+
+def rv_alarm():
+    try:
+        with open(_rv_watch, encoding="utf-8") as f:
+            return (json.load(f).get("alarms") or {}).get("history-lost")
+    except (OSError, ValueError):
+        return None
+
+_rv_before = rv_stamped()
+shutil.rmtree(os.path.join(RV.archive, "_verify"))          # the deletion (the test's own fixture)
+RV.run("--ship")                                             # the alarm; an empty _verify starts
+_rv_sweep0 = RV.run("--sweep", extra_env=PCX)
+RV.run("--ship")
+check("RV the fault: with _verify deleted the importer raises its alarm and starts an empty one, and the two copies "
+      "filed before it went are never read back: the night check finds nothing to check, and no ship stamps them",
+      lambda: len(_rv_before) == 3 and rv_alarm() and "0 shipped file(s) to check" in _rv_sweep0.stdout
+      and rv_stamped() == _rv_before and rv_rows(_rv_ver) == [],
+      f"{_rv_before} {rv_alarm()} {_rv_sweep0.stdout[-300:]!r}")
+_rv_dry = RV.run("--rebuild-verify")
+check("RV --rebuild-verify without --apply only looks and says: 5 copies filed, 3 passed before (as the ledger "
+      "remembers), 2 in no record on the archive; nothing is written and the alarm stands",
+      lambda: _rv_dry.returncode == 0 and "filed 5 copies" in _rv_dry.stdout and "3 were read back and passed before" in _rv_dry.stdout
+      and "2 are in no record on the archive" in _rv_dry.stdout and "[dry-run] Nothing written" in _rv_dry.stdout
+      and "clear the lost-history alarm" in _rv_dry.stdout
+      and rv_rows(_rv_log, requeued=True) == [] and rv_alarm(),
+      _rv_dry.stdout[-900:] + _rv_dry.stderr[-300:])
+_rv_app = RV.run("--rebuild-verify", "--apply")
+_rv_q = rv_rows(_rv_log, requeued=True)
+_rv_led = {e["archiveLocation"]: e for e in RV.ledger()["files"].values()}
+check("RV with --apply the two copies are written again into THIS computer's own ship log, as 'shipped' rows marked "
+      "requeued, each with the ledger's own size, hash and ship time; the ledger's stamps are not touched (the "
+      "rebuild proves nothing itself); the snapshot is back; the lost-history alarm is cleared and the status line "
+      "is its old self",
+      lambda: _rv_app.returncode == 0 and "Queued 2 copies" in _rv_app.stdout and len(_rv_q) == 2
+      and all(r["state"] == "shipped" and r["requeuedBy"] == "ledger" and r["relpath"] in _rv_led
+              and r["sha256"] == _rv_led[r["relpath"]]["sha256"] and r["size"] == _rv_led[r["relpath"]]["size"]
+              and r["shippedAt"] == _rv_led[r["relpath"]]["archiveShippedAt"] for r in _rv_q)
+      and rv_stamped() == _rv_before and not rv_alarm()
+      and os.path.isfile(os.path.join(RV.archive, "_verify", "mac", "ledger-snapshot.json"))
+      and "Check the archive" not in RV.run("--status").stdout,
+      _rv_app.stdout[-900:] + _rv_app.stderr[-300:] + json.dumps(_rv_q)[:500])
+_rv_again = RV.run("--rebuild-verify", "--apply")
+check("RV run again it queues nothing twice: the two are 'in a ship log now, waiting for the night check'",
+      lambda: len(rv_rows(_rv_log, requeued=True)) == 2 and "2 are in a ship log now" in _rv_again.stdout
+      and "Nothing needed queueing" in _rv_again.stdout, _rv_again.stdout[-600:])
+_rv_sweep1 = RV.run("--sweep", extra_env=PCX)
+_rv_ship1 = RV.run("--ship")
+check("RV the night check then reads the two from the archive's own bytes and passes them, and the next ship stamps "
+      "them in the ledger: all five are checked again",
+      lambda: "2 shipped file(s) to check" in _rv_sweep1.stdout and len(rv_rows(_rv_ver)) == 2
+      and len(rv_stamped()) == 5, f"{_rv_sweep1.stdout[-300:]!r} {rv_stamped()}")
+# --all: the archive's whole checked list comes back, from the bytes
+_rv_all_dry = RV.run("--rebuild-verify", "--all")
+_rv_all = RV.run("--rebuild-verify", "--all", "--apply")
+_rv_sweep2 = RV.run("--sweep", extra_env=PCX)
+check("RV --all also queues the three the ledger remembers as passed, so the archive's own list is whole again: "
+      "the night check reads them and verified.jsonl holds all five",
+      lambda: "3 are in no record on the archive" in _rv_all_dry.stdout and "Queued 3 copies" in _rv_all.stdout
+      and len(rv_rows(_rv_log, requeued=True)) == 5 and "3 shipped file(s) to check" in _rv_sweep2.stdout
+      and len({r["relpath"] for r in rv_rows(_rv_ver)}) == 5,
+      _rv_all.stdout[-500:] + _rv_sweep2.stdout[-300:])
+# a copy that is not where, or what, the ledger recorded is said and never queued
+RV2 = teh.Env("RV2", asiair=False, seestar=True)
+RV2.env.update(D7_MAC)
+os.makedirs(os.path.join(RV2.archive, "S30P"))
+for st in ("20260910-224402", "20260910-225402", "20260910-230402"):
+    RV2.add_seestar_sub("M 27", st)
+RV2.run("--no-ship")
+RV2.run("--ship")
+shutil.rmtree(os.path.join(RV2.archive, "_verify"))
+_rv2_locs = sorted(e["archiveLocation"] for e in RV2.ledger()["files"].values())
+_rv2_gone = os.path.join(RV2.archive, *_rv2_locs[0].split("\\"))
+_rv2_cut = os.path.join(RV2.archive, *_rv2_locs[1].split("\\"))
+os.rename(_rv2_gone, _rv2_gone + ".moved")
+with open(_rv2_cut, "r+b") as f:
+    f.truncate(os.path.getsize(_rv2_cut) - 2880)
+_rv2 = RV2.run("--rebuild-verify", "--apply")
+_rv2_q = rv_rows(os.path.join(RV2.archive, "_verify", "mac", "shipped.jsonl"), requeued=True)
+_rv2_out = _rv2.stdout + _rv2.stderr
+check("RV a copy moved from its recorded place and one with another size are named, counted and never queued; "
+      "the one that is as the ledger says is; nothing on the archive is touched",
+      lambda: [r["relpath"] for r in _rv2_q] == [_rv2_locs[2]]
+      and "not at its recorded place on the archive: " + _rv2_locs[0] in _rv2_out
+      and "another size on the archive" in _rv2_out and _rv2_locs[1] in _rv2_out
+      and "2 copies are not queued" in _rv2_out
+      and os.path.exists(_rv2_gone + ".moved") and os.path.exists(_rv2_cut) and teh.denied(RV2.root) == [],
+      _rv2_out[-900:] + json.dumps(_rv2_q)[:300])
+# a ship running: nothing is written
+RV3 = teh.Env("RV3", asiair=False, seestar=True)
+RV3.env.update(D7_MAC)
+os.makedirs(os.path.join(RV3.archive, "S30P"))
+RV3.add_seestar_sub("M 27", "20260910-224402")
+RV3.run("--no-ship")
+RV3.run("--ship")
+shutil.rmtree(os.path.join(RV3.archive, "_verify"))
+os.makedirs(os.path.join(RV3.archive, "_verify", "lock"))
+with open(os.path.join(RV3.archive, "_verify", "lock", "ship.lock"), "w", encoding="utf-8") as f:
+    json.dump({"schema": "ship-lock/1", "machineId": "chillblast", "machine": "Chillblast", "host": "pc", "platform": "win32",
+               "pid": 4242, "op": "ship", "startedAt": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime()),
+               "renewedAt": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime())}, f)
+_rv3 = RV3.run("--rebuild-verify", "--apply")
+check("RV while another computer's ship holds the archive lock nothing is written and it says to try again (exit 1)",
+      lambda: _rv3.returncode == 1 and "nothing was written" in _rv3.stdout + _rv3.stderr
+      and rv_rows(os.path.join(RV3.archive, "_verify", "mac", "shipped.jsonl"), requeued=True) == [],
+      (_rv3.stdout + _rv3.stderr)[-500:])
+_rv_src = open(os.path.join(HERE, "astro-import.py"), encoding="utf-8").read()
+_rv_fn = _rv_src[_rv_src.index("def rebuild_verify_plan("):_rv_src.index("def _ship_mount(mount):")]
+check("RV the rebuild's source: it stamps nothing in the ledger (no archiveVerifiedAt is written), deletes, renames "
+      "and replaces nothing, and writes only the ship log (append), through the ship lock",
+      lambda: not re.search(r'\[\s*"(archiveVerifiedAt|verifiedAt)"\s*\]\s*=', _rv_fn)
+      and not re.search(r"os\.(remove|unlink|rename|replace|rmdir)\(|shutil\.", _rv_fn)
+      and _rv_fn.count("open(") == 1 and 'open(slog, "a"' in _rv_fn and "_archive_ship_lock(mount, op=\"rebuild\")" in _rv_fn,
+      "source guard")
+
 summary()
 sys.exit(1 if FAIL else 0)
