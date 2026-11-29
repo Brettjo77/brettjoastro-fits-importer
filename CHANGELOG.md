@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.11.5 (2026-11-29): pulls just run; the roof, live; two clocks
+
+Brett, six hours ahead of Texas and refused three times in a morning: "I need to know when the roof is open and closed, and a visual as to when it was last checked, something cool and dynamic would be nice. That being said, I just want to get on and copy stuff. The default experience should be to just run. Also a dynamic digital clock as to the time in Rockwood, Texas and here. This needs to be a frictionless experience."
+
+- **Pulls just run.** By default a pull no longer waits for the roof, or for the telescope to have been quiet, and a running pull is not stopped when the roof opens. When the roof is open or a frame was saved lately it says so in one line (the telescope may be working, the pull may be slow) and carries on. Reading changes nothing on the telescope. `STARFRONT_WAIT_FOR_ROOF` (false) brings every wait of 1.11.4 back, with its Pull anyway buttons.
+- **The roof, live, at the top of the Starfront page.** OPEN or CLOSED in big letters, for how long and since when (in the site's time and yours); a small observatory whose roof slides open and shut with the real one, under a night or day sky; "checked 3 min ago", counted every second, with a pulse while the reading is fresh. The page reads the roof again by itself when its reading is five minutes old, and **Check now** reads it at once (`--starfront-roof` on the command line).
+- **The roof's last 24 hours** as a strip: open, closed, not checked, with the nights at the site under it and the site's hours along it. A change is drawn at the minute the roof moved (the roof file's own date), not at the minute it was read.
+- **Two clocks**, ticking: Rockwood, Texas (with day or night and the next sunrise or sunset, in both times) and here, and how far behind Texas is.
+- Three checks in a new chain SF11; two more in the panel suite, and the pretend-browser check now also runs the clocks and the page's own roof check.
+
+Mac / Windows: the PC's page, as before. The roof is read on the PC, where the tunnel is; a Mac shows what the PC last read.
+
+1138 end-to-end checks (886 engine + 252 panel). On Linux here: engine 880 passed, 4 skipped, the two Mac/PC-only owner lines; panel 252 passed.
+
 ## 1.11.4 (2026-11-29): the roof only has to read closed; Pull anyway; file and check in one go
 
 Brett, refused twice in one morning with the roof closed and a night's frames waiting: "this roof thing is killing me", and then: "on the Starfront page it would be useful to have buttons I can press that will run the code we have just discussed, so if I want to pull then and there I can, roof override button etc."

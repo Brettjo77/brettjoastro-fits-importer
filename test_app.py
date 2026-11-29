@@ -2890,6 +2890,22 @@ process.stdout.write(JSON.stringify(out));
               and _sf_busy.get("started") is False and "A pull is already running (M 45). Wait for it, or stop it first." in str(_sf_busy.get("error"))
               and _sf_stop1.get("ok") is True and _sf_flag,
               json.dumps([_sf_stop0, _sf_busy, _sf_stop1, _sf_live_state])[:900])
+        # ── 1.11.5: the roof, read on demand ──
+        _sfr_n0 = len(teh.os_calls(envs.root, "starfront-roof"))
+        _sfr_no = _sfp_raw("/api/starfront/roof", body={}, token=False)[0]
+        _sfr1 = api("/api/starfront/roof", {}, url=URLS)
+        _sfr2 = api("/api/starfront/roof", {}, url=URLS)
+        _sfr_calls = teh.os_calls(envs.root, "starfront-roof")[_sfr_n0:]
+        _sfr_doc = api("/api/starfront/page", url=URLS)
+        check("SF page (1.11.5): 'Check now' reads the roof as its own short process (--starfront-roof; recorded in test mode), "
+              "needs the panel's token, and a second ask within 45 seconds starts nothing ('a moment ago'); the page's document "
+              "carries the sky (the place, its zone, the roof, its spans, the nights) and says pulls do not wait for the roof",
+              _sfr_no == 403 and _sfr1.get("started") is True and _sfr2.get("started") is False and _sfr2.get("soon") is True
+              and "_status" not in _sfr2 and len(_sfr_calls) == 1 and _sfr_calls[0]["argv"][-1] == "--starfront-roof"
+              and isinstance(_sfr_doc.get("sky"), dict) and _sfr_doc["sky"].get("place") == "Rockwood, Texas"
+              and _sfr_doc["sky"].get("tz") == "America/Chicago" and isinstance(_sfr_doc["sky"].get("spans"), list)
+              and isinstance(_sfr_doc["sky"].get("nights"), list) and _sfr_doc.get("waitForRoof") is False,
+              json.dumps([_sfr_no, _sfr1, _sfr2, _sfr_calls, _sfr_doc.get("sky")])[:1200])
         # ── 1.11.4: Pull anyway, and file and check ──
         _sfa_n0 = len(teh.os_calls(envs.root, "starfront-pull"))
         _sfa_bad = [_sfp_raw("/api/starfront/file-and-check", body={}, token=False)[0],
@@ -2975,6 +2991,19 @@ process.stdout.write(JSON.stringify(out));
                                          "words": "Pulled before. Not counted file by file yet: the next pull or archive copy (09:30 and 21:30) counts it"},
                                         {"name": "M 31_mosaic", "onSeestar": None, "home": 0, "shipped": 0, "verified": 0, "verdict": "gone",
                                          "words": "No longer on the Seestar · 1,208 files were pulled; not counted file by file yet (the next pull or archive copy counts them)"}]}
+            # 1.11.5: the roof, live. 04:10:30 UTC on 29 Nov = 22:10:30 on the 28th in Rockwood
+            _sky_now = 1795925430000
+            _sf_sky = {"place": "Rockwood, Texas", "tz": "America/Chicago", "building": 15, "from": "2026-11-28T04:10:30+00:00",
+                       "to": "2026-11-29T04:10:30+00:00", "night": True, "sunAltitude": -40.0,
+                       "next": {"kind": "sunrise", "at": "2026-11-29T13:12:00+00:00"},
+                       "nights": [{"from": "2026-11-28T04:10:30+00:00", "to": "2026-11-28T13:11:00+00:00"},
+                                  {"from": "2026-11-28T23:38:00+00:00", "to": "2026-11-29T04:10:30+00:00"}],
+                       "roof": {"state": "open", "at": "2026-11-29T04:08:00+00:00", "since": "2026-11-29T00:21:00+00:00"},
+                       "spans": [{"from": "2026-11-28T04:10:30+00:00", "to": "2026-11-28T12:40:00+00:00", "state": "open"},
+                                 {"from": "2026-11-28T12:40:00+00:00", "to": "2026-11-29T00:21:00+00:00", "state": "closed"},
+                                 {"from": "2026-11-29T00:21:00+00:00", "to": "2026-11-29T04:10:30+00:00", "state": "open"}],
+                       "waitForRoof": False}
+            _sf_sky_fix = {**_sf_fix, "sky": _sf_sky, "waitForRoof": False, "live": _sf_live_fix}
             _sf_glue_js = r"""
 const els={}, calls=[], timers=[];
 function mkEl(id){ if(!els[id]) els[id]={id, style:{}, dataset:{}, hidden:false, textContent:"", _h:"", sets:0, attrs:{}, kids:{},
@@ -3019,6 +3048,22 @@ async function startOp(path, body){ calls.push([path, body||null]); return {star
   // 7. the tab hidden without Starfront, and nothing fetched while another tab is open
   $("#tab-starfront").style.display="none"; const c0=calls.length; NOW+=60000; sfTick(sf, {status:"idle"}); await null; out.quietWhenClosed=calls.length===c0;
   sfTick(null, {}); out.tabHidden=$("#tabBtnStarfront").hidden;
+  // 8. (1.11.5) the clocks tick, and the page reads the roof by itself when its reading is over five minutes old
+  $("#tab-starfront").style.display="";
+  SFDOC={canPull:true, sky:__SKY__}; const base=Date.parse("2026-11-29T04:10:30Z"); NOW=base; API["/api/starfront/roof"]={started:true};
+  const r0=calls.filter(c=>c[0]==="/api/starfront/roof").length;
+  sfClockTick(); out.clockSite=$("#sfClockSite").textContent; out.roofFor=$("#sfRoofFor").textContent; out.chk=$("#sfRoofChk").textContent;
+  out.noAskYet=calls.filter(c=>c[0]==="/api/starfront/roof").length-r0;
+  NOW=base+1000; sfClockTick(); out.clockSite2=$("#sfClockSite").textContent;
+  NOW=base+4*60000; sfClockTick(); await null; await null; out.chkLater=$("#sfRoofChk").textContent;
+  out.askedAt7min=calls.filter(c=>c[0]==="/api/starfront/roof").length-r0;
+  out.checkingText=$("#sfRoofChk").textContent===out.chkLater?"same":$("#sfRoofChk").textContent;
+  NOW=base+4*60000+2000; sfClockTick(); await null; out.checking=$("#sfRoofChk").textContent; out.dot=$("#sfRoofDot").className;
+  out.askedOnce=calls.filter(c=>c[0]==="/api/starfront/roof").length-r0;
+  NOW=base+5*60000; SFDOC.sky.roof.at="2026-11-29T04:15:20Z"; sfClockTick(); await null; out.afterNew=$("#sfRoofChk").textContent;
+  out.askedStillOnce=calls.filter(c=>c[0]==="/api/starfront/roof").length-r0;
+  $("#tab-starfront").style.display="none"; NOW=base+30*60000; sfClockTick(); await null;
+  out.quietClosedTab=calls.filter(c=>c[0]==="/api/starfront/roof").length-r0;
   console.log(JSON.stringify(out));
 })();
 """
@@ -3028,6 +3073,9 @@ async function startOp(path, body){ calls.push([path, body||null]); return {star
                                                                     "live": {"running": False}, "summary": {}})
                                + "), wrong: sfPageHtml(" + json.dumps({**_sf_fix, "deviceMismatchAt": "2026-11-28T14:05:00+00:00"})
                                + "), uncounted: sfPageHtml(" + json.dumps(_sf_unc_fix)
+                               + "), sky: sfPageHtml(" + json.dumps(_sf_sky_fix) + ", {now: " + str(_sky_now) + "}"
+                               + "), skyClosed: sfSkyHtml(" + json.dumps({"canPull": False, "sky": {**_sf_sky, "night": False, "waitForRoof": True, "roof": {"state": "closed", "at": "2026-11-29T03:00:00+00:00", "since": "2026-11-28T12:40:00+00:00"}}}) + ", " + str(_sky_now) + ", false"
+                               + "), skyUnread: sfSkyHtml(" + json.dumps({"canPull": True, "sky": {**_sf_sky, "roof": {"state": "unknown", "at": None, "since": None, "why": "the roof file could not be read"}}}) + ", " + str(_sky_now) + ", true"
                                + "), live: sfLiveHtml(" + json.dumps(_sf_live_fix) + ", true, ''), listing: sfLiveHtml({running:true,project:'M 44',stage:'listing',listed:4210}, true, ''),"
                                + " shipping: sfLiveHtml({running:true,project:'M 44',stage:'shipping'}, true, ''),"
                                + " ended: sfLiveHtml({running:false,ended:'The pull ended without saying how. Look at the log.'}, true, '', {todo:1,hasScan:true}),"
@@ -3105,6 +3153,29 @@ async function startOp(path, body){ calls.push([path, body||null]); return {star
                   and "Pulls run on the Windows PC." in _sfo.get("mac", "") and "data-sf" not in _sfo.get("mac", "")
                   and "x &lt;b&gt;" in _sfo.get("err", ""),
                   json.dumps(_sfo)[:1500])
+            _sk, _skc, _sku = _sfo.get("sky", ""), _sfo.get("skyClosed", ""), _sfo.get("skyUnread", "")
+            check("SF page (1.11.5): the roof, live, at the top of the page: OPEN in big letters, for how long and since when in "
+                  "the site's own time ('for 3 h 49 min · since 18:21 there'), when it was last checked ('checked 3 min ago', a "
+                  "green pulse while fresh) with Check now; the little observatory drawn open under a night sky; a clock for "
+                  "Rockwood, Texas (22:10:30, Sat 28 Nov, night, sunrise at 07:12 there) and one for here; a 24-hour strip of "
+                  "open and closed spans with the nights under it and the site's hours along it; 'Pulls run whatever the roof "
+                  "says', and no roof-wait switch; a pull under an open roof says it may be slow. A closed roof by day reads "
+                  "CLOSED with an amber dot when the reading is over ten minutes old; an unread roof says so and why",
+                  '<div class="card sfsky night roof-open" id="sfSky">' in _sk and 'id="sfRoofState">OPEN<' in _sk
+                  and "for 3 h 49 min · since 18:21 there" in _sk and ">checked 3 min ago<" in _sk and 'class="sfpulse fresh"' in _sk
+                  and 'data-sf="roof-check"' in _sk and 'class="sfroofart open"' in _sk
+                  and ">Rockwood, Texas<" in _sk and 'id="sfClockSite">22:10:30<' in _sk and 'id="sfClockSiteD">Sat 28 Nov</span> · night' in _sk
+                  and "sunrise at 07:12 there" in _sk and 'id="sfClockHere">' in _sk
+                  and _sk.count('<i class="open"') == 2 and _sk.count('<i class="closed"') == 1 and _sk.count('<i class="n"') == 2
+                  and ">00:00<" in _sk and ">06:00<" in _sk and ">12:00<" in _sk and 'class="now"' in _sk
+                  and "Pulls run whatever the roof says." in _sk and 'data-sf="roof-off"' not in _sk and "Pulls wait for a closed roof." not in _sk
+                  and "The roof is open, so the telescope may be working: this pull may be slower than usual." in _sk
+                  and _sk.index('id="sfSky"') < _sk.index("Seestar S50 Pro in Texas")
+                  and 'class="card sfsky day roof-closed"' in _skc and ">CLOSED<" in _skc and 'class="sfpulse "' in _skc
+                  and "checked 1 h 11 min ago" in _skc and "data-sf" not in _skc and "Pulls wait for a closed roof (your setting)." in _skc
+                  and ">NOT READ<" in _sku and "the roof file could not be read" in _sku and "checking now…" in _sku and 'class="sfpulse busy"' in _sku
+                  and "undefined" not in _sk + _skc + _sku and "NaN" not in _sk + _skc + _sku,
+                  json.dumps([_sk[:2600], _skc[:600], _sku[:600]]))
             _rs, _bs = _sfo.get("roofStop", ""), _sfo.get("busyStop", "")
             check("SF page (1.11.4): buttons for what was typed by hand on 29 Nov 2026. After a pull the roof refused, the reason and "
                   "'Pull anyway' (the roof wait off for today and not waiting for the telescope) sit in the box, and it is the main "
@@ -3133,7 +3204,7 @@ async function startOp(path, body){ calls.push([path, body||null]); return {star
                   and "The last file and check ended" in _sfo.get("archEnd", "") and 'class="sfgood">Filed and checked on the archive: 1,820 copies' in _sfo.get("archEnd", ""),
                   json.dumps({k_: _sfo.get(k_) for k_ in ("arch1", "arch2", "arch3", "archEnd")})[:2500])
             _sfgn = node_script(_node, _sf_glue_js + (_sfm.group(1) if _sfm else "") + (_sfg.group(1) if _sfg else "")
-                                + _sf_glue_drive.replace("__RUN__", json.dumps(_sf_run_fix)), timeout=60)
+                                + _sf_glue_drive.replace("__RUN__", json.dumps(_sf_run_fix)).replace("__SKY__", json.dumps(_sf_sky)), timeout=60)
             try:
                 _sfgo = json.loads(_sfgn.stdout.strip().splitlines()[-1])
             except (ValueError, IndexError):
@@ -3142,7 +3213,10 @@ async function startOp(path, body){ calls.push([path, body||null]); return {star
                   "28 seconds of progress change only the bar and the numbers, never the box with Stop in it (a redraw under the mouse lost "
                   "the click); two clicks on Stop send one request, the button greys and the page says it is stopping; a new stage redraws; "
                   "with the importer gone a click says so; a scan's end is reported on this page in the engine's words (not before it can "
-                  "have run); nothing is fetched while another tab is open; the tab hides without Starfront",
+                  "have run); nothing is fetched while another tab is open; the tab hides without Starfront. And (1.11.5) every second the clocks "
+                  "tick (22:10:30, then 22:10:31 in Rockwood), the roof's 'for 3 h 49 min' and 'checked 3 min ago' are worked out "
+                  "again, and once the reading is over five minutes old the page asks for a new one by itself, once ('checking "
+                  "now…', a blue pulse), says 'checked just now' when it lands, and asks nothing while another tab is open",
                   _sfg is not None and _sfgo.get("firstDraw") == 1 and _sfgo.get("afterTicks") == 1
                   and "840 of 1,204 files" in str(_sfgo.get("nums")) and _sfgo.get("pct") == "82%" and _sfgo.get("fill") == "82.3%" and _sfgo.get("now") == 82
                   and _sfgo.get("stopCalls") == 1 and _sfgo.get("stopBtn") is True and "stops after the files on their way" in str(_sfgo.get("toastStop"))
@@ -3150,8 +3224,15 @@ async function startOp(path, body){ calls.push([path, body||null]); return {star
                   and "The importer did not answer" in str(_sfgo.get("toastDown"))
                   and "Looking at the telescope now" in str(_sfgo.get("toastScan")) and "Looking at the telescope now" in str(_sfgo.get("tooSoon"))
                   and _sfgo.get("toastScanEnd") == "The scan did not finish: the tunnel is down."
-                  and _sfgo.get("quietWhenClosed") is True and _sfgo.get("tabHidden") is True,
-                  json.dumps(_sfgo)[:1500])
+                  and _sfgo.get("quietWhenClosed") is True and _sfgo.get("tabHidden") is True
+                  # 1.11.5: the clocks and the page's own roof check
+                  and _sfgo.get("clockSite") == "22:10:30" and _sfgo.get("clockSite2") == "22:10:31"
+                  and str(_sfgo.get("roofFor")).startswith("for 3 h 49 min · since 18:21 there") and _sfgo.get("chk") == "checked 3 min ago"
+                  and _sfgo.get("noAskYet") == 0 and _sfgo.get("askedAt7min") == 1 and _sfgo.get("checking") == "checking now…"
+                  and _sfgo.get("dot") == "sfpulse busy" and _sfgo.get("askedOnce") == 1
+                  and _sfgo.get("afterNew") == "checked just now" and _sfgo.get("askedStillOnce") == 1
+                  and _sfgo.get("quietClosedTab") == 1,
+                  json.dumps(_sfgo)[-1400:])
         else:
             skip("SF page: node is not installed here, so the page's drawing is not checked")
     finally:

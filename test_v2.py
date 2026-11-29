@@ -6892,7 +6892,8 @@ def sf_env(name):
     os.makedirs(e.mw); os.makedirs(os.path.join(e.roof, "roof"))
     e.env.update({"STARFRONT_SHARE": e.share, "STARFRONT_ROOF_SHARE": e.roof,
                   "ASTRO_CONTRACT_DIR": os.path.join(e.root, "contract"), "ASTRO_SHIP_FOLDER": "pc",
-                  "NOTIFY_PUSH_URL": SF_PUSH, "STARFRONT_ROOF_CLOSED_HOURS": "2"})
+                  "NOTIFY_PUSH_URL": SF_PUSH, "STARFRONT_ROOF_CLOSED_HOURS": "2",
+                  "STARFRONT_WAIT_FOR_ROOF": "1"})       # the chains below were written when a pull waited for the roof
     return e
 
 def sf_tree(e):
@@ -11095,6 +11096,92 @@ check("SF10 while the copies are read back the live file counts them for the pag
       lambda: ["archive", "reading-back", 1, 4] in _fc_stages["seen"] and ["archive", "reading-back", 4, 4] in _fc_stages["seen"]
       and _fc_stages["ended"]["last"]["kind"] == "archive",
       json.dumps(_fc_stages)[:700])
+
+print("\n── Chain SF, 1.11.5: pulls just run; the roof is shown, not obeyed; the roof's day and the site's sky ──")
+# Brett, 29 Nov 2026: "I just want to get on and copy stuff. The default experience should be to just run… I need
+# to know when the roof is open and closed, and a visual as to when it was last checked… a dynamic digital clock
+# as to the time in Rockwood, Texas and here… This needs to be a frictionless experience."
+_jr_env = {k: v for k, v in SFM.env.items() if k not in ("STARFRONT_ROOF_CLOSED_HOURS", "STARFRONT_WAIT_FOR_ROOF")}
+_jr_keep, SFM.env = SFM.env, _jr_env
+_jr0 = probe(_jr_env, "print(json.dumps([m.STARFRONT_WAIT_FOR_ROOF, m.STARFRONT_PLACE]))\n")
+sfq_roof(SFM, 15, "Roof Status: OPEN\n", (2026, 11, 7, 1, 0))                                 # open since dusk
+os.utime(_sfm_subs[3], (_sfdt(2026, 11, 7, 5, 30, tzinfo=_sftz.utc).timestamp(),) * 2)       # and a frame saved half an hour ago
+_jr1 = SFM.run("--starfront-pull", "M 31", "--dry-run", extra_env=_SFM_NIGHT)
+_jr1_wait = SFM.run("--starfront-pull", "M 31", "--dry-run", extra_env={**_SFM_NIGHT, "STARFRONT_WAIT_FOR_ROOF": "1"})
+_jr2 = probe({**_jr_env, **_SFM_NIGHT},
+    "now = m.datetime(2026, 11, 7, 6, 0, tzinfo=m.timezone.utc)\n"
+    "m.SF_PULL_ROOF_EVERY = 0.0\n"
+    "c = m.sf_pull_watcher(now); a = c()\n"
+    "m.STARFRONT_WAIT_FOR_ROOF = True\n"
+    "c = m.sf_pull_watcher(now); b = c()\n"
+    "print(json.dumps({'run': a, 'wait': b, 'log': len(m.sf_roof_log())}))\n")
+os.utime(_sfm_subs[3], (_sfdt(2026, 11, 7, 3, 0, tzinfo=_sftz.utc).timestamp(),) * 2)
+check("SF11 the default is to just run (STARFRONT_WAIT_FOR_ROOF false): with the roof OPEN and a frame saved half an "
+      "hour ago a pull passes every guard, saying only that the telescope may be working and it may be slow; a "
+      "running pull is not stopped by an open roof (the roof is still read, for the record); the setting brings "
+      "the waits back ('the B15 roof is open', and the watcher stops the pull)",
+      lambda: _jr0 == [False, "Rockwood, Texas"] and _jr1.returncode == 0 and "Dry run: every guard passed" in _jr1.stdout
+      and "roof is open, so the telescope may be working: this pull may be slow" in _jr1.stdout
+      and "saved a frame 30 minutes ago, so it may be working" in _jr1.stdout
+      and _jr1_wait.returncode == 1 and "Pull refused: the B15 roof is open" in _jr1_wait.stderr
+      and _jr2["run"] is None and "roof has opened" in str(_jr2["wait"]) and _jr2["log"] >= 2,
+      _jr1.stdout[-600:] + _jr1.stderr[-200:] + _jr1_wait.stderr[-200:] + json.dumps(_jr2))
+_jr3 = probe(_jr_env,
+    "D = lambda h, mi=0, d=7: m.datetime(2026, 11, d, h, mi, tzinfo=m.timezone.utc)\n"
+    "I = m._utc_iso\n"
+    "R = lambda at, state, since=None: {'at': I(at), 'state': state, 'since': I(since) if since else None}\n"
+    "S = lambda rows, a, b: [(x['from'][11:16], x['to'][11:16], x['state']) for x in m.sf_roof_spans(rows, a, b)]\n"
+    "ev = m.sf_sun_events(D(0, 0, 29), D(0, 0, 30))\n"
+    "print(json.dumps({\n"
+    " 'steady': S([R(D(1), 'closed', D(0, 30, 6)), R(D(1, 20), 'closed', D(0, 30, 6)), R(D(1, 40), 'closed', D(0, 30, 6))], D(0), D(2)),\n"
+    " 'change': S([R(D(1), 'closed', D(0, 30, 6)), R(D(1, 20), 'open', D(1, 12)), R(D(1, 40), 'open', D(1, 12))], D(0), D(2)),\n"
+    " 'gap': S([R(D(1), 'closed', D(0, 30, 6)), R(D(5), 'closed', D(0, 30, 6))], D(0), D(6)),\n"
+    " 'gapChange': S([R(D(1), 'open', D(0, 30)), R(D(5), 'closed', D(4))], D(0), D(6)),\n"
+    " 'unread': S([R(D(1), 'unknown'), R(D(1, 20), 'closed')], D(0), D(2)),\n"
+    " 'none': S([], D(0), D(2)),\n"
+    " 'sun': [[t.strftime('%H:%M'), k] for t, k in ev]}))\n")
+check("SF11 the roof's day, from the log's readings (each says the state then, and when the roof last moved): a "
+      "steady closed roof is one span from the window's start; a change is put at the minute the roof moved, not "
+      "at the reading; a roof that did not move across a long gap is one span (its file's date proves it); one "
+      "that moved in the gap is 'not checked' between the last reading's reach and the move; an unreadable file "
+      "claims nothing; no readings, nothing known. Sunrise and sunset at the site on 29 Nov come out at about "
+      "13:12 and 23:38 UTC",
+      lambda: _jr3["steady"] == [["00:00", "02:00", "closed"]]
+      and _jr3["change"] == [["00:00", "01:12", "closed"], ["01:12", "02:00", "open"]]
+      and _jr3["gap"] == [["00:00", "05:45", "closed"], ["05:45", "06:00", "unknown"]]
+      and _jr3["gapChange"] == [["00:00", "00:30", "unknown"], ["00:30", "01:45", "open"], ["01:45", "04:00", "unknown"],
+                               ["04:00", "05:45", "closed"], ["05:45", "06:00", "unknown"]]
+      and _jr3["unread"] == [["00:00", "01:20", "unknown"], ["01:20", "02:00", "closed"]]
+      and _jr3["none"] == [["00:00", "02:00", "unknown"]]
+      and [k for _t, k in _jr3["sun"]] == ["sunrise", "sunset"]
+      and abs(int(_jr3["sun"][0][0][:2]) * 60 + int(_jr3["sun"][0][0][3:]) - (13 * 60 + 12)) <= 12
+      and abs(int(_jr3["sun"][1][0][:2]) * 60 + int(_jr3["sun"][1][0][3:]) - (23 * 60 + 38)) <= 12,
+      json.dumps(_jr3))
+sfq_roof(SFM, 15, "Roof Status: CLOSED\n", (2026, 11, 7, 5, 30))
+_jr4 = SFM.run("--starfront-roof", extra_env=_SFM_NIGHT)
+_jr4_rows = probe(_jr_env, "print(json.dumps(m.sf_roof_log()[-1]))\n")
+os.remove(SFM.tunnel)
+_jr4_down = SFM.run("--starfront-roof", extra_env=_SFM_NIGHT)
+open(SFM.tunnel, "w").close()
+_jr5 = probe({**_jr_env, **_SFM_NIGHT},
+    "d = m.starfront_page_doc(now=m.datetime(2026, 11, 7, 6, 0, tzinfo=m.timezone.utc))\n"
+    "print(json.dumps({'sky': d.get('sky'), 'waitForRoof': d.get('waitForRoof')}, default=str))\n")
+_jr5s = _jr5.get("sky") or {}
+check("SF11 --starfront-roof reads the roof once, says it with the time at the site ('The B15 roof is CLOSED since "
+      "23:30 at the site') and adds the reading to the roof log; with the tunnel down it says so and reads nothing "
+      "(exit 1). The page's document carries the sky: the place and its zone, night or day now, the next sunrise, "
+      "the roof now with when it last moved and when it was read, its spans over the last 24 hours ending now, the "
+      "nights in that window, and that pulls do not wait for the roof",
+      lambda: _jr4.returncode == 0 and "The B15 roof is CLOSED since 23:30 at the site." in _jr4.stdout
+      and _jr4_rows.get("state") == "closed" and _jr4_rows.get("since", "").startswith("2026-11-07T05:30")
+      and _jr4_down.returncode == 1 and "tunnel to Starfront is down" in _jr4_down.stdout + _jr4_down.stderr
+      and _jr5.get("waitForRoof") is False and _jr5s.get("place") == "Rockwood, Texas" and _jr5s.get("tz") == "America/Chicago"
+      and _jr5s.get("night") is True and _jr5s["next"]["kind"] == "sunrise" and _jr5s["roof"]["state"] == "closed"
+      and _jr5s["roof"]["since"].startswith("2026-11-07T05:30") and _jr5s["spans"][-1]["state"] == "closed"
+      and _jr5s["spans"][-1]["to"].startswith("2026-11-07T06:00") and _jr5s["spans"][0]["from"].startswith("2026-11-06T06:00")
+      and _jr5s["nights"] and _jr5s["nights"][-1]["to"].startswith("2026-11-07T06:00") and _jr5s["waitForRoof"] is False,
+      _jr4.stdout[-300:] + _jr4_down.stdout[-200:] + _jr4_down.stderr[-200:] + json.dumps(_jr5, default=str)[:1500])
+SFM.env = _jr_keep
 
 print("\n── Chain RV: the archive's records rebuilt from the ledger after _verify was deleted (1.11.2) ──")
 # 27 Nov 2026: the archive's _verify folder was deleted by hand, for good. The

@@ -56,7 +56,7 @@ from collections import defaultdict, deque
 from datetime import date, datetime, timedelta, timezone
 
 # One version for every platform (1.5.0: the Windows 11 edition joins the Mac).
-VERSION = "1.11.4"
+VERSION = "1.11.5"
 IS_WINDOWS = os.name == "nt"
 IS_MAC = sys.platform == "darwin"
 PLATFORM = "windows" if IS_WINDOWS else ("mac" if IS_MAC else "linux")
@@ -1027,6 +1027,12 @@ STARFRONT_ROOF_FILE = (_env_path("STARFRONT_ROOF_FILE", "")
 # the telescope is idle is its own files: none saved for STARFRONT_QUIET_HOURS.
 STARFRONT_ROOF_CLOSED_HOURS = _env_rule("STARFRONT_ROOF_CLOSED_HOURS", 0, 0, 48)     # Phase 2's pull guard
 STARFRONT_QUIET_HOURS = _env_rule("STARFRONT_QUIET_HOURS", 2, 0, 48)
+# 1.11.5 (Brett, 29 Nov 2026: "I just want to get on and copy stuff. The default experience should be to
+# just run. This needs to be a frictionless experience."). False: a pull runs whatever the roof says and
+# whatever the telescope saved lately; the roof is shown, not obeyed. True brings back the waits above
+# (the roof must read closed, the telescope quiet, and a pull stops when the roof opens).
+STARFRONT_WAIT_FOR_ROOF = _env_flag("STARFRONT_WAIT_FOR_ROOF", False)
+STARFRONT_PLACE = _env_text("STARFRONT_PLACE", "Rockwood, Texas")       # the site's name, for its clock
 # 1.10.6 (Brett, 17 Nov 2026): a pull may run at any hour while the roof has been closed for
 # STARFRONT_ROOF_CLOSED_HOURS and the telescope has saved no frame for as long. True brings back
 # the first rule: only in the site's daytime, and a running pull stops when night falls.
@@ -15725,6 +15731,18 @@ def sf_pull_guards(now_utc, tz):
     tun = ensure_tunnel()
     if not tun["up"]:
         return f"the tunnel to Starfront is down: {tun['reason']}.", {}
+    if not STARFRONT_WAIT_FOR_ROOF:
+        # just run (1.11.5): the roof is read for the page's record and said, never obeyed
+        state = None
+        try:
+            state = read_roof(now=now_utc).get("state")
+        except Exception as e:
+            debug(f"the roof was not read: {e}")
+        if state == "open":
+            info(f"The B{STARFRONT_BUILDING} roof is open, so the telescope may be working: this pull may be slow. "
+                 f"Nothing on the telescope is changed.")
+        return None, {"status": status, "remembered": remembered, "roofClosedHours": None, "sunAltitude": alt,
+                      "roofState": state, "justRun": True}
     ov = sf_roof_override(now_utc)
     if ov:
         warn(f"The roof check is off {sf_roof_override_words(ov)} (--starfront-ignore-roof): this pull does "
@@ -16094,7 +16112,8 @@ def sf_pull_watcher(now_utc):
                         "is left alone while it works")
         if t - last["roof"] >= SF_PULL_ROOF_EVERY * scale:
             last["roof"] = t
-            if read_roof(now=now).get("state") == "open" and not sf_roof_override(now):
+            # (read either way: the readings are the page's roof history)
+            if read_roof(now=now).get("state") == "open" and STARFRONT_WAIT_FOR_ROOF and not sf_roof_override(now):
                 return (f"the B{STARFRONT_BUILDING} roof has opened, and a pull leaves the telescope alone while "
                         f"the roof is open")
         return None
@@ -16935,6 +16954,9 @@ def _sf_pull_locked(name, dry_run, rehash_only, now_utc, tz, facts):
         return _sf_pull_refused("the telescope's dark library has changed since the last scan. Run a scan first "
                                 "(--starfront-scan), so the importer can check it is the same telescope, then pull.")
     busy = sf_recent_frame(files, now_utc)
+    if busy and not STARFRONT_WAIT_FOR_ROOF:
+        info(f"{busy.split(',')[0][0].upper()}{busy.split(',')[0][1:]}, so it may be working: this pull may be slow.")
+        busy = None
     if busy and _SF_EVEN_IF_BUSY_RUN:
         # Brett, 29 Nov 2026: "if I want to pull then and there I can". His to decide; reading changes nothing there.
         warn(f"{busy[0].upper()}{busy[1:]} Pulling anyway (--even-if-busy): the pull may be slow while the "
@@ -17705,6 +17727,135 @@ def sf_scan_fresh(scan_at, now_utc):
         t += timedelta(minutes=10)
     return sf_sun_altitude(STARFRONT_LAT, STARFRONT_LON, now_utc) > 0
 
+# ── the roof and the sky, for the page (1.11.5) ─────────────────────────────
+def sf_roof_spans(rows, start, end, cap_minutes=45):
+    """The roof's state over [start, end] from the log's readings, as spans
+    [{"from", "to", "state"}] (ISO, UTC), oldest first. A reading says the
+    state at its own time AND, in `since`, when the roof last moved (the
+    file's own date), so the state is known from max(since, the reading
+    before) up to the reading; after a reading it is trusted for
+    cap_minutes (the watch reads every 20), then unknown until the next.
+    Pure."""
+    pts = []
+    for r in rows:
+        at = _parse_utc(r.get("at"))
+        if at is None or r.get("state") not in ("open", "closed"):
+            continue
+        since = _parse_utc(r.get("since"))
+        pts.append((at, r["state"], since if since is not None and since <= at else None))
+    pts.sort(key=lambda x: x[0])
+    spans = []
+    def add(a, b, state):
+        a, b = max(a, start), min(b, end)
+        if b <= a:
+            return
+        if spans and spans[-1][2] == state and spans[-1][1] >= a:
+            spans[-1][1] = max(spans[-1][1], b)
+        else:
+            if spans and spans[-1][1] > a:           # never overlap: the later knowledge wins
+                spans[-1][1] = a
+                if spans[-1][1] <= spans[-1][0]:
+                    spans.pop()
+            spans.append([a, b, state])
+    cap = timedelta(minutes=cap_minutes)
+    prev_at = None
+    for i, (at, state, since) in enumerate(pts):
+        begin = since if since is not None else at
+        if prev_at is not None and begin < prev_at and since is not None:
+            # the roof has not moved since before the last reading: one unbroken state
+            begin = prev_at if pts[i - 1][1] == state else since
+        if prev_at is not None and begin > prev_at:
+            # what was true after the reading before, up to its cap, then not known
+            add(prev_at, min(prev_at + cap, begin), pts[i - 1][1])
+            if prev_at + cap < begin:
+                add(prev_at + cap, begin, "unknown")
+        add(begin, at, state)
+        prev_at = at
+    if pts:
+        last_at, last_state = pts[-1][0], pts[-1][1]
+        add(last_at, min(last_at + cap, end), last_state)
+        if last_at + cap < end:
+            add(last_at + cap, end, "unknown")
+        if spans and spans[0][0] > start:
+            spans.insert(0, [start, spans[0][0], "unknown"])
+    else:
+        spans = [[start, end, "unknown"]]
+    return [{"from": _utc_iso(a), "to": _utc_iso(b), "state": st_} for a, b, st_ in spans if b > a]
+
+def sf_sun_events(start, end, lat=None, lon=None, step_minutes=5):
+    """When the sun crosses the horizon at the site between two aware UTC
+    times: [(time, "sunrise"|"sunset")], to the minute. Pure."""
+    lat = STARFRONT_LAT if lat is None else lat
+    lon = STARFRONT_LON if lon is None else lon
+    out, t, step = [], start, timedelta(minutes=step_minutes)
+    up = sf_sun_altitude(lat, lon, t) > 0
+    while t < end:
+        nxt = min(t + step, end)
+        now_up = sf_sun_altitude(lat, lon, nxt) > 0
+        if now_up != up:
+            a, b = t, nxt
+            while (b - a).total_seconds() > 60:
+                mid = a + (b - a) / 2
+                if (sf_sun_altitude(lat, lon, mid) > 0) == up:
+                    a = mid
+                else:
+                    b = mid
+            out.append((b.replace(second=0, microsecond=0), "sunrise" if now_up else "sunset"))
+            up = now_up
+        t = nxt
+    return out
+
+def sf_sky_doc(now_utc, hours=24):
+    """The roof and the site's sky for the Starfront page: the roof now and
+    since when, its spans over the last `hours`, the nights in that window,
+    day or night now and the next sunrise or sunset. Small files only."""
+    start = now_utc - timedelta(hours=hours)
+    rows = [r for r in sf_roof_log(limit=2000)
+            if (_parse_utc(r.get("at")) or start) >= start - timedelta(hours=6)]
+    last = rows[-1] if rows else {}
+    events = sf_sun_events(start, now_utc)
+    up_at_start = sf_sun_altitude(STARFRONT_LAT, STARFRONT_LON, start) > 0
+    nights, t0, up = [], start, up_at_start
+    for at, kind in events:
+        if not up:
+            nights.append({"from": _utc_iso(t0), "to": _utc_iso(at)})
+        t0, up = at, kind == "sunrise"
+    if not up:
+        nights.append({"from": _utc_iso(t0), "to": _utc_iso(now_utc)})
+    ahead = sf_sun_events(now_utc, now_utc + timedelta(hours=26))
+    alt = sf_sun_altitude(STARFRONT_LAT, STARFRONT_LON, now_utc)
+    return {"place": STARFRONT_PLACE, "tz": STARFRONT_TZ, "building": STARFRONT_BUILDING,
+            "from": _utc_iso(start), "to": _utc_iso(now_utc),
+            "night": alt <= 0, "sunAltitude": round(alt, 1),
+            "next": {"kind": ahead[0][1], "at": _utc_iso(ahead[0][0])} if ahead else None,
+            "nights": nights,
+            "roof": {"state": last.get("state"), "at": last.get("at"),
+                     "since": last.get("since") if last.get("state") in ("open", "closed") else None,
+                     "why": last.get("why")},
+            "spans": sf_roof_spans(rows, start, now_utc),
+            "waitForRoof": bool(STARFRONT_WAIT_FOR_ROOF)}
+
+def run_starfront_roof(now=None):
+    """--starfront-roof: read the roof once, now, and say it (1.11.5: the
+    page's 'Check now', and its own check every few minutes while it is
+    open). Read only, as the watch reads it. True when the roof was read."""
+    now_utc = now or _sf_now()
+    if now_utc.tzinfo is None:
+        now_utc = now_utc.replace(tzinfo=timezone.utc)
+    tun = ensure_tunnel()
+    if not tun["up"]:
+        warn(f"The roof was not read: the tunnel to Starfront is down ({tun['reason']}).")
+        return False
+    roof = read_roof(now=now_utc)
+    if roof["state"] not in ("open", "closed"):
+        warn(f"The roof could not be read ({roof.get('why') or 'its file says neither open nor closed'}).")
+        return False
+    since = _parse_utc(roof.get("since"))
+    tz = sf_zone()
+    when = (f" since {since.astimezone(tz).strftime('%H:%M')} at the site" if since is not None and tz is not None else "")
+    info(f"The B{STARFRONT_BUILDING} roof is {roof['state'].upper()}{when}.")
+    return True
+
 def sf_page_verdict(name, on, rec, live, ctx=None):
     """(key, words, action, note) for one project on the Starfront page.
     `on`: {files, notHome, status} for a project the last scan found, None
@@ -17876,6 +18027,7 @@ def starfront_page_doc(now=None):
             "roof": {"state": roof.get("state"), "at": roof.get("at"), "since": roof.get("since"),
                      "closedHours": round(closed_h, 1) if isinstance(closed_h, (int, float)) else None},
             "override": sf_roof_override(now_utc),
+            "sky": sf_sky_doc(now_utc), "waitForRoof": bool(STARFRONT_WAIT_FOR_ROOF),
             "sourceCheck": STARFRONT_SOURCE_CHECK, "safeNeedsSource": STARFRONT_SAFE_NEEDS_SOURCE_CHECK,
             "device": sf_device_words(st.get("device")) if sf_device_remembered(st) else None,
             "deviceRememberedAt": (st.get("device") or {}).get("rememberedAt") if isinstance(st.get("device"), dict) else None,
@@ -18137,6 +18289,9 @@ def main():
     p.add_argument("--source-check-later", action="store_true",
                    help="with --starfront-pull: leave the second read of the telescope's files for later "
                         "(--rehash-only does it); every copy is still checked on this computer")
+    p.add_argument("--starfront-roof", action="store_true",
+                   help="Starfront: read the roof once, now, and say it (read only; the panel's Starfront "
+                        "page does this by itself while it is open)")
     p.add_argument("--even-if-busy", action="store_true",
                    help="with --starfront-pull: do not wait for the telescope to have been quiet for "
                         "STARFRONT_QUIET_HOURS (it saved a frame lately); this run only. The pull may be slow "
@@ -18202,6 +18357,9 @@ def main():
     if args.starfront_watch:
         _starfront_role("--starfront-watch")
         sys.exit(0 if run_starfront_watch().get("ok") else 1)
+    if args.starfront_roof:
+        _starfront_role("--starfront-roof")
+        sys.exit(0 if run_starfront_roof() else 1)
     if args.starfront_ignore_roof:
         _starfront_role("--starfront-ignore-roof")
         sys.exit(0 if run_starfront_ignore_roof(args.starfront_ignore_roof) else 1)
