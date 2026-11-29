@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.11.6 (2026-11-29): To process shows what is on this computer, and "Ready to process now"
+
+Brett, looking at the To process tab after a week of pulls: "To process isn't updating as to what it has on local disk." The list was current. It showed one project, the only one 14 nights old, and it was on the archive only; everything pulled that week was on the PC but folded away under Still capturing, and the only way to move one across was a hand-edited file.
+
+- **Where a project's frames are is a badge on its row**: "on this PC" in green (found on this computer's disk when the list was worked out), "on the archive", "on the Mac". The one on this computer comes first.
+- **"Only what's on this PC (4)"**: a tick box beside the scope filter that keeps just the projects whose frames are on this computer now. It is remembered.
+- **Still capturing is open**, not folded shut.
+- **Ready to process now**: a button on every still-capturing row. It moves the project to To process at once, without waiting out the 14 nights; **Undo** hands it back to the rule. Nothing is copied, moved or deleted: it sets the one hand-set fact (`capture-state.json`) for that project and works the list out again. On the command line: `--capture-state "TARGET|SCOPE|SITE" complete` (or `open`, or `auto`).
+- The mark keeps everything else in `capture-state.json` (other projects, an exposure note); a file that cannot be read is left exactly as it is, and said.
+- The buttons show on the computer whose own list it is. On the Mac, while it shows the PC's published list, there are none.
+- Two checks in a new chain CS; two more in the panel suite.
+
+Mac / Windows: the same on both; each computer marks its own list.
+
+1142 end-to-end checks (888 engine + 254 panel). On Linux here: engine 882 passed, 4 skipped, the two Mac/PC-only owner lines; panel 254 passed.
+
 ## 1.11.5 (2026-11-29): pulls just run; the roof, live; two clocks
 
 Brett, six hours ahead of Texas and refused three times in a morning: "I need to know when the roof is open and closed, and a visual as to when it was last checked, something cool and dynamic would be nice. That being said, I just want to get on and copy stuff. The default experience should be to just run. Also a dynamic digital clock as to the time in Rockwood, Texas and here. This needs to be a frictionless experience."

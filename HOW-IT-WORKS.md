@@ -283,7 +283,7 @@ Nights are noon to noon, like the Day folders; the quiet period is 14 calendar d
 
 **Where the data is** says "on this Mac" (or "on this PC") only when the frame is still in the importer's folder on this computer right now — you clear your own disks by hand, and the importer checks the disk, not its memory. "On the archive" means the ship has filed it. "On the PC (per its ledger)" means the other computer's ledger says so and this one can't look.
 
-The one fact you can set by hand is per dataset: **open** ("I'm keeping this going all season — leave it as capturing"), **complete** ("that's enough light — count it as ready now") or, from 1.7.2, **sample** ("a quick look or a test, not a project — keep it out of the queue"). AstroLog will set it later; until then, make a file called `capture-state.json` in the same folder as `projects.json`, for example:
+The one fact you can set by hand is per dataset: **open** ("I'm keeping this going all season — leave it as capturing"), **complete** ("that's enough light — count it as ready now") or, from 1.7.2, **sample** ("a quick look or a test, not a project — keep it out of the queue"). From 1.11.6 the To process tab sets **complete** for you: every still-capturing row has a **Ready to process now** button, and **Undo** hands it back to the rule. Each row also carries a badge for where its frames are ("on this PC", "on the archive"), and a tick box keeps only what is on this computer. For **open** and **sample**, and on the command line (`--capture-state "TARGET|SCOPE|SITE" complete`), the fact lives in a file called `capture-state.json` in the same folder as `projects.json`, for example:
 
 ```
 {"datasets": {"NGC7023|FRA400|Shinfield": "open", "M42|S30P|Shinfield": "complete",

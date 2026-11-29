@@ -1749,7 +1749,10 @@ class Handler(BaseHTTPRequestHandler):
             if doc is None:
                 why = "missing" if not os.path.exists(
                     os.path.join(eng.STATE_DIR, "projects.json")) else "unreadable"
-            self._json({"ok": doc is not None, "why": why, "projects": doc,
+            # 1.11.6: a dataset can be marked ready only on the computer whose own list this is
+            # (the mark lives in that computer's capture-state.json)
+            own = bool(doc) and not ((doc.get("sources") or {}).get("published_by"))
+            self._json({"ok": doc is not None, "why": why, "projects": doc, "canMark": own,
                         "sides": APP._sides(),
                         "opener": "Explorer" if eng.IS_WINDOWS else "Finder",
                         "command": eng.PROJECTS_COMMAND_HINT})
@@ -1949,6 +1952,40 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     self._json({"ok": False, "error": f"{'Windows' if eng.IS_WINDOWS else 'macOS'} "
                                 f"couldn't open {os.path.basename(path)}; see the Activity log."}, 500)
+        elif self.path == "/api/projects/capture-state":
+            # 1.11.6, the To process tab's "Ready to process now": write the one
+            # human-set fact for one dataset, then work the list out again.
+            key, word = body.get("key"), body.get("state")
+            if not isinstance(key, str) or not isinstance(word, str) or len(key) > 400:
+                self._json({"ok": False, "error": "bad request"}, 400)
+                return
+            if not APP.oplock.acquire(blocking=False):
+                self._json({"ok": False, "error": f"The importer is busy ({APP.status}); try again "
+                            "when it has finished."}, 409)
+                return
+            APP.status = "rebuilding"
+            try:
+                ok, words = eng.set_capture_state(key, word)
+                if not ok:
+                    self._json({"ok": False, "error": words}, 409)
+                    return
+                APP.logline(words)
+                buf = io.StringIO()
+                eng.PROMPT_FN = lambda q: None
+                with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+                    try:
+                        got = eng.run_projects(eng.State())
+                    except SystemExit as e:
+                        got = None
+                        buf.write(f"stopped: {e}\n")
+                APP.write(buf.getvalue())
+                self._json({"ok": True, "words": words, "rebuilt": got is not None})
+            except Exception as e:
+                self._json({"ok": False, "error": f"The mark could not be set: {e}"}, 500)
+            finally:
+                eng.PROMPT_FN = None
+                APP.status = "idle"
+                APP.oplock.release()
         elif self.path == "/api/projects/rebuild":
             # The Refresh button: rebuild projects.json here and now. The
             # engine's own command, in this process; reads, writes that one
@@ -2182,6 +2219,15 @@ details.ad-sec[open]>summary::before{content:"▾ "}
 .ad-file button{padding:4px 11px;font-size:12px;border-radius:8px}
 .ad-row>button{flex:none;padding:4px 11px;font-size:12px;border-radius:8px}
 .ad-nowhere{flex:none;font-size:11.5px;color:var(--muted)}
+/* 1.11.6: where a dataset's frames are, as badges; the "only on this computer" switch; the hand-set mark */
+.tmeta .chip.where{padding:1px 8px;border-radius:999px;font-size:11.5px;font-weight:600;border:1px solid color-mix(in srgb,var(--muted) 45%,transparent);color:var(--ink2);background:transparent}
+.tmeta .chip.where.here{background:#0a7a0a;border-color:#0a7a0a;color:#fff}
+.tmeta .chip.where.arch{background:color-mix(in srgb,var(--accent) 14%,var(--surface));border-color:color-mix(in srgb,var(--accent) 45%,transparent);color:var(--ink)}
+.tmeta .chip.where.none{border-style:dashed}
+.ad-hereonly{display:inline-flex;gap:6px;align-items:center;font-size:12.5px;cursor:pointer}
+.ad-mark{margin-top:6px;padding:3px 10px;font-size:12px;border-radius:8px;white-space:nowrap}
+.ad-marked{font-size:12px;color:var(--ink2);margin-top:5px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.ad-marked button{background:none;border:0;padding:0;color:var(--accent);text-decoration:underline;text-underline-offset:2px;font-size:12px;cursor:pointer}
 #deskProjects .ad-sec:first-of-type{margin-top:8px}
 #deskMsg{min-height:18px;font-size:12.5px;margin-top:6px}
 #deskCount{text-transform:none;letter-spacing:.02em;font-variant-numeric:tabular-nums}
@@ -3056,7 +3102,13 @@ function projectsHtml(pj, opts){
   const scopeOf=d=>d.scope_name||d.scope||"?";
   const scopes={}; rows.forEach(r=>{ const k=scopeOf(r.d); scopes[k]=(scopes[k]||0)+1; });
   const pick=opts.scope&&scopes[opts.scope]?opts.scope:"";
-  const vis=pick?rows.filter(r=>scopeOf(r.d)===pick):rows;
+  // 1.11.6 (Brett, 29 Nov 2026: "To process isn't updating as to what it has on local disk"): which datasets have
+  // their frames on THIS computer (checked on its disk when the list was worked out), as a switch
+  const isHere=d=>Array.isArray(d.locations)&&d.locations.includes(SIDES.hereSide);
+  const inScope=pick?rows.filter(r=>scopeOf(r.d)===pick):rows;
+  const nHere=inScope.filter(r=>isHere(r.d)).length;
+  const vis=opts.hereOnly?inScope.filter(r=>isHere(r.d)):inScope;
+  const canMark=!!(pj.canMark&&opts.mark!==false);
   const calText=d=>{ const c=d.calibration; if(!c||c.applies===false) return "";
     if(!c.darks&&!c.flats&&!c.biases) return "no darks, flats or bias linked";
     const bits=[c.darks?`${c.darks} dark${c.darks===1?"":"s"}`:"", c.flats?`${c.flats} flat${c.flats===1?"":"s"}`:"", c.biases?`${c.biases} bias`:""].filter(Boolean);
@@ -3081,15 +3133,22 @@ function projectsHtml(pj, opts){
     return `nothing new since ${last}${d.capture_state==="complete"?" · marked complete by you":(readySince(d)?" · ready since "+fmtNight(readySince(d)):"")}`; };
   const rowHtml=r=>{
         const d=r.d, locs=Array.isArray(d.locations)?d.locations:[];
-        const where=locs.map(l=>PROJ_WHERE[l]||l).join(" and ");
-        const facts=[scopeOf(d), where].filter(Boolean).join(" · ");
+        const chips=locs.length?locs.slice().sort((a,b)=>(b===SIDES.hereSide)-(a===SIDES.hereSide)).map(l=>`<span class="chip where ${l===SIDES.hereSide?"here":(l==="chillblast_archive"?"arch":"")}">${esc(PROJ_WHERE[l]||l)}</span>`).join("")
+          :`<span class="chip where none">not found on either computer or the archive</span>`;
+        // the hand-set mark: ready now, whatever the quiet period says; and the way back
+        let mark="";
+        if(canMark&&d.key&&!isSample(d)){
+          if(d.status==="capturing"&&d.capture_state!=="open") mark=`<button type="button" class="ad-mark" data-ckey="${esc(d.key)}" data-cstate="complete" title="Moves this to To process now. Without it, a project moves there by itself after ${quiet} nights with no new frames. Nothing is copied, moved or deleted; you can undo it.">Ready to process now</button>`;
+          else if(d.capture_state==="complete") mark=`<div class="ad-marked">Marked ready by you.<button type="button" data-ckey="${esc(d.key)}" data-cstate="auto" title="Hands this back to the rule: ready after ${quiet} nights with no new frames.">Undo</button></div>`;
+          else if(d.capture_state==="open") mark=`<div class="ad-marked">Kept open by you.<button type="button" data-ckey="${esc(d.key)}" data-cstate="auto" title="Hands this back to the rule: ready after ${quiet} nights with no new frames.">Undo</button></div>`;
+        }
         const nights=d.nights?d.nights+" night"+(d.nights===1?"":"s"):"";
         const frames=d.frames?` · ${d.frames} frames`:"";
         const btn=d.archive_rel?`<button type="button" data-xopen="${esc(d.archive_rel)}">${label}</button>`
           :`<span class="ad-nowhere">${locs.length&&!locs.includes("chillblast_archive")?"not shipped to the archive yet":"no folder on the archive"}</span>`;
         const sel=d.archive_rel?` data-xsel="${esc(d.archive_rel)}" tabindex="0" role="button"`:"";
         return `<div class="ad-row${deskSel&&deskSel===d.archive_rel?" on":""}"${sel}>
-          <div class="tmain"><div class="tname">${esc(r.name)}</div><div class="tmeta">${esc(facts)}</div><div class="tnote">${esc(reason(d))}${calText(d)?` · <span class="${(d.calibration.missing||[]).length||(!d.calibration.darks&&!d.calibration.flats)?"ad-calmiss":""}">${esc(calText(d))}</span>`:""}</div></div>
+          <div class="tmain"><div class="tname">${esc(r.name)}</div><div class="tmeta"><span>${esc(scopeOf(d))}</span>${chips}</div><div class="tnote">${esc(reason(d))}${calText(d)?` · <span class="${(d.calibration.missing||[]).length||(!d.calibration.darks&&!d.calibration.flats)?"ad-calmiss":""}">${esc(calText(d))}</span>`:""}</div>${mark}</div>
           <div class="tstats"><div class="big">${esc(fmtHours(d.integration_seconds))}</div><div class="small">${esc(nights+frames)}</div></div>${btn}</div>`;
       };
   const sect=(status,open)=>{
@@ -3105,9 +3164,11 @@ function projectsHtml(pj, opts){
   const snapNote=snaps.map(m=>`${esc(m.machine||"the other computer")}'s record as of ${esc(fmtNight(String(m.at||"").slice(0,10))||"an unknown time")}${typeof m.age_hours==="number"&&m.age_hours>=36?` (${Math.floor(m.age_hours/24)} day${Math.floor(m.age_hours/24)===1?"":"s"} old)`:""}`).join("; ");
   const warns=(doc.warnings||[]).map(w=>/doesn't know|could not be read|day\(s\) old|newer importer/.test(w)?`<p class="ad-warn">⚠ ${esc(w)}</p>`:`<p class="ad-note">⚠ ${esc(w)}</p>`).join("");
   const scopeSel=`<select id="deskScope" aria-label="Scope"><option value="">All scopes (${rows.length})</option>${Object.keys(scopes).sort().map(k=>`<option value="${esc(k)}"${k===pick?" selected":""}>${esc(k)} (${scopes[k]})</option>`).join("")}</select>`;
-  const head=`<div class="ad-head">${scopeSel}<button type="button" id="deskRefresh">Refresh now</button></div>`;
+  const head=`<div class="ad-head">${scopeSel}<button type="button" id="deskRefresh">Refresh now</button>`
+    +`<label class="ad-hereonly" title="Shows only the projects whose frames are in this computer's own import folders now (looked for on its disk when the list was worked out)."><input type="checkbox" id="deskHere"${opts.hereOnly?" checked":""}> Only what's on this ${esc(SIDES.here)} (${nHere})</label></div>`;
   const legend=`<p class="ad-legend">Each ASIAir row also says what calibration (darks, flats, bias) is linked to its lights; the Seestar calibrates itself. <strong>To process</strong>: no new frames for ${quiet} nights and no master saved, newest ready first. <strong>In progress</strong>: a master of yours is in the object's folder on the archive. <strong>Still capturing</strong>: frames within the last ${quiet} nights, or kept open by you. <strong>Done</strong>: a finished picture in Final Astro Images names the object and the scope. <strong>Samples</strong>: under ${sampleMin} minutes of integration, or your quick-look flag; set aside from every count and queue. Each section is most recent capture first, the same order as the Observatory.</p>`;
-  const body=sect("ready_to_process",true)+sect("in_progress",false)+sect("capturing",false)+sect("done",false)+sampSect();
+  // Still capturing is open too (1.11.6): folded shut it hid everything pulled in the last fortnight
+  const body=sect("ready_to_process",true)+sect("in_progress",false)+sect("capturing",true)+sect("done",false)+sampSect();
   const real=rows.filter(r=>!isSample(r.d)), nSamp=rows.length-real.length;
   const cap=real.filter(r=>r.d.status==="capturing"), done=real.filter(r=>r.d.status==="done").length;
   const soonest=cap.map(r=>readyFrom(r.d)).filter(Boolean).sort()[0];
@@ -3115,12 +3176,13 @@ function projectsHtml(pj, opts){
     :`<p class="ad-note">No captures were counted on this computer yet.</p>`;
   const pub=doc.sources&&doc.sources.published_by?` This is the ${esc(String(doc.sources.published_by).toUpperCase()==="PC"?"PC":"Mac")}'s list (it sees the masters and the finished pictures), published on the archive; complete up to the other computer's last ship.`:"";
   return `<div class="ad-note" id="deskProjMsg" aria-live="polite">Worked out ${when?esc(fmtNight(when)):"at an unknown time"}${whenFull?` (${esc(whenFull)})`:""}${snapNote?` from ${snapNote}`:""}.${pub}</div>`
-    +head+legend+warns+(body||(rows.length?`<p class="ad-note">Nothing is waiting to process.</p>`:""))+tail;
+    +head+legend+warns+(body||(rows.length?`<p class="ad-note">${opts.hereOnly?`Nothing of ${pick?esc(pick):"any scope"} is on this ${esc(SIDES.here)} now. Untick the box to see what is on the archive.`:"Nothing is waiting to process."}</p>`:""))+tail;
 }
-let PJ=null, deskScopeSel="";
+let PJ=null, deskScopeSel="", deskHereOnly=false;
+try{ deskHereOnly=localStorage.getItem("deskHereOnly")==="1"; }catch(e){}
 function renderProjects(){
   const box=$("#deskProjects");
-  try{ box.innerHTML=projectsHtml(PJ,{scope:deskScopeSel}); }
+  try{ box.innerHTML=projectsHtml(PJ,{scope:deskScopeSel,hereOnly:deskHereOnly}); }
   catch(e){ box.innerHTML=`<p class="ad-note">The To-process list couldn't be shown (${esc(String(e))}). Press Refresh now, or run the importer with --projects.</p>`; return; }
   // feedback lands right under the row that was pressed, never at the top of the list
   const rowSay=(b,t,bad)=>{ const row=b.closest(".ad-row"); if(!row) return;
@@ -3141,6 +3203,15 @@ function renderProjects(){
     r.addEventListener("keydown",e=>{ if((e.key==="Enter"||e.key===" ")&&e.target===r){ e.preventDefault(); deskOpen(r.dataset.xsel); } });
   });
   const sel=$("#deskScope"); if(sel) sel.addEventListener("change",()=>{ deskScopeSel=sel.value; renderProjects(); });
+  const hb=$("#deskHere"); if(hb) hb.addEventListener("change",()=>{ deskHereOnly=hb.checked; try{ localStorage.setItem("deskHereOnly",deskHereOnly?"1":"0"); }catch(e){} renderProjects(); });
+  // the hand-set mark: one request, the button greyed while the list is worked out again
+  box.querySelectorAll("[data-ckey]").forEach(b=>b.addEventListener("click",async ev=>{
+    ev.stopPropagation(); if(b.disabled) return;
+    const lbl=b.textContent; b.disabled=true; b.textContent="Working it out…";
+    let res; try{ res=await api("/api/projects/capture-state",{key:b.dataset.ckey,state:b.dataset.cstate}); }catch(e){ res={ok:false,error:"The FITS Importer isn't answering."}; }
+    if(!res||!res.ok){ b.disabled=false; b.textContent=lbl; rowSay(b,(res&&res.error)||"That could not be done; see the Activity log.",true); return; }
+    await loadProjects();
+  }));
   const rb=$("#deskRefresh"); if(rb) rb.addEventListener("click",async()=>{
     rb.disabled=true; const lbl=rb.textContent; rb.textContent="Working it out…";
     let res; try{ res=await api("/api/projects/rebuild",{}); }catch(e){ res={ok:false,error:"The FITS Importer isn't answering."}; }

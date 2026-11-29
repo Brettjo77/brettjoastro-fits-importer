@@ -56,7 +56,7 @@ from collections import defaultdict, deque
 from datetime import date, datetime, timedelta, timezone
 
 # One version for every platform (1.5.0: the Windows 11 edition joins the Mac).
-VERSION = "1.11.5"
+VERSION = "1.11.6"
 IS_WINDOWS = os.name == "nt"
 IS_MAC = sys.platform == "darwin"
 PLATFORM = "windows" if IS_WINDOWS else ("mac" if IS_MAC else "linux")
@@ -11910,6 +11910,50 @@ def load_capture_state(verbose=False):
         return out, notes, exposures
     return out
 
+def set_capture_state(key, state_word):
+    """Set the one human-set fact for one dataset (1.11.6: the To process
+    tab's "Ready to process now"): 'complete' (ready whatever the quiet
+    period says), 'open' (still capturing however long it has been quiet) or
+    'auto' (back to the rule). `key` is the dataset's own 'TARGET|SCOPE|SITE'
+    as projects.json shows it, and must be one that list holds. Only
+    capture-state.json in this computer's state folder is written, keeping
+    everything else in it (other datasets, an exposure note). Returns
+    (ok, words)."""
+    word = str(state_word or "").strip().lower()
+    if word not in ("auto", "open", "complete"):
+        return False, f"'{state_word}' is not a state: use complete, open or auto."
+    key = str(key or "")
+    doc = load_projects()
+    known = {d.get("key"): (p.get("name") or p.get("target_id"), d)
+             for p in ((doc or {}).get("projects") or []) if isinstance(p, dict)
+             for d in (p.get("datasets") or []) if isinstance(d, dict)}
+    if doc is None:
+        return False, "The To process list has not been worked out on this computer yet: run --projects first."
+    if key not in known:
+        return False, f"The To process list has no dataset called {key!r}."
+    name, ds = known[key]
+    path = os.path.join(STATE_DIR, "capture-state.json")
+    _confine(path, "capture-state.json")
+    raw = _read_json_file(path)
+    if os.path.isfile(path) and not raw and os.path.getsize(path) > 2:
+        return False, ("capture-state.json is there but could not be read (not valid JSON?), so it was left "
+                       "alone. Put it right, or move it aside, and try again.")
+    raw = raw if isinstance(raw, dict) else {}
+    box = raw["datasets"] if isinstance(raw.get("datasets"), dict) else raw
+    old = box.get(key)
+    if isinstance(old, dict):                         # an exposure note lives here: keep it
+        box[key] = {**old, "state": word}
+    elif word == "auto":
+        box.pop(key, None)                            # (a key out of a dict: the rule decides again)
+    else:
+        box[key] = word
+    os.makedirs(STATE_DIR, exist_ok=True)
+    _atomic_write_json(path, raw)
+    label = f"{name} on the {ds.get('scope_name') or ds.get('scope')}"
+    return True, {"complete": f"{label}: marked ready to process.",
+                  "open": f"{label}: kept as still capturing.",
+                  "auto": f"{label}: back to the rule (ready after {QUIET_PERIOD_DAYS} nights with no new frames)."}[word]
+
 def _latest_inventory_path():
     """The archive inventory the sweep/nightly last finished: the generation
     inventory-E.status.json names (a plain stamp, nothing else is trusted),
@@ -18173,6 +18217,10 @@ def main():
     p.add_argument("--apply", action="store_true",
                    help="with --adopt-archive: write the ledger; with --rejoin-verify: do the join; "
                         "with --rebuild-verify: queue the copies and clear the alarm")
+    p.add_argument("--capture-state", nargs=2, metavar=("DATASET", "STATE"),
+                   help="say that a dataset is ready to process now (complete), still capturing (open) or back to "
+                        "the rule (auto); DATASET is its 'TARGET|SCOPE|SITE' key from projects.json; the list is "
+                        "then worked out again. The To process tab has it as a button (1.11.6)")
     p.add_argument("--file-and-check", action="store_true",
                    help="archive PC: file what is home into the archive, read back every copy nobody has "
                         "checked yet, and mark the passes, in one go (the ship, the night check and the ship "
@@ -18437,6 +18485,13 @@ def main():
         return
     if args.targets_draft:
         run_targets_draft(state)
+        return
+    if args.capture_state:
+        ok, words = set_capture_state(args.capture_state[0], args.capture_state[1])
+        (success if ok else error)(words)
+        if not ok:
+            sys.exit(1)
+        run_projects(state, extra_ledgers=args.with_ledger)
         return
     if args.projects:
         run_projects(state, extra_ledgers=args.with_ledger, dry_run=args.dry_run)

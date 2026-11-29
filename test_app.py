@@ -1632,6 +1632,45 @@ try:
               and "calibration: 20 darks · 50 bias · no flats" in html and html.count("calibration:") == 1
               and "In progress · 1" in html and "1 still capturing" in html,
               (r_html.stderr or html)[-500:])
+        # 1.11.6 (Brett, 29 Nov 2026: "To process isn't updating as to what it has on local disk")
+        fx2 = json.loads(json.dumps(fixture))
+        fx2["canMark"] = True
+        fx2["sides"] = {"here": "PC", "hereSide": "pc", "there": "Mac", "thereSide": "mac"}
+        _d = fx2["projects"]["projects"][0]["datasets"]
+        _d[0].update(key="NGC7380|FRA400|Shinfield", capture_state="complete", locations=["chillblast_archive"])
+        _d[1].update(key="NGC7380|S50P|Shinfield", capture_state="auto", locations=["chillblast_archive", "pc"])
+        _d[2].update(key="NGC7380|S30P|Shinfield", capture_state="auto", locations=["chillblast_archive", "pc"], scope_name="Seestar S30 Pro")
+        fx2["projects"]["projects"][0]["datasets"].append(
+            {"key": "NGC7380|S30|Shinfield", "scope": "S30", "scope_name": "Seestar S30", "status": "capturing", "capture_state": "open",
+             "nights": 1, "integration_seconds": 100, "last_session": "2026-10-08", "locations": [], "archive_rel": None})
+        fx3 = json.loads(json.dumps(fx2)); fx3["canMark"] = False
+        h2 = ("let deskSel=null;\n" + "\n".join(pieces) +
+              f"\nprocess.stdout.write(projectsHtml({json.dumps(fx2)}));\n"
+              f"process.stdout.write('\\n---\\n'+projectsHtml({json.dumps(fx2)}, {{hereOnly:true}}));\n"
+              f"process.stdout.write('\\n---\\n'+projectsHtml({json.dumps(fx3)}));\n"
+              f"process.stdout.write('\\n---\\n'+projectsHtml({json.dumps(fx2)}, {{hereOnly:true, scope:'Askar FRA400'}}));\n")
+        r2 = node_script(node, h2, timeout=30)
+        m_all, _, rest2 = r2.stdout.partition("\n---\n")
+        m_here, _, rest2 = rest2.partition("\n---\n")
+        m_nomark, _, m_none = rest2.partition("\n---\n")
+        check("PL (1.11.6) where each project's frames are is a badge on its row ('on this PC' in green, 'on the archive', "
+              "or 'not found' when nowhere); 'Only what's on this PC (2)' keeps just those rows; Still capturing is open, "
+              "not folded away; a still-capturing row has 'Ready to process now', one marked by hand says so with Undo, "
+              "one kept open likewise; on a computer showing the other's published list there are no such buttons; "
+              "and with nothing on this PC for a scope the page says so",
+              r2.returncode == 0 and m_all.count('<span class="chip where here">on this PC</span>') == 2
+              and m_all.count('<span class="chip where arch">on the archive</span>') == 3
+              and '<span class="chip where none">not found on either computer or the archive</span>' in m_all
+              and "Only what's on this PC (2)</label>" in m_all and 'id="deskHere">' in m_all and 'id="deskHere" checked>' in m_here
+              and '<details class="ad-sec" open><summary class="eyebrow">Still capturing · 2' in m_all
+              and m_all.count('data-cstate="complete"') == 1 and 'data-ckey="NGC7380|S30P|Shinfield" data-cstate="complete"' in m_all
+              and ">Ready to process now</button>" in m_all
+              and 'Marked ready by you.<button type="button" data-ckey="NGC7380|FRA400|Shinfield" data-cstate="auto"' in m_all
+              and 'Kept open by you.<button type="button" data-ckey="NGC7380|S30|Shinfield" data-cstate="auto"' in m_all
+              and "To process · 1" not in m_here and "In progress · 1" in m_here and "Still capturing · 1" in m_here
+              and m_here.count('class="ad-row') == 2 and "data-ckey" not in m_nomark and "Ready to process now" not in m_nomark
+              and "Nothing of Askar FRA400 is on this PC now." in m_none and "undefined" not in m_all + m_here + m_none,
+              (r2.stderr or m_all)[-1500:])
         check("PL without projects.json the section says plainly what to run, and where",
               "hasn't been worked out on this computer yet" in missing and "py -3 x" in missing
               and 'id="deskRefresh"' in missing, missing[-300:])
@@ -1690,6 +1729,43 @@ try:
           "for the button",
           pj.get("ok") is True and pj.get("opener") in ("Explorer", "Finder")
           and pj_ds.get("archive_rel") == "/".join(ad_wiz), json.dumps(pj)[:300])
+    # 1.11.6: the mark, over the API (the list is this computer's own, so it may be marked)
+    _pjf = os.path.join(envd.state, "projects.json")
+    _pj_was = open(_pjf, encoding="utf-8").read()
+    _pj_doc = json.loads(_pj_was)
+    _pj_doc["projects"][0]["datasets"][1]["key"] = "NGC7380|S30P|Shinfield"
+    with open(_pjf, "w", encoding="utf-8") as f:
+        json.dump(_pj_doc, f)
+    _csf = os.path.join(envd.state, "capture-state.json")
+    def _cs_raw(body, token=True):
+        h = {"Content-Type": "application/json", **({"X-Astro-Token": TOKEN["v"]} if token else {})}
+        req = urllib.request.Request(URLD + "/api/projects/capture-state", data=json.dumps(body).encode(), headers=h, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r_:
+                return r_.status, json.loads(r_.read().decode())
+        except urllib.error.HTTPError as e_:
+            return e_.code, (json.loads(e_.read().decode() or "{}") if e_.code != 403 else {})
+    _cm0 = api("/api/projects", url=URLD).get("canMark")
+    _cm_no = _cs_raw({"key": "NGC7380|S30P|Shinfield", "state": "complete"}, token=False)[0]
+    _cm_bad = [_cs_raw({"key": 7, "state": "complete"})[0], _cs_raw({"key": "No|Such|Thing", "state": "complete"}),
+               _cs_raw({"key": "NGC7380|S30P|Shinfield", "state": "sideways"})]
+    _cm_none = os.path.exists(_csf)
+    _cm_ok = _cs_raw({"key": "NGC7380|S30P|Shinfield", "state": "complete"})
+    _cm_file = json.load(open(_csf, encoding="utf-8")) if os.path.exists(_csf) else None
+    if os.path.exists(_csf):
+        os.remove(_csf)
+    with open(_pjf, "w", encoding="utf-8") as f:
+        f.write(_pj_was)
+    check("PL (1.11.6) /api/projects says this list may be marked (it is this computer's own); 'Ready to process now' "
+          "needs the panel's token; a key that is not text, a dataset the list does not hold and a word that is not a "
+          "state are refused in words and write nothing; a good one writes the mark into this computer's "
+          "capture-state.json and works the list out again",
+          _cm0 is True and _cm_no == 403 and _cm_bad[0] == 400
+          and _cm_bad[1][0] == 409 and "has no dataset called" in str(_cm_bad[1][1].get("error"))
+          and _cm_bad[2][0] == 409 and "is not a state" in str(_cm_bad[2][1].get("error")) and _cm_none is False
+          and _cm_ok[0] == 200 and _cm_ok[1].get("ok") is True and "marked ready to process" in str(_cm_ok[1].get("words"))
+          and _cm_file == {"NGC7380|S30P|Shinfield": "complete"},
+          json.dumps([_cm0, _cm_no, _cm_bad, _cm_ok, _cm_file])[:900])
     opens_before = len(teh.os_calls(envd.root, "open"))
     r_open = api("/api/archive/open", {"rel": pj_ds["archive_rel"]}, url=URLD)
     opens_now = teh.os_calls(envd.root, "open")
@@ -3456,11 +3532,12 @@ try:
                  + "process.stdout.write('\\n---\\n'+pillFor({device:'asiair',new:0,elsewhere:0,importedHere:5}));\n")
         r_pr = node_script(_nodep, _harp, timeout=30)
         _outp = r_pr.stdout.split("\n---\n")
-        check("PR projectsHtml takes the sides it is given (rendered as the PC: 'on this PC (per its ledger) and on "
-              "the Mac'); the ASIAir pill splits what each computer holds, and reads as before when the engine "
-              "doesn't say (nothing 'undefined')",
+        check("PR projectsHtml takes the sides it is given (rendered as the PC: the badges 'on this PC (per its ledger)' "
+              "and 'on the Mac'; from 1.11.6 badges, and only a copy found on this PC's disk is the green one); the ASIAir "
+              "pill splits what each computer holds, and reads as before when the engine doesn't say (nothing 'undefined')",
               r_pr.returncode == 0 and len(_outp) == 4
-              and "on this PC (per its ledger) and on the Mac" in _outp[0]
+              and '<span class="chip where ">on this PC (per its ledger)</span><span class="chip where ">on the Mac</span>' in _outp[0]
+              and 'chip where here' not in _outp[0] and "Only what's on this PC (0)" in _outp[0]
               and _outp[1] == '<span class="bak">backed up: 5 on this PC, 3 by the Mac · kept on ASIAir</span>'
               and "backed up by the Mac" in _outp[2] and "undefined" not in r_pr.stdout
               and "kept on ASIAir" in _outp[3] and "by the" not in _outp[3],

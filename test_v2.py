@@ -11336,5 +11336,81 @@ check("RV the rebuild's source: it stamps nothing in the ledger (no archiveVerif
       and _rv_fn.count("open(") == 1 and 'open(slog, "a"' in _rv_fn and "_archive_ship_lock(mount, op=\"rebuild\")" in _rv_fn,
       "source guard")
 
+print("\n── Chain CS: 'ready to process now', the one hand-set fact, set and undone (1.11.6) ──")
+# Brett, 29 Nov 2026: the To process tab showed one project while everything pulled that week sat folded away
+# under Still capturing for 14 nights. The mark that moves one across was a hand-edited file.
+CS = teh.Env("CS", asiair=False, seestar=False)
+_cs_con = os.path.join(CS.root, "contract")
+os.makedirs(_cs_con)
+for _f in ("targets.json", "scopes.json"):
+    shutil.copy(os.path.join(os.path.dirname(SCRIPT), "contract", _f), _cs_con)
+CS.env.update({"ASTRO_CONTRACT_DIR": _cs_con, "ASTRO_FINALS_DIR": os.path.join(CS.root, "finals"),
+               "ASTRO_SHIP_FOLDER": "mac", "ASTRO_SAMPLE_MINUTES": "0"})
+import datetime as _csdt
+_cs_recent = (_csdt.date.today() - _csdt.timedelta(days=2)).isoformat()
+def cs_row(target, display, night, n):
+    fn = f"Light_{target}_10.0s_{night.replace('-', '')}-22{n:02d}00.fit"
+    dest = os.path.join(CS.root, "dest", target)
+    os.makedirs(dest, exist_ok=True)
+    with open(os.path.join(dest, fn), "wb") as f:
+        f.write(b"\0\0\0\0")
+    return {"filename": fn, "target": target, "displayName": display, "night": night, "sourceType": "sub",
+            "exposureSeconds": 10.0, "size": 4, "sha256": hashlib.sha256(fn.encode()).hexdigest(),
+            "device": "seestar", "scope": "Seestar S30 Pro", "dest": dest}
+os.makedirs(CS.state, exist_ok=True)
+with open(os.path.join(CS.state, "ledger.json"), "w") as f:
+    json.dump({"version": 1, "calibration": {}, "files": {
+        "a1": cs_row("M 27", "Dumbbell Nebula (M 27)", _cs_recent, 1),
+        "a2": cs_row("M 27", "Dumbbell Nebula (M 27)", _cs_recent, 2),
+        "b1": cs_row("NGC 281", "Pacman Nebula (NGC 281)", "2026-09-02", 1)}}, f)
+_cs_file = os.path.join(CS.state, "capture-state.json")
+def cs_list():
+    d = json.load(open(os.path.join(CS.state, "projects.json"), encoding="utf-8"))
+    return {ds["key"]: (ds["status"], ds.get("capture_state"), ds.get("locations")) for p_ in d["projects"] for ds in p_["datasets"]}
+def cs_marks():
+    try:
+        return json.load(open(_cs_file, encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+CS.run("--projects")
+_cs0 = cs_list()
+_cs_m27 = next(k for k in _cs0 if k.startswith("M27|"))
+_cs_281 = next(k for k in _cs0 if k.startswith("NGC281|"))
+_cs1 = CS.run("--capture-state", _cs_m27, "complete")
+_cs1_list, _cs1_marks = cs_list(), cs_marks()
+_cs2 = CS.run("--capture-state", _cs_m27, "auto")
+_cs2_list, _cs2_marks = cs_list(), cs_marks()
+check("CS a dataset captured two nights ago is 'capturing' by the rule and on this computer's disk; "
+      "--capture-state KEY complete marks it ready to process now (the list is worked out again, "
+      "capture-state.json holds just that mark); 'auto' hands it back to the rule and the mark is gone",
+      lambda: _cs0[_cs_m27][:2] == ("capturing", "auto") and "mac" in _cs0[_cs_m27][2] and _cs0[_cs_281][0] == "ready_to_process"
+      and _cs1.returncode == 0 and "Dumbbell Nebula (M 27) on the Seestar S30 Pro: marked ready to process." in _cs1.stdout
+      and _cs1_list[_cs_m27][:2] == ("ready_to_process", "complete") and _cs1_marks == {_cs_m27: "complete"}
+      and _cs2.returncode == 0 and "back to the rule" in _cs2.stdout
+      and _cs2_list[_cs_m27][:2] == ("capturing", "auto") and _cs2_marks == {},
+      f"{_cs0} {_cs1.stdout[-300:]!r} {_cs1.stderr[-200:]!r} {_cs1_list} {_cs1_marks} {_cs2_list} {_cs2_marks}")
+with open(_cs_file, "w", encoding="utf-8") as f:
+    json.dump({"datasets": {_cs_281: {"state": "auto", "exposure": 20}, "Other|S30P|Shinfield": "open"}}, f)
+_cs3 = CS.run("--capture-state", _cs_281, "open")
+_cs3_marks, _cs3_list = cs_marks(), cs_list()
+_cs4 = CS.run("--capture-state", "No|Such|Thing", "complete")
+_cs5 = CS.run("--capture-state", _cs_m27, "sideways")
+_cs45_marks = cs_marks()
+with open(_cs_file, "w", encoding="utf-8") as f:
+    f.write('{"datasets": {broken')
+_cs6 = CS.run("--capture-state", _cs_m27, "complete")
+_cs6_text = open(_cs_file, encoding="utf-8").read()
+os.remove(_cs_file)
+check("CS the mark keeps everything else in the file: an exposure note on the same dataset, another dataset's mark, "
+      "the 'datasets' wrapper ('open' holds a quiet project as still capturing); a dataset the list does not hold "
+      "and a word that is not a state are refused and change nothing; a capture-state.json that cannot be read is "
+      "left exactly as it is",
+      lambda: _cs3.returncode == 0 and _cs3_marks == {"datasets": {_cs_281: {"state": "open", "exposure": 20}, "Other|S30P|Shinfield": "open"}}
+      and _cs3_list[_cs_281][:2] == ("capturing", "open")
+      and _cs4.returncode == 1 and "has no dataset called" in _cs4.stderr
+      and _cs5.returncode == 1 and "is not a state" in _cs5.stderr and _cs45_marks == _cs3_marks
+      and _cs6.returncode == 1 and "could not be read" in _cs6.stderr and _cs6_text == '{"datasets": {broken',
+      f"{_cs3_marks} {_cs3_list} {_cs4.stderr[-200:]!r} {_cs5.stderr[-200:]!r} {_cs6.stderr[-200:]!r} {_cs6_text!r}")
+
 summary()
 sys.exit(1 if FAIL else 0)
