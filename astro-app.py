@@ -1170,11 +1170,18 @@ class SafeStatus:
 
     @staticmethod
     def signature():
-        try:
-            s = os.stat(os.path.join(eng.STATE_DIR, "ledger.json"))
-            return (s.st_mtime_ns, s.st_size)
-        except OSError:
-            return None
+        """ledger.json's, and archive-watch.json's (1.11.3): an alarm raised
+        or cleared changes the line although the ledger did not move (after
+        --rebuild-verify the line kept saying 'lost history' until the next
+        import)."""
+        sig = []
+        for name in ("ledger.json", eng.ARCHIVE_WATCH_NAME):
+            try:
+                s = os.stat(os.path.join(eng.STATE_DIR, name))
+                sig.append((s.st_mtime_ns, s.st_size))
+            except OSError:
+                sig.append(None)
+        return None if sig[0] is None and sig[1] is None else tuple(sig)
 
     @staticmethod
     def compute():
@@ -2209,7 +2216,7 @@ button[data-sf="roof-off"]{color:var(--muted)}
 .sfverdict{display:block;max-width:38ch;padding:7px 10px;border-radius:8px;border:0;border-left:4px solid var(--muted);font-size:13px;font-weight:650;line-height:1.35;color:var(--ink);background:color-mix(in srgb,var(--muted) 12%,var(--surface))}
 .sfverdict.safe{background:#0a7a0a;border-left-color:#0a7a0a;color:#fff}
 .sfverdict.check{background:#b3261e;border-left-color:#b3261e;color:#fff}
-.sfverdict.waiting,.sfverdict.shipping,.sfverdict.stale,.sfverdict.source{background:color-mix(in srgb,var(--warning) 16%,var(--surface));border-left-color:var(--warning)}
+.sfverdict.waiting,.sfverdict.shipping,.sfverdict.stale,.sfverdict.source,.sfverdict.uncounted{background:color-mix(in srgb,var(--warning) 16%,var(--surface));border-left-color:var(--warning)}
 .sfverdict.pulling,.sfverdict.more,.sfverdict.not-pulled{background:color-mix(in srgb,var(--accent) 12%,var(--surface));border-left-color:var(--accent)}
 .sfmini{margin-top:4px;max-width:170px}
 .sfmini .sfmeter{flex:none;height:6px;min-width:0;background:color-mix(in srgb,var(--ink) 14%,transparent)}
@@ -3336,7 +3343,7 @@ function sfLiveHtml(live, canPull, pullWhy, opts){
     const lastLine=last?`<div class="sfrow sfmuted">The last pull ${sfpEsc(last.project?("("+last.project+") "):"")}ended ${sfpWhen(live.at)}: <span class="${last.ok?"sfgood":"sfwarnc"}">${sfpEsc(last.words||(last.ok?"done":"stopped"))}</span></div>`:(live.ended?`<div class="sfrow sfwarnc">${sfpEsc(live.ended)}</div>`:"");
     let right="";
     if(!canPull) right=`<span class="sfmuted">${sfpEsc(pullWhy||"")}</span>`;
-    else if(opts.todo>0) right=`<button type="button" class="primary" data-sf="pull-all" title="Pull every project of the last scan, the smallest first. The roof and the telescope are checked first. Nothing on the telescope is changed.">Pull everything</button>`;
+    else if(opts.todo>0||opts.uncounted) right=`<button type="button" class="primary" data-sf="pull-all" title="Pull every project of the last scan, the smallest first. The roof and the telescope are checked first. Nothing on the telescope is changed.">Pull everything</button>`;
     else if(opts.hasScan) right=`<span class="sfmuted">Everything the last scan saw is home.</span>`;
     return `<div class="card sflive" data-key="idle"><div class="sfhead"><h2>Nothing is being pulled</h2>${right}</div>${lastLine}</div>`;
   }
@@ -3379,14 +3386,17 @@ function sfPageHtml(doc, opts){
     +(doc.sourceCheck==="later"?`<div class="sfrow sfmuted">The second read from the telescope is not done during pulls (your setting). “Read again from the telescope” on a project does it.</div>`:"")
     +`</div>`;
   const rows=doc.projects||[];
-  if(rows.some(r=>r.onSeestar)){
+  if(rows.some(r=>r.onSeestar)&&!doc.haveIndex){
+    // nothing counted file by file yet (the first hours after the update): no tiles, no "0 not home"
+    h+=`<div class="sfbanner" role="status" style="margin:0 0 12px">This page has not counted your files yet, so it cannot say what is home or what is safe to delete. It counts them, file by file, at the next pull or archive copy (09:30 and 21:30). Pull everything checks the telescope file by file and brings whatever is missing.</div>`;
+  } else if(rows.some(r=>r.onSeestar)){
     h+=`<div class="sftiles">`
       +`<div class="sftile ${sum.safe?"safe":""}"><b>${sfpN(sum.safe||0)} safe to delete</b><span>${sum.safe?"frees "+sfpGb(sum.safeGb)+" on the Seestar":"nothing can go from the Seestar yet"}</span></div>`
       +`<div class="sftile ${sum.todo?"todo":""}"><b>${sfpN(sum.todo||0)} not home yet</b><span>${sum.todo?sfpGb(sum.todoGb)+" only on the Seestar: do not delete":"nothing is waiting to be pulled"}</span></div>`
       +`<div class="sftile ${sum.waiting?"wait":""}"><b>${sfpN(sum.waiting||0)} home, still being checked</b><span>${sum.waiting?"leave on the Seestar for now":"nothing is waiting on a check"}</span></div>`
       +`</div>`;
   }
-  h+=`<div id="sfLiveBox">${sfLiveHtml(doc.live,doc.canPull,doc.pullWhy,{stopping:opts.stopping,todo:sum.todo||0,hasScan:!!scan})}</div>`;
+  h+=`<div id="sfLiveBox">${sfLiveHtml(doc.live,doc.canPull,doc.pullWhy,{stopping:opts.stopping,todo:sum.todo||0,hasScan:!!scan,uncounted:!!scan&&!doc.haveIndex})}</div>`;
   h+=`<div class="card"><div class="eyebrow">Projects</div><p style="margin:6px 0 10px;font-size:13px">Nothing on this page deletes anything. You clear the Seestar yourself, in its app.</p>`;
   if(!rows.length) h+=`<p class="sfmuted">No projects yet: press Scan now.</p>`;
   else{
@@ -3398,13 +3408,13 @@ function sfPageHtml(doc, opts){
         const got=on.files-on.notHome, all=on.notHome===0&&on.files>0&&calm;
         homeCell=`<span class="${all?"sfgood":""}">${sfpN(got)} of ${sfpN(on.files)}${all?" ✓":""}</span><div class="sfmini">${sfpMeter(sfpPct(got,on.files),all?"good":"",(r.display||r.name)+": home",sfpN(got)+" of "+sfpN(on.files)+" files home")}</div>`;
       } else if(r.home>0) homeCell=`${sfpN(r.home)} file${sfpS(r.home)}`;
-      else homeCell=`<span class="sfmuted">none</span>`;
+      else homeCell=`<span class="sfmuted">${doc.haveIndex?"none":"not counted yet"}</span>`;
       if(r.pulledAt&&r.home>0) homeCell+=`<div class="sub">last pull ${sfpWhen(r.pulledAt)}</div>`;
       if(r.home>0){
         const allv=r.verified>=r.home&&calm;
         archCell=`<span class="${allv?"sfgood":""}">${sfpN(r.verified)} of ${sfpN(r.home)} read back${allv?" ✓":""}</span><div class="sfmini">${sfpMeter(sfpPct(r.verified,r.home),allv?"good":"warn",(r.display||r.name)+": read back on the archive",sfpN(r.verified)+" of "+sfpN(r.home))}</div>`
           +(r.shipped<r.home?`<div class="sub">${sfpN(r.shipped)} on the archive so far</div>`:"")+(r.archiveAt?`<div class="sub">counted ${sfpWhen(r.archiveAt)}</div>`:"");
-      } else archCell=`<span class="sfmuted">none</span>`;
+      } else archCell=`<span class="sfmuted">${doc.haveIndex?"none":"not counted yet"}</span>`;
       const acts=[];
       if(doc.canPull&&!running){
         if(r.action==="pull") acts.push(`<button type="button" data-sf="pull" data-p="${sfpEsc(encodeURIComponent(r.name))}">Pull</button>`);

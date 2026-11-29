@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.11.3 (2026-11-29): the Starfront page says when it has not counted yet
+
+The morning after the page was installed, with a night's new frames on the telescope, it said "0 not home yet · Everything the last scan saw is home", offered no Pull button, and said of M 31 (pulled on 26 and 27 Nov) "the importer never brought it home". No ship or pull had run on the new version yet, so nothing had been counted file by file, and the page read "not counted" as "nothing".
+
+- **Until the first count the page says so**: "This page has not counted your files yet, so it cannot say what is home or what is safe to delete", in place of the three tiles. A project pulled before reads "Not counted file by file yet"; nothing is called home, checked or safe.
+- **Pull everything is offered** in that state: the pull checks the telescope file by file itself and brings whatever is missing.
+- **One thing it can still say for certain**: more files on the telescope than were ever home means some are not home ("At least 1,070 files not home yet", with a Pull button).
+- A project gone from the telescope reads "1,208 files were pulled; not counted file by file yet", never "never brought it home", until the count exists.
+- **The status line follows an alarm**, raised or cleared, within seconds. After `--rebuild-verify --apply` it kept saying "lost history" until the next import, because it was only worked out again when the ledger changed.
+- One more check in chain SF9 (13) and two in the panel suite.
+
+Mac / Windows: the same code on both; the page shows on the PC.
+
+1125 end-to-end checks (878 engine + 247 panel). On Linux here: engine 872 passed, 4 skipped, the two Mac/PC-only owner lines; panel 247 passed.
+
 ## 1.11.2 (2026-11-28): the archive's records rebuilt after `_verify` was deleted
 
 On 27 Nov the archive's `_verify` folder was deleted by hand, for good (not moved, so there was nothing to rejoin). No image was in it and both computers' ledgers are their own, so nothing was lost; the importer began an empty one and raised its alarm. Most of it comes back by itself: each computer's snapshot and receipts at its next ship, the inventory and the project list at the PC's nightly. One part does not: the ship logs. The PC's night check reads only what a ship log calls shipped, so a copy filed before the folder went, and not yet read back, would have waited for the night check for ever.

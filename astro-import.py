@@ -56,7 +56,7 @@ from collections import defaultdict, deque
 from datetime import date, datetime, timedelta, timezone
 
 # One version for every platform (1.5.0: the Windows 11 edition joins the Mac).
-VERSION = "1.11.2"
+VERSION = "1.11.3"
 IS_WINDOWS = os.name == "nt"
 IS_MAC = sys.platform == "darwin"
 PLATFORM = "windows" if IS_WINDOWS else ("mac" if IS_MAC else "linux")
@@ -5915,12 +5915,13 @@ def run_rebuild_verify(state, apply=False, everything=False, mount=None):
         finally:
             lock.release()
         res["written"] = True
+    archive_watch_accept(mount)          # before the ledger is saved: the panel reads its status line then
+    if q:
         state.history_event("rebuild-verify", queued=len(q), everything=bool(everything))
         state.save_ledger()
     ensure_verify_note(mount)
     write_ledger_snapshot(state, mount)
     publish_receipts(mount)
-    archive_watch_accept(mount)
     if q:
         success(f"Queued {len(q):,} copies in this computer's ship log. The PC's night check reads each one "
                 f"from the archive and passes it only when its bytes match the ledger"
@@ -17631,7 +17632,15 @@ def sf_page_verdict(name, on, rec, live, ctx=None):
     s = lambda n: "" if n == 1 else "s"
     if isinstance(live, dict) and live.get("running") and live.get("project") == name:
         return "pulling", "Being pulled now", None, ""
+    have_index = ctx.get("haveIndex", True)
+    pulled_n = int(pulled.get("files") or 0)
     if on is None:
+        if not home and not have_index:
+            # nothing has been counted yet (the first hours after 1.11.0 was installed): never "it never came home"
+            if pulled_n:
+                return "gone", (f"No longer on the Seestar · {pulled_n:,} file{s(pulled_n)} were pulled; not counted "
+                                f"file by file yet (the next pull or archive copy counts them)"), None, ""
+            return "gone", "No longer on the Seestar · not counted yet whether it came home", None, ""
         if not home:
             return "gone", "No longer on the Seestar · the importer never brought it home", None, ""
         if verified >= home:
@@ -17648,8 +17657,16 @@ def sf_page_verdict(name, on, rec, live, ctx=None):
     not_home, files = on.get("notHome"), int(on.get("files") or 0)
     stacks_only = on.get("status") == "stacks-only"
     if not_home is None:
-        if home or int(pulled.get("files") or 0):
-            return "shipping", "Pulled: the file-by-file count shows after the next ship (09:30 and 21:30)", None, ""
+        # no file-by-file count yet: say so, and never that it is all home. One thing can still be
+        # said for certain: more files on the telescope than were ever home means some are not home.
+        base = max(home, pulled_n)
+        if base and files > base and not stacks_only:
+            more = files - base
+            return ("more", f"At least {more:,} file{s(more)} not home yet", "pull",
+                    "a rough count: the file-by-file count comes with the next pull or archive copy")
+        if base:
+            return ("uncounted", "Pulled before. Not counted file by file yet: the next pull or archive copy "
+                                 "(09:30 and 21:30) counts it", None, "")
         if stacks_only:
             return "stacks", "Only the Seestar's own stacked pictures are here: nothing to pull", None, ""
         return "not-pulled", "Not pulled yet", "pull", ""
@@ -17692,7 +17709,8 @@ def starfront_page_doc(now=None):
     on_all, have_index = sf_on_seestar_cached()
     mismatch_at = (st.get("deviceMismatch") or {}).get("at") if isinstance(st.get("deviceMismatch"), dict) else None
     fresh = sf_scan_fresh(scan.get("scannedAt"), now_utc) if scan else False
-    ctx = {"fresh": fresh, "mismatchAt": mismatch_at, "needSource": STARFRONT_SAFE_NEEDS_SOURCE_CHECK}
+    ctx = {"fresh": fresh, "mismatchAt": mismatch_at, "needSource": STARFRONT_SAFE_NEEDS_SOURCE_CHECK,
+           "haveIndex": bool(have_index)}
     names = list(by_scan) + [n for n, r in recs.items() if n not in by_scan and isinstance(r, dict)
                              and (r.get("pulled") or r.get("archive"))]
     rows = []
@@ -17720,8 +17738,8 @@ def starfront_page_doc(now=None):
             "archiveAt": ar.get("at"), "pulledAt": rec.get("pulledAt"),
             "lost": int(loss.get("lost") or 0), "lostAt": loss.get("at"),
             "verdict": key, "words": words, "action": action, "note": note})
-    order = {"pulling": 0, "check": 1, "more": 2, "not-pulled": 3, "shipping": 4, "waiting": 5, "source": 6, "stale": 7,
-             "safe": 8, "stacks": 9, "gone": 10}
+    order = {"pulling": 0, "check": 1, "more": 2, "not-pulled": 3, "uncounted": 4, "shipping": 4, "waiting": 5,
+             "source": 6, "stale": 7, "safe": 8, "stacks": 9, "gone": 10}
     rows.sort(key=lambda r: (order.get(r["verdict"], 5), str(r["name"]).lower()))
     on_rows = [r for r in rows if r["onSeestar"]]
     summary = {
@@ -17731,6 +17749,7 @@ def starfront_page_doc(now=None):
         "todoGb": round(sum((r["onSeestar"]["notHomeGb"] if r["onSeestar"]["notHome"] is not None else r["onSeestar"]["gb"])
                             for r in on_rows if r["verdict"] in ("more", "not-pulled", "pulling", "check")), 1),
         "waiting": sum(1 for r in on_rows if r["verdict"] in ("shipping", "waiting", "source", "stale")),
+        "uncounted": sum(1 for r in on_rows if r["verdict"] == "uncounted"),
         "lost": sum(r["lost"] for r in rows)}
     pulls = []
     for r in reversed(sf_pulls_log(limit=10)):

@@ -10494,7 +10494,11 @@ _q7 = probe(SFQ.env,
     " 'notpulled': V('A', on(10), {}, {}, F),\n"
     " 'more': V('A', on(3), A(home=7, shipped=7, verified=7), {}, F),\n"
     " 'more1': V('A', on(1), A(), {}, F),\n"
-    " 'noindex': V('A', on(None), {'pulled': {'files': 10}}, {}, F),\n"
+    " 'noindex': V('A', on(None), {'pulled': {'files': 10}}, {}, {'fresh': True, 'haveIndex': False}),\n"
+    " 'noindexMore': V('A', on(None, 1629), {'pulled': {'files': 559}}, {}, {'fresh': True, 'haveIndex': False}),\n"
+    " 'noindexNever': V('A', on(None, 679), {}, {}, {'fresh': True, 'haveIndex': False}),\n"
+    " 'goneNoIndex': V('A', None, {'pulled': {'files': 1208}}, {}, {'fresh': True, 'haveIndex': False}),\n"
+    " 'goneNoIndexNoPull': V('A', None, {}, {}, {'fresh': True, 'haveIndex': False}),\n"
     " 'shipping': V('A', on(0), A(shipped=4, verified=0), {}, F),\n"
     " 'waiting': V('A', on(0), A(verified=9), {}, F),\n"
     " 'safe': V('A', on(0), A(), {}, F),\n"
@@ -10526,7 +10530,11 @@ check("SF9 every verdict in words: being pulled; not pulled (Pull); 3 files not 
       "re-saved since (another time) is not home",
       lambda: _q7["pulling"][0] == "pulling" and _q7["notpulled"][:3] == ["not-pulled", "Not pulled yet", "pull"]
       and _q7["more"][:3] == ["more", "3 files not home yet", "pull"] and _q7["more1"][1] == "1 file not home yet"
-      and _q7["noindex"][0] == "shipping" and "file-by-file count" in _q7["noindex"][1]
+      and _q7["noindex"][0] == "uncounted" and "Not counted file by file yet" in _q7["noindex"][1] and _q7["noindex"][2] is None
+      and _q7["noindexMore"][:3] == ["more", "At least 1,070 files not home yet", "pull"] and "rough count" in _q7["noindexMore"][3]
+      and _q7["noindexNever"][:3] == ["not-pulled", "Not pulled yet", "pull"]
+      and _q7["goneNoIndex"][0] == "gone" and "1,208 files were pulled; not counted file by file yet" in _q7["goneNoIndex"][1]
+      and "never brought" not in _q7["goneNoIndex"][1] and "not counted yet whether it came home" in _q7["goneNoIndexNoPull"][1]
       and _q7["shipping"][0] == "shipping" and _q7["waiting"][0] == "waiting"
       and _q7["safe"] == ["safe", "Safe to delete in the Seestar app", None, ""]
       and _q7["safeNote"][0] == "safe" and _q7["safeNote"][3] == "not read a second time from the telescope"
@@ -10566,6 +10574,34 @@ check("SF9 the second read on its own (--rehash-only, the page's 'Read again fro
       and all(isinstance(v, list) and len(v) == 2 and isinstance(v[0], int) for v in _q9i["files"].values())
       and any(k.startswith("MyWorks/M 101_sub/") for k in _q9i["files"]),
       _q9.stdout[-500:] + _q9.stderr + json.dumps(_q9i)[:400])
+
+# 29 Nov 2026, the morning after the page was installed: no ship or pull had run on the new version, so
+# nothing had been counted file by file, and the page said "0 not home yet · Everything the last scan saw
+# is home" while a night's frames sat on the telescope, and "never brought it home" of a project that was.
+_q10_status = sfp_status(SFQ)
+os.rename(_q9_index, _q9_index + ".aside")
+with open(os.path.join(SFQ.state, "starfront-status.json"), encoding="utf-8") as f:
+    _q10_st = json.load(f)
+for _n, _r in _q10_st["projects"].items():
+    _r.pop("archive", None)                          # as an engine before 1.11.0 left it
+    if _n == "M 51":
+        _r["pulled"] = {"files": 1, "fits": 1}       # pulled once; a second sub has landed since
+with open(os.path.join(SFQ.state, "starfront-status.json"), "w", encoding="utf-8") as f:
+    json.dump(_q10_st, f)
+_q10 = probe(SFQ.env, f"print(json.dumps(m.starfront_page_doc(now={SFP_DAY}), default=str))\n")
+os.rename(_q9_index + ".aside", _q9_index)
+with open(os.path.join(SFQ.state, "starfront-status.json"), "w", encoding="utf-8") as f:
+    json.dump(_q10_status, f)
+_q10v = {r["name"]: (r["verdict"], r["words"], r["action"]) for r in _q10.get("projects", [])}
+check("SF9 before anything has been counted file by file (the update installed, no ship or pull since) the page's "
+      "document says so and claims nothing: haveIndex is false, no project is safe, none is 'home, being checked'; "
+      "a project pulled before reads 'Not counted file by file yet'; one that never was reads 'Not pulled yet'; and "
+      "the summary counts the uncounted, so the page can offer Pull everything",
+      lambda: _q10.get("haveIndex") is False and _q10["summary"]["safe"] == 0 and _q10["summary"]["waiting"] == 0
+      and _q10["summary"]["uncounted"] >= 1 and all(v[0] in ("uncounted", "more", "not-pulled", "stacks", "gone") for v in _q10v.values())
+      and _q10v["M 33"][0] == "uncounted" and "Not counted file by file yet" in _q10v["M 33"][1]
+      and not any("never brought" in v[1] or "Safe" in v[1] for v in _q10v.values()),
+      json.dumps([_q10.get("haveIndex"), _q10.get("summary"), _q10v])[:1500])
 
 print("\n── Chain GD: the guards — the note in _verify, lost history, a failed nightly, agents really loaded (1.10.1) ──")
 # 31 Oct 2026: the archive's _verify folder was moved aside by hand. The

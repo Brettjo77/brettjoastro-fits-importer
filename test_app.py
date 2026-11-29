@@ -2764,6 +2764,36 @@ process.stdout.write(JSON.stringify(out));
             check("SF panel: on an engine without the Starfront scan, Scan now is refused in words naming --starfront-scan (no job, no traceback)",
                   _sfr.get("started") is False and "--starfront-scan" in str(_sfr.get("error")), json.dumps(_sfr))
             skip("SF panel: Scan now runs the engine's --starfront-scan (the engine flag is not there yet)")
+        # ── 1.11.3: the status line follows an alarm raised or cleared, though the ledger did not move ──
+        def _sl_text():
+            return str((api("/api/state", url=URLS).get("statusSummary") or {}).get("text"))
+        def _sl_wait(want, secs=12):
+            t0 = time.time()
+            while time.time() - t0 < secs:
+                if want(_sl_text()):
+                    return True
+                time.sleep(0.5)
+            return False
+        _sl_watch = os.path.join(envs.state, "archive-watch.json")
+        _sl_was = open(_sl_watch, encoding="utf-8").read() if os.path.exists(_sl_watch) else None
+        _sl_before = _sl_text()
+        with open(_sl_watch, "w", encoding="utf-8") as f:
+            json.dump({"schema": "archive-watch/1", "files": {}, "alarms": {"history-lost": {
+                "since": "2026-11-27T22:00:00+00:00", "short": "Check the archive: its records folder (_verify) has lost history",
+                "text": "The importer's records on the archive have lost history.", "notifiedAt": "2099-01-01T00:00:00+00:00"}}}, f)
+        _sl_up = _sl_wait(lambda t: t.startswith("Check the archive"))
+        with open(_sl_watch, "w", encoding="utf-8") as f:
+            json.dump({"schema": "archive-watch/1", "files": {}, "alarms": {}}, f)
+        _sl_down = _sl_wait(lambda t: not t.startswith("Check the archive"))
+        if _sl_was is None:
+            os.remove(_sl_watch)
+        else:
+            with open(_sl_watch, "w", encoding="utf-8") as f:
+                f.write(_sl_was)
+        check("GD the panel's status line follows the alarm file (29 Nov 2026: after --rebuild-verify cleared the alarm the "
+              "line still said 'lost history', because it was only worked out again when the ledger changed): an alarm "
+              "raised shows within seconds, and one cleared goes within seconds, with the ledger untouched",
+              not _sl_before.startswith("Check the archive") and _sl_up and _sl_down, f"{_sl_before!r} up={_sl_up} down={_sl_down}")
         # ── 1.11.0: the Starfront page (the sixth tab), its document and its buttons ──
         _sfp_html = load_token(URLS)
         check("SF page: the panel has a sixth tab, Starfront (shown when Starfront is set up), its page and the script that draws it "
@@ -2908,6 +2938,13 @@ process.stdout.write(JSON.stringify(out));
                              "override": {"until": "2026-11-28T23:59:00+00:00"},
                              "projects": [{**_sf_fix["projects"][0], "verdict": "stale", "action": "scan",
                                            "words": "Home and read back on the archive. Scan again before deleting"}]}
+            # 29 Nov 2026: the morning after the update, nothing counted file by file yet
+            _sf_unc_fix = {**_sf_fix, "haveIndex": False, "summary": {"safe": 0, "todo": 0, "waiting": 0, "uncounted": 2, "lost": 0},
+                           "projects": [{"name": "IC 1805_mosaic", "onSeestar": {"files": 1629, "gb": 27.1, "notHome": None, "notHomeGb": 0},
+                                         "home": 0, "shipped": 0, "verified": 0, "verdict": "uncounted", "action": None,
+                                         "words": "Pulled before. Not counted file by file yet: the next pull or archive copy (09:30 and 21:30) counts it"},
+                                        {"name": "M 31_mosaic", "onSeestar": None, "home": 0, "shipped": 0, "verified": 0, "verdict": "gone",
+                                         "words": "No longer on the Seestar · 1,208 files were pulled; not counted file by file yet (the next pull or archive copy counts them)"}]}
             _sf_glue_js = r"""
 const els={}, calls=[], timers=[];
 function mkEl(id){ if(!els[id]) els[id]={id, style:{}, dataset:{}, hidden:false, textContent:"", _h:"", sets:0, attrs:{}, kids:{},
@@ -2960,6 +2997,7 @@ async function startOp(path, body){ calls.push([path, body||null]); return {star
                                + "), first: sfPageHtml(" + json.dumps({"schema": "starfront-page/2", "canPull": True, "scan": None, "projects": [], "pulls": [],
                                                                     "live": {"running": False}, "summary": {}})
                                + "), wrong: sfPageHtml(" + json.dumps({**_sf_fix, "deviceMismatchAt": "2026-11-28T14:05:00+00:00"})
+                               + "), uncounted: sfPageHtml(" + json.dumps(_sf_unc_fix)
                                + "), live: sfLiveHtml(" + json.dumps(_sf_live_fix) + ", true, ''), listing: sfLiveHtml({running:true,project:'M 44',stage:'listing',listed:4210}, true, ''),"
                                + " shipping: sfLiveHtml({running:true,project:'M 44',stage:'shipping'}, true, ''),"
                                + " ended: sfLiveHtml({running:false,ended:'The pull ended without saying how. Look at the log.'}, true, '', {todo:1,hasScan:true}),"
@@ -3006,6 +3044,16 @@ async function startOp(path, body){ calls.push([path, body||null]); return {star
                   and "press Scan now" in _sfo.get("first", "") and 'data-sf="pull-all"' not in _sfo.get("first", "") and "sftiles" not in _sfo.get("first", "")
                   and 'role="alert">A different device answered' in _sfo.get("wrong", ""),
                   json.dumps({k_: _sfo.get(k_) for k_ in ("running", "stale", "first")})[:2500])
+            _unc = _sfo.get("uncounted", "")
+            check("SF page: before anything is counted file by file (29 Nov 2026: the page said '0 not home yet · Everything the "
+                  "last scan saw is home' with a night's frames on the telescope) the page says it has not counted yet, shows no "
+                  "tiles and no '0 not home', never says everything is home, and offers Pull everything",
+                  "This page has not counted your files yet" in _unc and "sftiles" not in _unc and "not home yet</b>" not in _unc
+                  and "Everything the last scan saw is home" not in _unc and 'class="primary" data-sf="pull-all"' in _unc
+                  and 'sfverdict uncounted">Pulled before. Not counted file by file yet' in _unc and "never brought" not in _unc
+                  and _unc.count('<span class="sfmuted">not counted yet</span>') == 4 and '<span class="sfmuted">none</span>' not in _unc
+                  and ".sfverdict.uncounted" in _sfp_html,
+                  _unc[:1500])
             _lv = _sfo.get("live", "")
             check("SF page: the live box while a pull runs: 'Pulling now · M 31_mosaic · project 5 of 6', Copying, a bar at 68%, files, GB, "
                   "the speeds, about 55 min left, connection drops, and 'Stop the pull'; while it lists the telescope, and while it files "
