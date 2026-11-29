@@ -56,7 +56,7 @@ from collections import defaultdict, deque
 from datetime import date, datetime, timedelta, timezone
 
 # One version for every platform (1.5.0: the Windows 11 edition joins the Mac).
-VERSION = "1.11.3"
+VERSION = "1.11.4"
 IS_WINDOWS = os.name == "nt"
 IS_MAC = sys.platform == "darwin"
 PLATFORM = "windows" if IS_WINDOWS else ("mac" if IS_MAC else "linux")
@@ -1022,7 +1022,11 @@ STARFRONT_ROOF_SHARE = _env_path("STARFRONT_ROOF_SHARE", "\\\\172.16.5.21\\sfro-
 # empty means "the newest file under roof\" (rollout step 1 names the file)
 STARFRONT_ROOF_FILE = (_env_path("STARFRONT_ROOF_FILE", "")
                        if (os.environ.get("STARFRONT_ROOF_FILE") or _CONFIG.get("STARFRONT_ROOF_FILE")) else "")
-STARFRONT_ROOF_CLOSED_HOURS = _env_rule("STARFRONT_ROOF_CLOSED_HOURS", 2, 0, 48)     # Phase 2's pull guard
+# 1.11.4 (Brett, 29 Nov 2026: "this roof thing is killing me"): the roof must READ closed; how long the
+# importer has watched it closed no longer matters (0). A number here brings the old wait back. What says
+# the telescope is idle is its own files: none saved for STARFRONT_QUIET_HOURS.
+STARFRONT_ROOF_CLOSED_HOURS = _env_rule("STARFRONT_ROOF_CLOSED_HOURS", 0, 0, 48)     # Phase 2's pull guard
+STARFRONT_QUIET_HOURS = _env_rule("STARFRONT_QUIET_HOURS", 2, 0, 48)
 # 1.10.6 (Brett, 17 Nov 2026): a pull may run at any hour while the roof has been closed for
 # STARFRONT_ROOF_CLOSED_HOURS and the telescope has saved no frame for as long. True brings back
 # the first rule: only in the site's daytime, and a running pull stops when night falls.
@@ -1034,6 +1038,7 @@ STARFRONT_DAYTIME_ONLY = _env_flag("STARFRONT_DAYTIME_ONLY", False)
 # the proof, so it will ask for the check itself.
 STARFRONT_SOURCE_CHECK = _env_choice("STARFRONT_SOURCE_CHECK", "now", ("now", "later"))
 _SF_CHECK_LATER_RUN = False        # --source-check-later: this run only
+_SF_EVEN_IF_BUSY_RUN = False       # --even-if-busy: this run only (1.11.4)
 # The Starfront page's "Safe to delete" (1.11.1): false (the default, Brett's
 # standing choice of 'later') says Safe once every file is home and read back
 # on the archive, with a note that it was not read a second time from the
@@ -5754,6 +5759,70 @@ def _ship_one(src, dst, loc, expect_sha, expect_size, rows, log, ship_id, stamp,
     _ship_row(log, "shipped", loc, size_src, sha, ship_id, shippedAt=stamp)
     preserve_creation_time(src, dst)
     return "shipped", sha, None
+
+# ── File and check, now (1.11.4) ─────────────────────────────────────────────
+# Brett, 29 Nov 2026: "buttons that I can press that will run the code we have
+# just discussed". A project is safe to delete on the telescope only once its
+# copies are filed on the archive AND read back there, which by itself happens
+# at 09:30 / 21:30 (the ship) and 03:30 (the night check). --file-and-check
+# does the three steps in one go, in order: file what is home, read back
+# everything a ship log calls shipped and nobody has checked, then mark the
+# passes in the ledger (the ship again: it files nothing new, stamps, and
+# counts for the Starfront page). Nothing new is invented here: it is the ship
+# and the sweep, each under its own locks. The page's live box shows it.
+class _LiveBeat:
+    """The sweep's heartbeat, which also tells the Starfront page how far the
+    read-back is ("n/total")."""
+    def __init__(self, mount):
+        self.inner = _Beat(mount, "sweep")
+    def __call__(self, progress=None, force=False):
+        self.inner(progress=progress, force=force)
+        m = re.match(r"^(\d+)/(\d+)$", str(progress or ""))
+        if m:
+            sf_live_file_write(stage="reading-back", counts=(int(m.group(1)), int(m.group(2))))
+
+def run_file_and_check(ship, mount=None):
+    """--file-and-check. `ship`: a callable that runs one ship under the
+    import lock and returns False when the lock was busy. Returns a summary
+    dict; ok False when a step could not run or the read-back found a problem."""
+    mount = mount or ARCHIVE_MOUNT
+    res = {"ok": False, "checked": 0, "problems": 0, "why": None}
+    sf_live_begin("the archive", kind="archive")
+    words = "ended without a result"
+    try:
+        sf_live_file_write(stage="shipping", force=True)
+        info("Step 1 of 3: filing what is home into the archive")
+        if ship() is False:
+            res["why"] = words = "another job is using the ledger (a pull or an import). Try again when it has finished."
+            warn(words)
+            return res
+        info("Step 2 of 3: reading the archive copies back")
+        sf_live_file_write(stage="reading-back", force=True, counts=(0, 0))
+        sw = run_sweep(mount, beat=_LiveBeat(mount))
+        if not sw.get("ok"):
+            res["why"] = words = ("the read-back did not run: " + ("a night check is already running"
+                                  if sw.get("why") == "busy" else str(sw.get("why") or "see above")) + ".")
+            warn(words)
+            return res
+        res["checked"] = int(sw.get("verified") or 0)
+        res["problems"] = int(sw.get("failed") or 0) + int(sw.get("missing") or 0)
+        info("Step 3 of 3: marking what passed")
+        sf_live_file_write(stage="marking", force=True)
+        if ship() is False:
+            res["why"] = words = ("the copies were read back, but the ledger was busy, so they are marked at the "
+                                  "next ship (09:30 and 21:30).")
+            warn(words)
+            return res
+        n, bad = res["checked"], res["problems"]
+        words = (f"{n:,} cop{'y' if n == 1 else 'ies'} read back and passed"
+                 + (f"; {bad:,} did not pass: see the Ledger tab" if bad else "")
+                 + ("" if n or bad else " (nothing was waiting to be checked)"))
+        res["ok"] = not bad
+        (success if not bad else warn)("Filed and checked: " + words + ".")
+        return res
+    finally:
+        sf_live_end(res["ok"], "Filed and checked on the archive: " + words if res["ok"] or res["checked"] or res["problems"]
+                    else "File and check did not finish: " + words)
 
 # ── The archive's records, rebuilt from this computer's ledger (1.11.2) ──────
 # On 27 Nov 2026 the archive's _verify folder was deleted by hand (not moved:
@@ -15541,20 +15610,25 @@ def sf_local_free(path):
         p = parent
     return None
 
-def _sf_pull_refused(why):
+def _sf_pull_refused(why, refused_for=None):
+    """refused_for: "roof" when only the roof stood in the way (the panel then
+    offers the one-day override beside the reason)."""
     error(f"Pull refused: {why}")
-    return {"ok": False, "refused": True, "reason": why}
+    r = {"ok": False, "refused": True, "reason": why}
+    if refused_for:
+        r["refusedFor"] = refused_for
+    return r
 
 def sf_recent_frame(files, now_utc, hours=None):
     """The roof file is one witness that the telescope is idle; the
     telescope's own files are a second, and the only one at night (1.10.6:
     a pull may run at any hour). When the newest file on the share was
-    saved less than STARFRONT_ROOF_CLOSED_HOURS ago, the telescope is
+    saved less than STARFRONT_QUIET_HOURS ago, the telescope is
     working or has only just stopped, whatever the roof file says: the
     words of the refusal, else None. A file dated more than ten minutes
     after now is not a fresh frame (a clock that is off, or a test's own
     files) and decides nothing."""
-    need = STARFRONT_ROOF_CLOSED_HOURS if hours is None else hours
+    need = STARFRONT_QUIET_HOURS if hours is None else hours
     t_now = now_utc.timestamp()
     # (a file dated well ahead of now must not hide a frame that really is fresh)
     newest = max((row[1] for row in files.values() if row[1] and t_now - row[1] / 1e9 >= -600), default=None)
@@ -15616,8 +15690,8 @@ def run_starfront_ignore_roof(what="today", now=None):
     ov = sf_roof_override(now_utc)
     warn(f"The roof check is OFF for pulls {sf_roof_override_words(ov)}: a pull goes ahead whatever the B"
          f"{STARFRONT_BUILDING} roof file says, and a roof that opens during a pull does not stop it. The "
-         f"telescope's own files still decide: a frame saved in the last {STARFRONT_ROOF_CLOSED_HOURS:g} "
-         f"hour{'' if STARFRONT_ROOF_CLOSED_HOURS == 1 else 's'} still refuses a pull. It ends by itself at "
+         f"telescope's own files still decide: a frame saved in the last {STARFRONT_QUIET_HOURS:g} "
+         f"hour{'' if STARFRONT_QUIET_HOURS == 1 else 's'} still refuses a pull. It ends by itself at "
          f"midnight; --starfront-ignore-roof off ends it now.")
     return True
 
@@ -15660,15 +15734,16 @@ def sf_pull_guards(now_utc, tz):
     roof = read_roof(now=now_utc)
     need = STARFRONT_ROOF_CLOSED_HOURS
     if roof["state"] == "open":
-        return (f"the B15 roof is open. A pull waits until the roof has been closed for {need} "
-                f"hour{'' if need == 1 else 's'}."), {}
+        return ("the B15 roof is open. A pull waits until the roof "
+                + (f"has been closed for {need} hour{'' if need == 1 else 's'}." if need > 0 else "is closed.")), \
+               {"refusedFor": "roof"}
     if roof["state"] != "closed":
         return (f"the roof could not be read ({roof.get('why') or 'its file says neither open nor closed'}), "
-                f"and a pull needs to know the roof is closed."), {}
+                f"and a pull needs to know the roof is closed."), {"refusedFor": "roof"}
     hours = sf_roof_closed_hours(roof, now_utc, tz)
-    if hours is None or hours < need:
+    if need > 0 and (hours is None or hours < need):
         return (f"the B15 roof has been closed for {hours or 0:.1f} h as far as the importer has seen, and a "
-                f"pull waits for {need} hour{'' if need == 1 else 's'}. Try again later."), {}
+                f"pull waits for {need} hour{'' if need == 1 else 's'}. Try again later."), {"refusedFor": "roof"}
     return None, {"status": status, "remembered": remembered, "roofClosedHours": hours, "sunAltitude": alt}
 
 def sf_local_days(project_dir, label, tz):
@@ -16182,10 +16257,13 @@ def sf_stats_tick(stats, drops=0, force=False):
 # written after the pull (or the series) began, so an old one is left alone.
 SF_LIVE_FILE_EVERY = 2.0
 _SF_LIVE_CTX = {"project": None, "index": None, "of": None, "series": False, "startedAt": None,
-                "startedWall": None, "last": 0.0, "stage": None, "listed": 0, "doc": None, "beat": False}
+                "startedWall": None, "last": 0.0, "stage": None, "listed": 0, "doc": None, "beat": False,
+                "kind": "pull"}
 
-def sf_live_file_write(stage=None, stats=None, drops=0, force=False):
-    """Write what the running pull is doing (only inside a pull)."""
+def sf_live_file_write(stage=None, stats=None, drops=0, force=False, counts=None):
+    """Write what the running pull is doing (only inside a pull). counts:
+    (done, total) for a stage that counts files and nothing else (1.11.4: the
+    archive's read-back)."""
     ctx = _SF_LIVE_CTX
     if not ctx["project"]:
         return
@@ -16193,9 +16271,9 @@ def sf_live_file_write(stage=None, stats=None, drops=0, force=False):
     if not force and now - ctx["last"] < SF_LIVE_FILE_EVERY * _sf_scale():
         return
     with _SF_LIVE_LOCK:
-        _sf_live_file_write_locked(ctx, now, stage, stats, drops)
+        _sf_live_file_write_locked(ctx, now, stage, stats, drops, counts)
 
-def _sf_live_file_write_locked(ctx, now, stage, stats, drops):
+def _sf_live_file_write_locked(ctx, now, stage, stats, drops, counts=None):
     if not ctx["project"]:
         return
     ctx["last"] = now
@@ -16204,7 +16282,10 @@ def _sf_live_file_write_locked(ctx, now, stage, stats, drops):
     elif stats is not None:
         ctx["stage"] = "copying" if str(stats.get("label", "")).lower().startswith("copy") else "checking"
     doc = {"running": True, "pid": os.getpid(), "project": ctx["project"], "index": ctx["index"], "of": ctx["of"],
-           "stage": ctx["stage"], "startedAt": ctx["startedAt"], "at": _utc_iso(), "drops": int(drops)}
+           "stage": ctx["stage"], "startedAt": ctx["startedAt"], "at": _utc_iso(), "drops": int(drops),
+           "kind": ctx.get("kind") or "pull"}
+    if counts is not None:
+        doc.update({"filesDone": int(counts[0]), "files": int(counts[1])})
     if ctx["stage"] == "listing":
         doc["listed"] = ctx["listed"]
     if stats is not None:
@@ -16266,28 +16347,32 @@ def sf_live_listed(n):
             except (OSError, ValueError):
                 pass
 
-def sf_live_begin(project, index=None, of=None):
-    """A pull of `project` starts (a series sets index and of)."""
+def sf_live_begin(project, index=None, of=None, kind="pull"):
+    """A pull of `project` starts (a series sets index and of). kind
+    "archive": the file-and-check job, which the page shows in the same box."""
     ctx = _SF_LIVE_CTX
     if not ctx["series"]:
         ctx["startedAt"], ctx["startedWall"] = _utc_iso(), time.time()
-    ctx.update({"project": str(project), "index": index, "of": of, "stage": "starting", "listed": 0})
+    ctx.update({"project": str(project), "index": index, "of": of, "stage": "starting", "listed": 0, "kind": kind})
     if not ctx.get("beat"):
         ctx["beat"] = True
         threading.Thread(target=_sf_live_heartbeat, name="starfront-live", daemon=True).start()
     sf_live_file_write(stage="starting", force=True)
 
-def sf_live_end(ok, words, project=None, final=False):
-    """A pull (or, final, the whole series) has ended: running false, how it ended."""
+def sf_live_end(ok, words, project=None, final=False, refused_for=None):
+    """A pull (or, final, the whole series) has ended: running false, how it
+    ended. refused_for "roof": only the roof stood in the way."""
     ctx = _SF_LIVE_CTX
     if ctx["series"] and not final:
         return
     doc = {"running": False, "at": _utc_iso(), "startedAt": ctx["startedAt"],
            "last": {"project": project or ctx["project"], "ok": bool(ok), "words": str(words or ""),
-                    "of": ctx["of"], "finishedAt": _utc_iso()}}
+                    "of": ctx["of"], "finishedAt": _utc_iso(), "kind": ctx.get("kind") or "pull"}}
+    if refused_for:
+        doc["last"]["refusedFor"] = refused_for
     with _SF_LIVE_LOCK:
         ctx.update({"project": None, "index": None, "of": None, "series": False, "stage": None, "listed": 0,
-                    "startedWall": None, "doc": None})
+                    "startedWall": None, "doc": None, "kind": "pull"})
         try:
             _write_json_file(sf_state_path(SF_LIVE_FILE), doc)
         except OSError as e:
@@ -16770,7 +16855,8 @@ def run_starfront_pull(project, dry_run=False, rehash_only=False, now=None, have
         r = _starfront_pull_inner(project, dry_run=dry_run, rehash_only=rehash_only, now=now, have_lock=have_lock)
         return r
     finally:
-        sf_live_end(r.get("ok"), sf_pull_all_line(str(project or ""), r), project=str(project or ""))
+        sf_live_end(r.get("ok"), sf_pull_all_line(str(project or ""), r), project=str(project or ""),
+                    refused_for=r.get("refusedFor"))
 
 def _starfront_pull_inner(project, dry_run=False, rehash_only=False, now=None, have_lock=False):
     """--starfront-pull PROJECT [--dry-run] [--rehash-only]. Every guard is
@@ -16799,7 +16885,7 @@ def _starfront_pull_inner(project, dry_run=False, rehash_only=False, now=None, h
         return _sf_pull_refused("no project was named. Say which, for example --starfront-pull \"M 45_mosaic\".")
     why, facts = sf_pull_guards(now_utc, tz)
     if why:
-        return _sf_pull_refused(why)
+        return _sf_pull_refused(why, refused_for=(facts or {}).get("refusedFor"))
     if have_lock:
         return _sf_pull_locked(name, dry_run, rehash_only, now_utc, tz, facts)
     if not acquire_lock("starfront-pull"):
@@ -16849,8 +16935,13 @@ def _sf_pull_locked(name, dry_run, rehash_only, now_utc, tz, facts):
         return _sf_pull_refused("the telescope's dark library has changed since the last scan. Run a scan first "
                                 "(--starfront-scan), so the importer can check it is the same telescope, then pull.")
     busy = sf_recent_frame(files, now_utc)
+    if busy and _SF_EVEN_IF_BUSY_RUN:
+        # Brett, 29 Nov 2026: "if I want to pull then and there I can". His to decide; reading changes nothing there.
+        warn(f"{busy[0].upper()}{busy[1:]} Pulling anyway (--even-if-busy): the pull may be slow while the "
+             f"telescope works. Nothing on the telescope is changed.")
+        busy = None
     if busy:
-        return _sf_pull_refused(busy)
+        return _sf_pull_refused(busy, refused_for="busy")
     by_project = {}
     for rel, (size, mtime_ns, proj, part) in files.items():
         by_project.setdefault(proj, []).append((rel, size, mtime_ns, part))
@@ -17064,8 +17155,9 @@ def _sf_pull_locked(name, dry_run, rehash_only, now_utc, tz, facts):
     if stopped:
         text = (f"{proj}: the pull stopped part way. {home['files']} of {home['of']} files are home and recorded. "
                 f"Run it again to carry on from there."
-                + (f" It will start again once the roof has been closed for {STARFRONT_ROOF_CLOSED_HOURS} "
-                   f"hour{'' if STARFRONT_ROOF_CLOSED_HOURS == 1 else 's'}"
+                + ((f" It will start again once the roof has been closed for {STARFRONT_ROOF_CLOSED_HOURS} "
+                    f"hour{'' if STARFRONT_ROOF_CLOSED_HOURS == 1 else 's'}" if STARFRONT_ROOF_CLOSED_HOURS > 0
+                    else " It will start again once the roof is closed")
                    + (" and it is daytime at the site." if STARFRONT_DAYTIME_ONLY else ".")
                    if sf_stop_is_watch(stopped) and stopped != SF_STOP_WORDS else ""))
         error(text)
@@ -17210,7 +17302,10 @@ def run_starfront_pull_all(dry_run=False, rehash_only=False, now=None):
         notify_push("Starfront", text)
         notify(text, "Starfront")
     if not dry_run:
-        sf_live_end(ok, head + (f"; stopped at {failed}" if failed else "") + ".", project=failed, final=True)
+        _why = next((r for n, r in results if n == failed), {})
+        sf_live_end(ok, head + (f"; stopped at {failed}" if failed else "")
+                    + (f": {_why['reason']}" if _why.get("refused") and _why.get("reason") else "."),
+                    project=failed, final=True, refused_for=_why.get("refusedFor"))
     return {"ok": ok, "all": True, "projects": names, "leftOut": left_out, "done": done, "failedAt": failed,
             "notStarted": not_started, "results": [dict(r, project=r.get("project") or n) for n, r in results]}
 
@@ -17926,6 +18021,10 @@ def main():
     p.add_argument("--apply", action="store_true",
                    help="with --adopt-archive: write the ledger; with --rejoin-verify: do the join; "
                         "with --rebuild-verify: queue the copies and clear the alarm")
+    p.add_argument("--file-and-check", action="store_true",
+                   help="archive PC: file what is home into the archive, read back every copy nobody has "
+                        "checked yet, and mark the passes, in one go (the ship, the night check and the ship "
+                        "again); the panel's Starfront page has it as a button (1.11.4)")
     p.add_argument("--rebuild-verify", action="store_true",
                    help="after the archive's _verify folder was lost: queue again, from this computer's own "
                         "ledger, every copy it filed that is in no record on the archive, so the PC's night "
@@ -18038,6 +18137,10 @@ def main():
     p.add_argument("--source-check-later", action="store_true",
                    help="with --starfront-pull: leave the second read of the telescope's files for later "
                         "(--rehash-only does it); every copy is still checked on this computer")
+    p.add_argument("--even-if-busy", action="store_true",
+                   help="with --starfront-pull: do not wait for the telescope to have been quiet for "
+                        "STARFRONT_QUIET_HOURS (it saved a frame lately); this run only. The pull may be slow "
+                        "while the telescope works; nothing on it is changed (1.11.4)")
     p.add_argument("--starfront-ignore-roof", nargs="?", const="today", choices=["today", "off"],
                    help="Starfront: let pulls go ahead whatever the roof file says until midnight on this "
                         "computer (a frame saved lately still refuses one); 'off' ends it now")
@@ -18110,6 +18213,8 @@ def main():
         _starfront_role("--starfront-pull")
         if args.source_check_later:
             globals()["_SF_CHECK_LATER_RUN"] = True
+        if args.even_if_busy:
+            globals()["_SF_EVEN_IF_BUSY_RUN"] = True
         if sf_pull_wants_all(args.starfront_pull):
             r = run_starfront_pull_all(dry_run=args.dry_run, rehash_only=args.rehash_only)
         else:
@@ -18188,6 +18293,18 @@ def main():
         else:
             locked(lambda: run_tidy_stacks(state))
         return
+    if args.file_and_check:
+        _pc_role("--file-and-check")
+        def _one_ship():
+            if not acquire_lock("ship"):
+                return False
+            try:
+                reload()
+                run_ship(state)
+            finally:
+                release_lock()
+            return True
+        sys.exit(0 if run_file_and_check(_one_ship).get("ok") else 1)
     if args.rebuild_verify:
         if not acquire_lock("rebuild-verify"):
             sys.exit(1)

@@ -6892,7 +6892,7 @@ def sf_env(name):
     os.makedirs(e.mw); os.makedirs(os.path.join(e.roof, "roof"))
     e.env.update({"STARFRONT_SHARE": e.share, "STARFRONT_ROOF_SHARE": e.roof,
                   "ASTRO_CONTRACT_DIR": os.path.join(e.root, "contract"), "ASTRO_SHIP_FOLDER": "pc",
-                  "NOTIFY_PUSH_URL": SF_PUSH})
+                  "NOTIFY_PUSH_URL": SF_PUSH, "STARFRONT_ROOF_CLOSED_HOURS": "2"})
     return e
 
 def sf_tree(e):
@@ -10056,7 +10056,7 @@ _um5 = probe(SFM.env,
     "print(json.dumps({'m1': r(1), 'm30': r(30), 'm119': r(119), 'm120': r(120), 'ahead5': r(-5), 'ahead20': r(-20),\n"
     " 'masked': m.sf_recent_frame(g, now),\n"
     " 'none': m.sf_recent_frame({}, now), 'off': r(30, hours=0), 'h6': r(300, hours=6)}))\n")
-check("SF5 'saved lately' is under STARFRONT_ROOF_CLOSED_HOURS (2): 1, 30 and 119 minutes refuse, 120 does not; a "
+check("SF5 'saved lately' is under STARFRONT_QUIET_HOURS (2): 1, 30 and 119 minutes refuse, 120 does not; a "
       "file dated a few minutes ahead (clocks differ a little) still counts as just saved, one dated 20 minutes "
       "ahead decides nothing, and cannot hide a frame that really is fresh; no files, or the rule set to 0 hours, "
       "decide nothing; the hours follow the setting",
@@ -11005,6 +11005,97 @@ check("GD an import folder that is missing or empty (a disk not connected) tells
 
 
 # ═══════════════ Summary ═════════════════════════════════════════════════════
+print("\n── Chain SF, 1.11.4: the roof only has to read closed; Pull anyway; file and check in one go ──")
+# Brett, 29 Nov 2026, refused twice in a morning with the roof closed and a night's frames waiting: "this roof
+# thing is killing me", then "buttons that I can press… so if I want to pull then and there I can".
+_rr_env = {k: v for k, v in SFM.env.items() if k != "STARFRONT_ROOF_CLOSED_HOURS"}     # the shipped default
+_rr_keep, SFM.env = SFM.env, _rr_env
+_rr_live = os.path.join(SFM.state, "starfront-pull-live.json")
+def rr_last():
+    try:
+        return (json.load(open(_rr_live, encoding="utf-8")).get("last") or {})
+    except (OSError, ValueError):
+        return {}
+_rr0 = probe(_rr_env, "print(json.dumps([m.STARFRONT_ROOF_CLOSED_HOURS, m.STARFRONT_QUIET_HOURS]))\n")
+sfq_roof(SFM, 15, "Roof Status: CLOSED\n", (2026, 11, 7, 5, 30))          # closed half an hour before 'now'
+_rr1 = SFM.run("--starfront-pull", "M 31", "--dry-run", extra_env=_SFM_NIGHT)
+_rr1_old = SFM.run("--starfront-pull", "M 31", "--dry-run", extra_env={**_SFM_NIGHT, "STARFRONT_ROOF_CLOSED_HOURS": "2"})
+check("SF10 the roof only has to READ closed: with it closed for half an hour and the telescope quiet, a pull passes "
+      "every guard (the default is no wait: STARFRONT_ROOF_CLOSED_HOURS 0, STARFRONT_QUIET_HOURS 2); the old wait is "
+      "one setting away ('closed for 0.5 h… waits for 2 hours')",
+      lambda: _rr0 == [0, 2] and _rr1.returncode == 0 and "Dry run: every guard passed" in _rr1.stdout
+      and _rr1_old.returncode == 1 and "closed for 0.5 h" in _rr1_old.stderr and "waits for 2 hours" in _rr1_old.stderr,
+      f"{_rr0} {_rr1.stdout[-300:]!r} {_rr1.stderr[-300:]!r} {_rr1_old.stderr[-300:]!r}")
+sfq_roof(SFM, 15, "Roof Status: OPEN\n", (2026, 11, 7, 5, 30))
+_rr2 = SFM.run("--starfront-pull", "M 31", extra_env=_SFM_NIGHT)
+_rr2_last = rr_last()
+check("SF10 an open roof still refuses, in words without a wait ('waits until the roof is closed'), and the live file "
+      "says only the roof stood in the way (refusedFor roof), which is what the page's Pull anyway reads",
+      lambda: _rr2.returncode == 1 and "Pull refused: the B15 roof is open. A pull waits until the roof is closed." in _rr2.stderr
+      and _rr2_last.get("refusedFor") == "roof" and _rr2_last.get("ok") is False and "roof is open" in str(_rr2_last.get("words")),
+      _rr2.stderr[-400:] + json.dumps(_rr2_last))
+sfq_roof(SFM, 15, "Roof Status: CLOSED\n", (2026, 11, 7, 5, 30))
+os.utime(_sfm_subs[3], (_sfdt(2026, 11, 7, 5, 30, tzinfo=_sftz.utc).timestamp(),) * 2)       # a frame saved half an hour ago
+_rr3 = SFM.run("--starfront-pull", "M 31", extra_env=_SFM_NIGHT)
+_rr3_last = rr_last()
+_rr3_all = SFM.run("--starfront-pull", "all", extra_env=_SFM_NIGHT)
+_rr3_all_last = rr_last()
+_rr4 = SFM.run("--starfront-pull", "M 31", "--dry-run", "--even-if-busy", extra_env=_SFM_NIGHT)
+os.utime(_sfm_subs[3], (_sfdt(2026, 11, 7, 3, 0, tzinfo=_sftz.utc).timestamp(),) * 2)        # three hours ago again
+_rr5 = SFM.run("--starfront-pull", "M 31", "--dry-run", extra_env={**_SFM_NIGHT, "STARFRONT_QUIET_HOURS": "6"})
+check("SF10 the telescope's own files still decide by themselves: a frame saved 30 minutes ago refuses the pull "
+      "(refusedFor busy in the live file, for one project and for 'all', whose closing line carries the reason); "
+      "--even-if-busy pulls anyway for that run and says so; the quiet time has its own setting now "
+      "(STARFRONT_QUIET_HOURS 6: 'quiet for 6 hours' with the newest frame three hours old)",
+      lambda: _rr3.returncode == 1 and "saved a frame 30 minutes ago" in _rr3.stderr and _rr3_last.get("refusedFor") == "busy"
+      and _rr3_all.returncode == 1 and _rr3_all_last.get("refusedFor") == "busy" and "saved a frame 30 minutes ago" in str(_rr3_all_last.get("words"))
+      and _rr4.returncode == 0 and "Pulling anyway (--even-if-busy)" in _rr4.stdout + _rr4.stderr and "Dry run: every guard passed" in _rr4.stdout
+      and _rr5.returncode == 1 and "quiet for 6 hours" in _rr5.stderr,
+      _rr3.stderr[-300:] + json.dumps([_rr3_last, _rr3_all_last]) + _rr4.stdout[-300:] + _rr4.stderr[-300:] + _rr5.stderr[-300:])
+SFM.env = _rr_keep
+# file and check: the ship, the read-back, the ship again, in one go
+FC = teh.Env("FC", asiair=False, seestar=True)
+FC.env.update(PCX)
+os.makedirs(os.path.join(FC.archive, "S30P"))
+for st in ("20260910-224402", "20260910-225402", "20260910-230402"):
+    FC.add_seestar_sub("M 27", st)
+FC.run("--no-ship")
+_fc1 = FC.run("--file-and-check")
+_fc_live = json.load(open(os.path.join(FC.state, "starfront-pull-live.json"), encoding="utf-8"))
+_fc_led = [e for e in FC.ledger()["files"].values()]
+_fc2 = FC.run("--file-and-check")
+check("SF10 --file-and-check does in one go what otherwise waits for 09:30, 21:30 and 03:30: it files the three "
+      "frames that are home, reads each archive copy back, and marks the passes in the ledger (three steps, said); "
+      "the live file ends as an archive job that went well ('3 copies read back and passed'); run again there is "
+      "nothing waiting and it says so",
+      lambda: _fc1.returncode == 0 and "Step 1 of 3" in _fc1.stdout and "Shipped 3 file(s)" in _fc1.stdout
+      and "Step 2 of 3" in _fc1.stdout and "3 shipped file(s) to check" in _fc1.stdout and "Step 3 of 3" in _fc1.stdout
+      and "Filed and checked: 3 copies read back and passed." in _fc1.stdout
+      and len(_fc_led) == 3 and all(e.get("archiveLocation") and e.get("archiveVerifiedAt") for e in _fc_led)
+      and _fc_live.get("running") is False and _fc_live["last"].get("kind") == "archive" and _fc_live["last"].get("ok") is True
+      and "3 copies read back and passed" in _fc_live["last"].get("words", "")
+      and _fc2.returncode == 0 and "nothing was waiting to be checked" in _fc2.stdout,
+      _fc1.stdout[-1200:] + _fc1.stderr[-400:] + json.dumps(_fc_live) + _fc2.stdout[-300:])
+_fc_stages = probe(FC.env,
+    "seen = []\n"
+    "w = m._write_json_file\n"
+    "def spy(path, doc):\n"
+    "    if str(path).endswith(m.SF_LIVE_FILE) and doc.get('running'):\n"
+    "        seen.append((doc.get('kind'), doc.get('stage'), doc.get('filesDone'), doc.get('files')))\n"
+    "    return w(path, doc)\n"
+    "m._write_json_file = spy\n"
+    "m.sf_live_begin('the archive', kind='archive')\n"
+    "b = m._LiveBeat(m.ARCHIVE_MOUNT)\n"
+    "m._SF_LIVE_CTX['last'] = 0.0; b(progress='1/4', force=True)\n"
+    "m._SF_LIVE_CTX['last'] = 0.0; b(progress='4/4')\n"
+    "m.sf_live_end(True, 'done')\n"
+    "print(json.dumps({'seen': seen, 'ended': m.sf_live_read()}))\n")
+check("SF10 while the copies are read back the live file counts them for the page (kind archive, stage reading-back, "
+      "1 of 4, then 4 of 4), and a pull's live file is told from it by its kind",
+      lambda: ["archive", "reading-back", 1, 4] in _fc_stages["seen"] and ["archive", "reading-back", 4, 4] in _fc_stages["seen"]
+      and _fc_stages["ended"]["last"]["kind"] == "archive",
+      json.dumps(_fc_stages)[:700])
+
 print("\n── Chain RV: the archive's records rebuilt from the ledger after _verify was deleted (1.11.2) ──")
 # 27 Nov 2026: the archive's _verify folder was deleted by hand, for good. The
 # importer started an empty one and raised its alarm, but the copies filed

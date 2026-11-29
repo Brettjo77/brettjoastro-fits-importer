@@ -1014,21 +1014,45 @@ def _starfront_child_alive():
     return proc is not None and proc.poll() is None
 
 
-def starfront_start_pull(project, rehash_only=False):
-    """Start --starfront-pull PROJECT|all [--rehash-only] as its own process.
-    Returns {"started": bool, "error"/"words"}. Refused while a pull runs."""
-    why = _starfront_pull_why()
-    if why:
-        return {"started": False, "error": why}
+def _starfront_busy():
+    """Words when a pull or a file-and-check is running (one at a time), else None."""
     live = {}
     try:
         live = eng.sf_live_read()
     except Exception:
         live = {}
     if (isinstance(live, dict) and live.get("running")) or _starfront_child_alive():
+        if isinstance(live, dict) and live.get("kind") == "archive":
+            return "The archive is being filed and checked. Wait for it to finish."
         what = live.get("project") if isinstance(live, dict) else None
-        return {"started": False, "error": "A pull is already running" + (f" ({what})" if what else "")
-                + ". Wait for it, or stop it first."}
+        return "A pull is already running" + (f" ({what})" if what else "") + ". Wait for it, or stop it first."
+    return None
+
+
+def starfront_file_and_check():
+    """Start --file-and-check as its own process (1.11.4): file what is home
+    into the archive, read the copies back, mark the passes."""
+    why = _starfront_pull_why()
+    if why:
+        return {"started": False, "error": why.replace("Pulls run", "This runs")}
+    busy = _starfront_busy()
+    if busy:
+        return {"started": False, "error": busy}
+    return _starfront_spawn(["--file-and-check"], "filing and checking on the archive")
+
+
+def starfront_start_pull(project, rehash_only=False, ignore_roof=False, even_if_busy=False):
+    """Start --starfront-pull PROJECT|all [--rehash-only] as its own process.
+    Returns {"started": bool, "error"/"words"}. Refused while a pull runs.
+    ignore_roof (1.11.4, the page's 'Pull anyway'): the one-day roof override
+    is switched on first, as --starfront-ignore-roof does. even_if_busy: this
+    pull does not wait for the telescope to have been quiet (--even-if-busy)."""
+    why = _starfront_pull_why()
+    if why:
+        return {"started": False, "error": why}
+    busy = _starfront_busy()
+    if busy:
+        return {"started": False, "error": busy}
     name = str(project or "").strip()
     if not name or len(name) > 200:
         return {"started": False, "error": "no project named"}
@@ -1041,11 +1065,23 @@ def starfront_start_pull(project, rehash_only=False):
         recs = (eng.sf_status_read().get("projects") or {})
         if name not in names and name not in recs:
             return {"started": False, "error": f"The last scan doesn't know a project called {name}. Scan first."}
-    args = ["--starfront-pull", name] + (["--rehash-only"] if rehash_only else [])
-    cmd = (list(STARFRONT_PULL_CMD) + args if STARFRONT_PULL_CMD is not None
-           else [_python_with_console(), "-X", "utf8", ENGINE_PATH] + args)
+    args = ["--starfront-pull", name] + (["--rehash-only"] if rehash_only else []) \
+        + (["--even-if-busy"] if even_if_busy else [])
     what = ("the check against the telescope for " if rehash_only else "the pull of ") + \
            ("every project" if name.lower() == "all" else name)
+    if ignore_roof:
+        r = starfront_ignore_roof(True)
+        if not r.get("ok"):
+            return {"started": False, "error": r.get("error") or "The roof wait could not be switched off."}
+        what += ", with the roof wait off until midnight"
+    if even_if_busy:
+        what += ", without waiting for the telescope to be quiet"
+    return _starfront_spawn(args, what)
+
+
+def _starfront_spawn(args, what):
+    cmd = (list(STARFRONT_PULL_CMD) + args if STARFRONT_PULL_CMD is not None
+           else [_python_with_console(), "-X", "utf8", ENGINE_PATH] + args)
     if getattr(eng, "TEST_ROOT", None):
         eng._test_record("starfront-pull", argv=cmd)
         _SF_CHILD.update({"proc": None, "at": time.time(), "what": what})
@@ -1063,7 +1099,7 @@ def starfront_start_pull(project, rehash_only=False):
                                 close_fds=True, creationflags=flags, start_new_session=not eng.IS_WINDOWS)
         logf.close()
     except OSError as e:
-        return {"started": False, "error": f"The pull could not be started: {e}"}
+        return {"started": False, "error": f"It could not be started: {e}"}
     _SF_CHILD.update({"proc": proc, "at": time.time(), "what": what})
     return {"started": True, "words": f"Started {what}. Its progress shows here; its full output is in {log_path}."}
 
@@ -1806,12 +1842,16 @@ class Handler(BaseHTTPRequestHandler):
             # Starfront (phase 1): Scan now, read only; no camera needed
             self._json(_started(APP.do_starfront_scan()))
         elif self.path == "/api/starfront/pull":
-            project, rehash = body.get("project"), body.get("rehashOnly", False)
-            if not isinstance(project, str) or not isinstance(rehash, bool):
+            project, rehash, anyway = body.get("project"), body.get("rehashOnly", False), body.get("ignoreRoof", False)
+            busy_ok = body.get("evenIfBusy", False)
+            if not isinstance(project, str) or not all(isinstance(v, bool) for v in (rehash, anyway, busy_ok)):
                 self._json({"started": False, "error": "bad request"}, 400)
             else:
-                r = starfront_start_pull(project, rehash_only=rehash)
+                r = starfront_start_pull(project, rehash_only=rehash, ignore_roof=anyway, even_if_busy=busy_ok)
                 self._json(r, 200 if r.get("started") else 409)
+        elif self.path == "/api/starfront/file-and-check":
+            r = starfront_file_and_check()
+            self._json(r, 200 if r.get("started") else 409)
         elif self.path == "/api/starfront/stop":
             r = starfront_stop()
             self._json(r, 200 if r.get("ok") else 409)
@@ -2196,8 +2236,10 @@ details.ad-sec[open]>summary::before{content:"▾ "}
 .sflive .sfpct{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;min-width:3.2ch;text-align:right}
 .sflive .sfnums{font-variant-numeric:tabular-nums;font-size:13.5px;margin-top:6px}
 button[data-sf="stop"]{border-color:var(--serious);color:color-mix(in srgb,var(--serious) 80%,var(--ink));font-weight:600}
-button[data-sf="roof-off"],button.sflink{background:none;border:0;padding:2px 0;color:var(--accent);text-decoration:underline;text-underline-offset:2px;font-size:12.5px;cursor:pointer}
-button[data-sf="roof-off"]{color:var(--muted)}
+button.sflink{background:none;border:0;padding:2px 0;color:var(--accent);text-decoration:underline;text-underline-offset:2px;font-size:12.5px;cursor:pointer}
+.sfroofsw{display:inline-flex;gap:8px;align-items:center;flex-wrap:wrap}
+.sfjobs{margin-top:12px;padding-top:12px;border-top:1px solid var(--border,rgba(128,128,128,.25));gap:10px;align-items:center;flex-wrap:wrap}
+.sflive .sfbanner{margin-top:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .sftiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 .sftile{border-radius:12px;padding:12px 14px;color:var(--ink);border-left:6px solid var(--muted);background:color-mix(in srgb,var(--muted) 10%,var(--surface))}
 .sftile b{display:block;font-size:22px;line-height:1.15;font-variant-numeric:tabular-nums}
@@ -3324,6 +3366,14 @@ function sfLiveParts(live){
   const series=live.of?` · project ${sfpN(live.index)} of ${sfpN(live.of)}`:"";
   const key=[live.running?1:0,live.project,live.stage,live.index,live.of].join("|");
   let pct=0,busy=false,stage="Working",nums="";
+  if(live.kind==="archive"){
+    // file and check (1.11.4): the ship, the read-back, the ship again
+    if(live.stage==="reading-back"&&live.files>0){ pct=sfpPct(live.filesDone,live.files); stage="Step 2 of 3 · reading the archive copies back"; nums=`${sfpN(live.filesDone)} of ${sfpN(live.files)} copies read back`; }
+    else if(live.stage==="reading-back"){ busy=true; stage="Step 2 of 3 · reading the archive copies back"; nums="Finding which copies have not been checked yet."; }
+    else if(live.stage==="marking"){ busy=true; pct=100; stage="Step 3 of 3 · marking what passed"; nums="Nearly done."; }
+    else { busy=true; stage="Step 1 of 3 · filing what is home into the archive on E:"; nums="This part has no count: it ends by itself."; }
+    return {key,pct,busy,pctText:busy?"":Math.round(pct)+"%",stage,nums,title:"Filing and checking on the archive",archive:true};
+  }
   if(live.stage==="listing"){ busy=true; stage="Listing the telescope's files"; nums=`${sfpN(live.listed||0)} file${sfpS(live.listed||0)} found so far`; }
   else if(live.stage==="shipping"){ busy=true; pct=100; stage="Copied. Filing into the archive on E:"; nums="This part has no count: it ends by itself."; }
   else if(live.stage==="copying"||live.stage==="checking"){
@@ -3340,18 +3390,26 @@ function sfLiveHtml(live, canPull, pullWhy, opts){
   live=live||{}; opts=opts||{};
   if(!live.running){
     const last=live.last||null;
-    const lastLine=last?`<div class="sfrow sfmuted">The last pull ${sfpEsc(last.project?("("+last.project+") "):"")}ended ${sfpWhen(live.at)}: <span class="${last.ok?"sfgood":"sfwarnc"}">${sfpEsc(last.words||(last.ok?"done":"stopped"))}</span></div>`:(live.ended?`<div class="sfrow sfwarnc">${sfpEsc(live.ended)}</div>`:"");
-    let right="";
+    const lastLine=last?`<div class="sfrow sfmuted">${last.kind==="archive"?"The last file and check":"The last pull "+sfpEsc(last.project?("("+last.project+") "):"")} ended ${sfpWhen(live.at)}: <span class="${last.ok?"sfgood":"sfwarnc"}">${sfpEsc(last.words||(last.ok?"done":"stopped"))}</span></div>`:(live.ended?`<div class="sfrow sfwarnc">${sfpEsc(live.ended)}</div>`:"");
+    let right="", more="";
+    const roofStop=!!(last&&!last.ok&&last.refusedFor==="roof"), busyStop=!!(last&&!last.ok&&last.refusedFor==="busy");
     if(!canPull) right=`<span class="sfmuted">${sfpEsc(pullWhy||"")}</span>`;
-    else if(opts.todo>0||opts.uncounted) right=`<button type="button" class="primary" data-sf="pull-all" title="Pull every project of the last scan, the smallest first. The roof and the telescope are checked first. Nothing on the telescope is changed.">Pull everything</button>`;
-    else if(opts.hasScan) right=`<span class="sfmuted">Everything the last scan saw is home.</span>`;
-    return `<div class="card sflive" data-key="idle"><div class="sfhead"><h2>Nothing is being pulled</h2>${right}</div>${lastLine}</div>`;
+    else{
+      const want=opts.todo>0||opts.uncounted;
+      // always there (Brett, 29 Nov 2026: "if I want to pull then and there I can"); the main button when there is something to bring
+      right=(opts.hasScan&&!want?`<span class="sfmuted">Everything the last scan saw is home.</span> `:"")
+        +(opts.hasScan?`<button type="button"${want&&!roofStop&&!busyStop?' class="primary"':""} data-sf="pull-all" title="Pull every project of the last scan, the smallest first. The roof and the telescope are checked first. Nothing on the telescope is changed.">Pull everything</button>`:"");
+      if(roofStop) more+=`<div class="sfbanner" role="status">The roof stood in the way of the last pull. <button type="button" class="primary" data-sf="pull-anyway-roof" title="Switches the roof wait off until midnight tonight on this PC and pulls everything now, without waiting for the telescope to be quiet either. Reading never changes anything on the telescope. If it is working, the pull will be slow.">Pull anyway</button></div>`;
+      if(busyStop) more+=`<div class="sfbanner" role="status">The telescope saved a frame lately, so the last pull waited. <button type="button" class="primary" data-sf="pull-anyway" title="Pulls everything now, without waiting for the telescope to have been quiet for two hours. Reading never changes anything on the telescope. If it is still working, the pull will be slow.">Pull anyway</button></div>`;
+      more+=`<div class="sfrow sfjobs"><button type="button" data-sf="archive" title="Three steps in one: files what is home into the archive on E:, reads every unchecked copy back from E:, and marks what passed. It is what the 09:30 / 21:30 copy and the 03:30 night check do, now. Nothing on the telescope is touched.">File on the archive and check it now</button><span class="sfmuted">Rows can only turn green after this. It also runs by itself at 09:30, 21:30 and 03:30.</span></div>`;
+    }
+    return `<div class="card sflive" data-key="idle"><div class="sfhead"><h2>Nothing is running</h2><span>${right}</span></div>${lastLine}${more}</div>`;
   }
   const p=sfLiveParts(live);
   return `<div class="card sflive on" data-key="${sfpEsc(p.key)}"><div class="sfhead"><h2>${sfpEsc(p.title)}</h2>`
-    +(opts.stopping?`<span class="sfwarnc">Stopping after the files on their way…</span>`:`<button type="button" data-sf="stop" title="Stops after the files on their way. Everything that came home is kept, and pulling again carries on from there.">Stop the pull</button>`)+`</div>`
+    +(p.archive?`<span class="sfmuted">It ends by itself. What it has checked so far is kept.</span>`:(opts.stopping?`<span class="sfwarnc">Stopping after the files on their way…</span>`:`<button type="button" data-sf="stop" title="Stops after the files on their way. Everything that came home is kept, and pulling again carries on from there.">Stop the pull</button>`))+`</div>`
     +`<div class="sfrow"><span id="sfLiveStage">${sfpEsc(p.stage)}</span></div>`
-    +`<div class="sfrow"><span id="sfLiveMeter" style="display:flex;flex:1">${sfpMeter(p.pct,"big"+(p.busy?" busy":""),"The pull of "+(live.project||"the project"),p.busy?p.stage:p.pctText)}</span><span class="sfpct" id="sfLivePct">${p.pctText}</span></div>`
+    +`<div class="sfrow"><span id="sfLiveMeter" style="display:flex;flex:1">${sfpMeter(p.pct,"big"+(p.busy?" busy":""),p.archive?"Filing and checking on the archive":"The pull of "+(live.project||"the project"),p.busy?p.stage:p.pctText)}</span><span class="sfpct" id="sfLivePct">${p.pctText}</span></div>`
     +`<div class="sfnums" id="sfLiveNums">${sfpEsc(p.nums)}</div>`
     +`<div class="sfrow sfmuted">Started ${sfpWhen(live.startedAt)} · <span id="sfLiveUpd">updated ${sfpWhen(live.at)}</span></div></div>`;
 }
@@ -3374,10 +3432,10 @@ function sfPageHtml(doc, opts){
   let h=`<div class="card"><div class="sfhead"><h2>${sfpEsc((doc.camera||"The Seestar").replace("ZWO ","").replace(" (Starfront)",""))} in Texas · building ${sfpEsc(doc.building||"?")}</h2>`
     +`<span><button type="button" data-sf="scan"${scanPrimary?' class="primary"':""}${running?" disabled":""} title="Look at what is on the Seestar now, over the tunnel. Read only: nothing on the telescope is changed.">Scan now</button></span></div>`;
   if(doc.deviceMismatchAt) h+=`<div class="sfbanner bad" role="alert">A different device answered at the telescope's address (${sfpWhen(doc.deviceMismatchAt)}). Nothing is called safe to delete until a scan finds your telescope again.</div>`;
-  if(ov) h+=`<div class="sfbanner" role="status">Pulls are not waiting for the roof, until ${sfpWhen(ov.until)}. <button type="button" data-sf="roof-on">Wait for a closed roof again</button></div>`;
+  if(ov) h+=`<div class="sfbanner" role="status">Pulls are not waiting for the roof, until ${sfpWhen(ov.until)}. <button type="button" data-sf="roof-on">Turn the roof wait back on</button></div>`;
   h+=`<div class="sfrow"><span><span class="sfdot ${tun.lastOk?"ok":""}"></span>Tunnel ${tun.lastOk?"last up "+sfpWhen(tun.lastOk):"not seen up yet"}</span>`
     +`<span><span class="sfdot ${roofCls}"></span>${roofWords}</span>`
-    +(ov?"":`<span class="sfmuted">Pulls wait for a closed roof. <button type="button" data-sf="roof-off" title="For today only: pulls go ahead whatever the roof file says, until midnight on this PC. A pull is still refused while the telescope has saved a frame in the last two hours.">Pull even if the roof is open (today only)</button></span>`)
+    +(ov?"":`<span class="sfroofsw"><span class="sfmuted">Pulls wait for a closed roof.</span> <button type="button" data-sf="roof-off" title="For today only: pulls go ahead whatever the roof file says, until midnight on this PC. A pull is still refused while the telescope has saved a frame in the last two hours.">Turn the roof wait off for today</button></span>`)
     +`</div>`
     +(st.totalGb?`<div class="sfrow"><span>Seestar storage</span>${sfpMeter(usedPct,full?"warn":"","Seestar storage used",st.usedGb+" of "+st.totalGb+" GB")}<span${full?' class="sfwarnc" style="font-weight:650"':""}>${st.freeGb} GB free of ${st.totalGb} GB${st.fullInNights!=null?" · full in about "+st.fullInNights+" night"+sfpS(st.fullInNights):""}</span></div>`:"")
     +`<div class="sfrow sfmuted">${scan&&scan.at?"Last look at the telescope: "+sfpWhen(scan.at):"The telescope has not been looked at yet: press Scan now."}${bits.length?" · since the one before: "+bits.join(" · "):(ch.known?" · nothing deleted, nothing new since the one before":"")}</div>`
@@ -3499,6 +3557,9 @@ async function sfAct(b, act, project){
   try{
     if(act==="scan"){ r=await startOp("/api/starfront/scan",{}); if(r&&r.started) sfScanPending=Date.now(); sfToast(r&&r.started?"Looking at the telescope now. This page updates when the scan ends.":(r&&r.error)||"The scan did not start."); return; }
     if(act==="pull-all") r=await api("/api/starfront/pull",{project:"all"});
+    else if(act==="pull-anyway-roof") r=await api("/api/starfront/pull",{project:"all",ignoreRoof:true,evenIfBusy:true});
+    else if(act==="pull-anyway") r=await api("/api/starfront/pull",{project:"all",evenIfBusy:true});
+    else if(act==="archive") r=await api("/api/starfront/file-and-check",{});
     else if(act==="pull") r=await api("/api/starfront/pull",{project});
     else if(act==="check") r=await api("/api/starfront/pull",{project,rehashOnly:true});
     else if(act==="stop"){ r=await api("/api/starfront/stop",{}); if(r&&r.ok) sfStopping=true; }

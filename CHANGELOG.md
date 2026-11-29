@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.11.4 (2026-11-29): the roof only has to read closed; Pull anyway; file and check in one go
+
+Brett, refused twice in one morning with the roof closed and a night's frames waiting: "this roof thing is killing me", and then: "on the Starfront page it would be useful to have buttons I can press that will run the code we have just discussed, so if I want to pull then and there I can, roof override button etc."
+
+- **The roof rule.** A pull starts as soon as the roof file reads closed. It no longer waits until the importer has watched it closed for two hours (`STARFRONT_ROOF_CLOSED_HOURS` is 0 now; a number brings the wait back). What says the telescope is idle is its own files: none saved for two hours, which has its own setting, `STARFRONT_QUIET_HOURS` (2).
+- **Pull anyway.** When a pull is refused for the roof, or because the telescope saved a frame lately, the Starfront page shows the reason with a **Pull anyway** button beside it. For the roof it switches the roof wait off until midnight; either way that pull does not wait for the telescope to be quiet (`--even-if-busy` on the command line, one run only). Reading changes nothing on the telescope; while it works, the pull is slow.
+- **Pull everything is always on the page** once a scan exists, the main button when something is not home.
+- **File on the archive and check it now** (`--file-and-check` on the PC): files what is home into the archive, reads every unchecked copy back from E:, and marks what passed, in one go: what the 09:30 and 21:30 copy and the 03:30 night check do by themselves. The page shows the three steps with a bar ("455 of 1,820 copies read back"). A row can turn green only after it.
+- **The roof wait is a real button** ("Turn the roof wait off for today" / "Turn the roof wait back on").
+- A refused "pull everything" now says why in its closing line and on the page.
+- Five checks in a new chain SF10; three more in the panel suite.
+
+Mac / Windows: the PC's, as the rest of Starfront; `--file-and-check` is a PC job (the Mac asks the PC with `--request`, as before).
+
+1133 end-to-end checks (883 engine + 250 panel). On Linux here: engine 877 passed, 4 skipped, the two Mac/PC-only owner lines; panel 250 passed.
+
 ## 1.11.3 (2026-11-29): the Starfront page says when it has not counted yet
 
 The morning after the page was installed, with a night's new frames on the telescope, it said "0 not home yet · Everything the last scan saw is home", offered no Pull button, and said of M 31 (pulled on 26 and 27 Nov) "the importer never brought it home". No ship or pull had run on the new version yet, so nothing had been counted file by file, and the page read "not counted" as "nothing".

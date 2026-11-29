@@ -2890,6 +2890,36 @@ process.stdout.write(JSON.stringify(out));
               and _sf_busy.get("started") is False and "A pull is already running (M 45). Wait for it, or stop it first." in str(_sf_busy.get("error"))
               and _sf_stop1.get("ok") is True and _sf_flag,
               json.dumps([_sf_stop0, _sf_busy, _sf_stop1, _sf_live_state])[:900])
+        # ── 1.11.4: Pull anyway, and file and check ──
+        _sfa_n0 = len(teh.os_calls(envs.root, "starfront-pull"))
+        _sfa_bad = [_sfp_raw("/api/starfront/file-and-check", body={}, token=False)[0],
+                    _sfp_raw("/api/starfront/pull", body={"project": "all", "ignoreRoof": "yes"})[0],
+                    _sfp_raw("/api/starfront/pull", body={"project": "all", "evenIfBusy": 1})[0]]
+        _sfa_none = len(teh.os_calls(envs.root, "starfront-pull")) - _sfa_n0
+        _sfa1 = api("/api/starfront/pull", {"project": "all", "ignoreRoof": True, "evenIfBusy": True}, url=URLS)
+        _sfa_ov = json.load(open(os.path.join(envs.state, "starfront-roof-override.json"), encoding="utf-8"))
+        api("/api/starfront/ignore-roof", {"on": False}, url=URLS)
+        _sfa2 = api("/api/starfront/pull", {"project": "all", "evenIfBusy": True}, url=URLS)
+        _sfa_ov2 = json.load(open(os.path.join(envs.state, "starfront-roof-override.json"), encoding="utf-8"))
+        _sfa3 = api("/api/starfront/file-and-check", {}, url=URLS)
+        _sfa_calls = teh.os_calls(envs.root, "starfront-pull")[_sfa_n0:]
+        with open(_sf_live, "w", encoding="utf-8") as f:
+            json.dump({"running": True, "pid": os.getpid(), "kind": "archive", "project": "the archive", "stage": "reading-back",
+                       "files": 40, "filesDone": 10, "at": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime())}, f)
+        _sfa_busy = [api("/api/starfront/pull", {"project": "all"}, url=URLS), api("/api/starfront/file-and-check", {}, url=URLS)]
+        os.remove(_sf_live)
+        check("SF page: 'Pull anyway' starts the pull with the roof wait switched off until midnight and --even-if-busy "
+              "(after a refusal for the telescope alone: --even-if-busy only, the roof wait untouched); 'File on the archive "
+              "and check it now' starts the engine's --file-and-check as its own process; both need the panel's token and "
+              "true/false flags; while the archive is being filed and checked neither a pull nor a second one starts, in words",
+              _sfa_bad == [403, 400, 400] and _sfa_none == 0
+              and _sfa1.get("started") is True and _sfa_ov.get("until") and "roof wait off until midnight" in str(_sfa1.get("words"))
+              and _sfa2.get("started") is True and _sfa_ov2.get("until") is None
+              and _sfa3.get("started") is True and "filing and checking on the archive" in str(_sfa3.get("words"))
+              and [c_["argv"][-3:] for c_ in _sfa_calls[:2]] == [["--starfront-pull", "all", "--even-if-busy"]] * 2
+              and _sfa_calls[2]["argv"][-1] == "--file-and-check"
+              and all(b_.get("started") is False and "The archive is being filed and checked" in str(b_.get("error")) for b_ in _sfa_busy),
+              json.dumps([_sfa_bad, _sfa1, _sfa2, _sfa3, _sfa_ov, _sfa_calls, _sfa_busy])[:1500])
         _sfo1 = api("/api/starfront/ignore-roof", {"on": True}, url=URLS)
         _sfo_f1 = json.load(open(os.path.join(envs.state, "starfront-roof-override.json"), encoding="utf-8"))
         _sfo2 = api("/api/starfront/ignore-roof", {"on": False}, url=URLS)
@@ -3002,6 +3032,13 @@ async function startOp(path, body){ calls.push([path, body||null]); return {star
                                + " shipping: sfLiveHtml({running:true,project:'M 44',stage:'shipping'}, true, ''),"
                                + " ended: sfLiveHtml({running:false,ended:'The pull ended without saying how. Look at the log.'}, true, '', {todo:1,hasScan:true}),"
                                + " mac: sfLiveHtml({running:false}, false, 'Pulls run on the Windows PC.', {todo:1,hasScan:true}),"
+                               + " roofStop: sfLiveHtml({running:false,at:'2026-11-29T07:40:00Z',last:{project:'M 44',ok:false,refusedFor:'roof',words:'stopped at M 44: the B15 roof is open.'}}, true, '', {todo:2,hasScan:true}),"
+                               + " busyStop: sfLiveHtml({running:false,at:'2026-11-29T08:15:00Z',last:{project:'M 44',ok:false,refusedFor:'busy',words:'stopped at M 44: the telescope saved a frame 78 minutes ago'}}, true, '', {todo:2,hasScan:true}),"
+                               + " allHome: sfLiveHtml({running:false}, true, '', {todo:0,hasScan:true}),"
+                               + " arch1: sfLiveHtml({running:true,kind:'archive',project:'the archive',stage:'shipping'}, true, ''),"
+                               + " arch2: sfLiveHtml({running:true,kind:'archive',project:'the archive',stage:'reading-back',files:1820,filesDone:455}, true, ''),"
+                               + " arch3: sfLiveHtml({running:true,kind:'archive',project:'the archive',stage:'marking'}, true, ''),"
+                               + " archEnd: sfLiveHtml({running:false,at:'2026-11-29T09:00:00Z',last:{kind:'archive',ok:true,words:'Filed and checked on the archive: 1,820 copies read back and passed'}}, true, '', {todo:0,hasScan:true}),"
                                + " err: sfPageHtml({error: 'x <b>'})}));\n", timeout=60)
             try:
                 _sfo = json.loads(_sfn.stdout.strip().splitlines()[-1])
@@ -3023,7 +3060,7 @@ async function startOp(path, body){ calls.push([path, body||null]); return {star
                   and 'sfverdict safe">Safe to delete in the Seestar app</span><div class="sub">not read a second time from the telescope' in _pg
                   and 'data-sf="pull" data-p="NGC%202244%20Satellite%20Cluster_mosaic"' in _pg and _pg.count('data-sf="check"') == 2
                   and _pg.count("read back ✓") == 1 and '<tr class="v-check">' in _pg
-                  and 'data-sf="pull-all"' in _pg and "Nothing is being pulled" in _pg and "pulled and verified" in _pg
+                  and 'data-sf="pull-all"' in _pg and "Nothing is running" in _pg and "pulled and verified" in _pg
                   and "111 files · 1.9 GB" in _pg and "2 connection drops" in _pg and "112 files with problems" in _pg and "the roof check was off" in _pg
                   and "Stopped by you" in _pg and "Clean" in _pg and "second read left for later" in _pg
                   and "dark library of 0 files" in _pg and "Nothing on this page deletes anything" in _pg
@@ -3068,6 +3105,33 @@ async function startOp(path, body){ calls.push([path, body||null]); return {star
                   and "Pulls run on the Windows PC." in _sfo.get("mac", "") and "data-sf" not in _sfo.get("mac", "")
                   and "x &lt;b&gt;" in _sfo.get("err", ""),
                   json.dumps(_sfo)[:1500])
+            _rs, _bs = _sfo.get("roofStop", ""), _sfo.get("busyStop", "")
+            check("SF page (1.11.4): buttons for what was typed by hand on 29 Nov 2026. After a pull the roof refused, the reason and "
+                  "'Pull anyway' (the roof wait off for today and not waiting for the telescope) sit in the box, and it is the main "
+                  "button; after one the telescope's fresh frame refused, 'Pull anyway' (that pull only); 'Pull everything' is always "
+                  "there once a scan exists, also when everything is home; 'File on the archive and check it now' is always there; "
+                  "the roof wait is a real button ('Turn the roof wait off for today'); none of them on a Mac",
+                  'class="primary" data-sf="pull-anyway-roof"' in _rs and "The roof stood in the way of the last pull" in _rs
+                  and "roof is open" in _rs and 'class="primary" data-sf="pull-all"' not in _rs and 'data-sf="pull-all"' in _rs
+                  and 'class="primary" data-sf="pull-anyway"' in _bs and "saved a frame lately" in _bs and "pull-anyway-roof" not in _bs
+                  and 'data-sf="pull-all"' in _sfo.get("allHome", "") and "Everything the last scan saw is home." in _sfo.get("allHome", "")
+                  and 'class="primary" data-sf="pull-all"' not in _sfo.get("allHome", "")
+                  and all('data-sf="archive"' in _sfo.get(k_, "") and "File on the archive and check it now" in _sfo.get(k_, "")
+                          for k_ in ("roofStop", "busyStop", "allHome", "ended"))
+                  and ">Turn the roof wait off for today<" in _pg and ">Turn the roof wait back on<" in _stl
+                  and "data-sf" not in _sfo.get("mac", ""),
+                  json.dumps({k_: _sfo.get(k_) for k_ in ("roofStop", "busyStop", "allHome")})[:2500])
+            _a1, _a2, _a3 = _sfo.get("arch1", ""), _sfo.get("arch2", ""), _sfo.get("arch3", "")
+            check("SF page (1.11.4): the live box while the archive is filed and checked: 'Filing and checking on the archive', step "
+                  "1 of 3 as a moving stripe, step 2 of 3 as a bar with '455 of 1,820 copies read back' at 25%, step 3 of 3; no Stop "
+                  "(it ends by itself) and no other button; when it ends the box says 'The last file and check ended … 1,820 copies "
+                  "read back and passed' in green",
+                  all("Filing and checking on the archive" in a_ and "data-sf" not in a_ and "It ends by itself" in a_ for a_ in (_a1, _a2, _a3))
+                  and "Step 1 of 3" in _a1 and "aria-valuenow" not in _a1 and " busy" in _a1
+                  and "Step 2 of 3" in _a2 and 'aria-valuenow="25"' in _a2 and "455 of 1,820 copies read back" in _a2
+                  and "Step 3 of 3" in _a3
+                  and "The last file and check ended" in _sfo.get("archEnd", "") and 'class="sfgood">Filed and checked on the archive: 1,820 copies' in _sfo.get("archEnd", ""),
+                  json.dumps({k_: _sfo.get(k_) for k_ in ("arch1", "arch2", "arch3", "archEnd")})[:2500])
             _sfgn = node_script(_node, _sf_glue_js + (_sfm.group(1) if _sfm else "") + (_sfg.group(1) if _sfg else "")
                                 + _sf_glue_drive.replace("__RUN__", json.dumps(_sf_run_fix)), timeout=60)
             try:
