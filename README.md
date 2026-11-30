@@ -224,6 +224,7 @@ The panel covers day-to-day use; everything is also scriptable:
 | `--move-workbench NEW_FOLDER [--apply]` | Move this computer's import folders to another disk: copy, prove every copy, respell the ledger, write config.json. The originals stay. A dry run unless `--apply` (1.12.0) |
 | `--move-workbench-hold [--apply]` | After the move: read every new copy again, then move the originals into a holding folder on their own disk. Nothing is deleted |
 | `--refill-library [--apply]` | Bring back from the archive every calibration frame the ledger places in this computer's Library and that is missing, each checked against its fingerprint |
+| `--relink-calibration "<target>" [--apply]` | An ASIAir target already imported: link into each Day folder the calibration the rules choose now, from the Library, and take wrongly linked frames out of the record. Nothing is deleted. A dry run unless `--apply` (1.12.1) |
 | `--refresh-metadata` | Back-fill ledger metadata after parser improvements (safe, repeatable) |
 | `--set-filter "<target>" "<filter>"` | Record the true filter for a target's ASIAir frames (`--night` to limit; `none` clears) |
 | `--discard "<folder or target>" [--night YYYY-MM-DD] [--reason "…"] [--dry-run]` | Delete never-backed-up Seestar files from the camera without importing (typed DISCARD; recorded in the ledger) |
@@ -239,7 +240,7 @@ The panel covers day-to-day use; everything is also scriptable:
 1074 end-to-end checks run the real engine and the real panel against simulated cameras (hand-built minimal FITS files, every device layout, crash/rename/mosaic/Milky-Way/cleanup/consent/interruption/multi-Seestar scenarios — including that the destination preview must equal the folders the import then actually creates, that a folder holding any unproven file is never offered as SAFE, and that the panel refuses foreign-origin requests):
 
 ```bash
-python3 test_v2.py     # 917 engine checks (chain W1 simulates the Windows drive layer)
+python3 test_v2.py     # 920 engine checks (chain W1 simulates the Windows drive layer)
 python3 test_app.py    # 256 panel checks (boots the real HTTP server)
 # on Windows:  py -3 -X utf8 selftest.py   then the two suites above with  py -3 -X utf8
 ```

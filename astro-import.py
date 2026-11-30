@@ -56,7 +56,7 @@ from collections import defaultdict, deque
 from datetime import date, datetime, timedelta, timezone
 
 # One version for every platform (1.5.0: the Windows 11 edition joins the Mac).
-VERSION = "1.12.0"
+VERSION = "1.12.1"
 IS_WINDOWS = os.name == "nt"
 IS_MAC = sys.platform == "darwin"
 PLATFORM = "windows" if IS_WINDOWS else ("mac" if IS_MAC else "linux")
@@ -3040,6 +3040,30 @@ def _rot_delta(a, b):
     d = abs(a - b) % 360.0
     return min(d, 360.0 - d)
 
+def session_gain(metas):
+    """The gain a group of lights was shot at: (gain as the names write it,
+    {gain: frames}, one of its frames' metadata). When a session holds more
+    than one gain it is the gain of MOST frames; a tie goes to the later
+    frames. Until 1.12.1 the first frame by name decided, so six test frames
+    at gain200 in front of 213 at gain252 had the whole night matched against
+    gain200 darks from a month before, and its own darks, bias and flats
+    turned away (Brett's M 1, 30 Nov 2026)."""
+    counts, latest, sample = {}, {}, {}
+    for m in metas:
+        g = m.get("gain") or ""
+        counts[g] = counts.get(g, 0) + 1
+        dt = m.get("capture_datetime")
+        if dt is not None and (g not in latest or dt > latest[g]):
+            latest[g] = dt
+        sample.setdefault(g, m)
+    if not counts:
+        return "", {}, {}
+    best = max(counts, key=lambda g: (counts[g], latest.get(g) or datetime.min))
+    return best, counts, sample[best]
+
+def _gain_words(counts):
+    return ", ".join(f"{n} at {g or 'an unknown gain'}" for g, n in sorted(counts.items(), key=lambda kv: -kv[1]))
+
 def match_calibration_group(group_info, calibration, loose=False, explain=None,
                             quiet=False):
     """Match calibration for one (filter, exposure) session group.
@@ -3120,7 +3144,11 @@ def match_calibration_group(group_info, calibration, loose=False, explain=None,
             t_rot = group_info.get("rotation")
             if t_rot is not None and cal.get("rotation") is not None and not loose:
                 delta = _rot_delta(cal["rotation"], t_rot)
-                if delta > ROTATION_TOLERANCE:
+                if abs(delta - 180.0) <= ROTATION_TOLERANCE:
+                    # the mount flipped at the meridian: the sky turned half a circle in the
+                    # frame, the camera did not move on the telescope, and the flats still fit
+                    note(cal, "rotation", f"Δ{delta:.1f}° (a meridian flip: same camera angle)", False)
+                elif delta > ROTATION_TOLERANCE:
                     if CAL_GATES_PROBATION:
                         prob_hit(cal, f"rotation Δ{delta:.0f}° "
                                       f"({cal['rotation']:g}° vs lights {t_rot:g}°)")
@@ -3235,10 +3263,11 @@ def preview_cal_pairings(state, scan):
             metas = [x["meta"] for x in members]
             dts = [m["capture_datetime"] for m in metas if m.get("capture_datetime")]
             rotations = [m["rotation"] for m in metas if m.get("rotation") is not None]
+            g_gain, _g_counts, g_meta = session_gain(metas)
             ginfo = {
-                "gain": metas[0].get("gain") or "",
+                "gain": g_gain,
                 "exposure_seconds": g_exp,
-                "sensor_temp": metas[0].get("sensor_temp"),
+                "sensor_temp": g_meta.get("sensor_temp"),
                 "filter": g_filter,
                 "rotation": dominant_rotation(rotations),
                 "focal_length": focal_length,
@@ -3726,10 +3755,16 @@ def run_import(state, args, only_targets=None):
                 metas = [x["meta"] for x in members]
                 dts = [m["capture_datetime"] for m in metas if m.get("capture_datetime")]
                 rotations = [m["rotation"] for m in metas if m.get("rotation") is not None]
+                g_gain, g_counts, g_meta = session_gain(metas)
+                if len(g_counts) > 1:
+                    warn(f"These lights were shot at more than one gain ({_gain_words(g_counts)}). Calibration "
+                         f"is matched for {g_gain}, the gain of most of them; the other frames have none of "
+                         f"their own in this folder (two gains' darks in one folder would be stacked together).")
+                    state.history_event("mixed-gain", target=name, gains=g_counts, matched=g_gain)
                 ginfo = {
-                    "gain": metas[0].get("gain") or "",
+                    "gain": g_gain,
                     "exposure_seconds": g_exp,
-                    "sensor_temp": metas[0].get("sensor_temp"),
+                    "sensor_temp": g_meta.get("sensor_temp"),
                     "filter": g_filter,
                     "rotation": dominant_rotation(rotations),
                     "focal_length": focal_length,
@@ -10113,6 +10148,199 @@ def run_move_hold(state, apply=False, holding=None):
     success(f"{held:,} original(s) are in {holding} (with manifest.csv). {removed_dirs:,} emptied folder(s) were "
             f"removed from the old places. No file was deleted: the holding folder is yours to delete.")
     res.update(ok=not left, held=held, left=len(left))
+    return res
+
+def _relink_candidates(state):
+    """Every calibration frame in this computer's Library, described the way a
+    camera scan describes it, so the same gates judge it."""
+    out = []
+    for key, c in sorted(((state.ledger or {}).get("calibration") or {}).items()):
+        if not isinstance(c, dict) or not c.get("libraryPath") or not c.get("filename"):
+            continue
+        lib = os.path.join(LIBRARY_DIR, c["libraryPath"])
+        if not os.path.isfile(lib):
+            continue
+        p = parse_calibration_filename(c["filename"])
+        if not p:
+            continue
+        p.update(source_path=lib, library_path=lib, relpath=key, size=c.get("size"))
+        out.append(p)
+    return out
+
+def _cal_set_words(cals):
+    """'40 darks (120 s, gain252, 2026-11-30)' for a list of calibration frames, one phrase per set."""
+    sets = {}
+    for c in cals:
+        day = c["capture_datetime"].strftime("%Y-%m-%d") if c.get("capture_datetime") else "no date"
+        k = (c["frame_type"], c.get("exposure_seconds"), c.get("gain") or "", c.get("filter") or "", day)
+        sets[k] = sets.get(k, 0) + 1
+    out = []
+    for (kind, exp, gain, filt, day), n in sorted(sets.items()):
+        exp_w = f"{exp * 1000:g} ms" if exp is not None and exp < 1 else f"{exp:g} s"
+        out.append(f"{n} {kind.lower()}{'es' if kind == 'Bias' and n != 1 else ('' if n == 1 else 's')} "
+                   f"({exp_w}, {gain}{', ' + filt if filt else ''}, {day})")
+    return "; ".join(out)
+
+def relink_plan(state, target):
+    """For an ASIAir target already imported: per Day folder, the calibration
+    the gates choose NOW from this computer's Library, against what is linked
+    there. Reads only. Returns (days, names known) where each day is
+    {dest, key, lights, gains, gain, want, add, drop, unreadable}."""
+    wanted = str(target or "").strip().lower()
+    by_dest, known = defaultdict(list), set()
+    for e in ((state.ledger or {}).get("files") or {}).values():
+        if not isinstance(e, dict) or e.get("device", "asiair") != "asiair" or not e.get("dest") or not e.get("filename"):
+            continue
+        if e.get("discardedAt") or " · " in str(e.get("displayName") or ""):
+            continue                                       # a mosaic panel shares its parent's set: not handled here
+        known.add(str(e.get("displayName") or e.get("target") or ""))
+        if wanted in (str(e.get("target") or "").lower(), str(e.get("displayName") or "").lower()):
+            by_dest[e["dest"]].append(e)
+    cands = _relink_candidates(state)
+    linked_all = (state.ledger or {}).get("calibration") or {}
+    days = []
+    for dest in sorted(by_dest):
+        if not _within(dest, DEST_DIR) or not os.path.isdir(dest):
+            continue
+        key = _rel(dest, DEST_DIR)
+        metas, unreadable, first_path = [], 0, None
+        for e in by_dest[dest]:
+            p = parse_light_filename(e["filename"])
+            if not p:
+                unreadable += 1
+                continue
+            metas.append(p)
+            if first_path is None and os.path.isfile(os.path.join(dest, e["filename"])):
+                first_path = os.path.join(dest, e["filename"])
+        focal = read_fits_focallen(first_path) if first_path else None
+        groups = defaultdict(list)
+        for m in metas:
+            groups[((m.get("filter") or "").lower(), round(m.get("exposure_seconds") or 0, 1))].append(m)
+        want, gains, chosen = {}, {}, []
+        for (g_filter, g_exp), members in groups.items():
+            g_gain, g_counts, g_meta = session_gain(members)
+            for g, n in g_counts.items():
+                gains[g] = gains.get(g, 0) + n
+            chosen.append(g_gain)
+            dts = [m["capture_datetime"] for m in members if m.get("capture_datetime")]
+            ginfo = {"gain": g_gain, "exposure_seconds": g_exp, "sensor_temp": g_meta.get("sensor_temp"),
+                     "filter": g_filter,
+                     "rotation": dominant_rotation([m["rotation"] for m in members if m.get("rotation") is not None]),
+                     "focal_length": focal, "earliest_dt": min(dts) if dts else None,
+                     "latest_dt": max(dts) if dts else None}
+            matched = match_calibration_group(ginfo, cands, quiet=True)
+            for kind in ("biases", "darks", "flats"):
+                for c in matched[kind]:
+                    want[c["relpath"]] = c
+        linked = {}
+        for ckey, c in linked_all.items():
+            if isinstance(c, dict) and key in (c.get("linkedInto") or []):
+                p = parse_calibration_filename(c.get("filename") or "") or {"frame_type": c.get("frameType"), "filename": c.get("filename")}
+                p.update(relpath=ckey, filename=c.get("filename"), frame_type=c.get("frameType") or p.get("frame_type"))
+                linked[ckey] = p
+        days.append({"dest": dest, "key": key, "lights": len(metas), "gains": gains, "gain": chosen,
+                     "want": want, "add": [want[k] for k in sorted(want) if k not in linked],
+                     "drop": [linked[k] for k in sorted(linked) if k not in want], "unreadable": unreadable})
+    return days, sorted(n for n in known if n)
+
+def run_relink_calibration(state, target, apply=False):
+    """--relink-calibration "TARGET" [--apply]. Puts right what an import
+    linked wrongly (1.12.1): for each Day folder of an ASIAir target it links
+    the calibration the gates choose now, from this computer's Library, and
+    takes the wrong frames out of the RECORD (so they are never filed into the
+    archive and no longer count). It deletes nothing: the wrong files in the
+    Day folder are hard links to the Library's copies, and the command prints
+    the lines that move them to the Trash for Brett to run. A dry run unless
+    `apply`. The camera need not be plugged in."""
+    res = {"ok": False, "linked": 0, "unlinked": 0}
+    days, known = relink_plan(state, target)
+    if not days:
+        error(f"No imported ASIAir target called '{target}' has a Day folder on this computer.")
+        if known:
+            log("The ASIAir targets in the ledger: " + "; ".join(known[:40]))
+        return res
+    info(f"Calibration for {target}" + ("" if apply else "  (a dry run: nothing changes)"))
+    any_change = False
+    for d in days:
+        log("")
+        log(f"{os.path.basename(d['dest'])}: {d['lights']} light(s), {_gain_words(d['gains'])}"
+            + (f"; {d['unreadable']} with a name that cannot be read" if d["unreadable"] else ""))
+        if len(d["gains"]) > 1:
+            log(f"  matched for {', '.join(sorted(set(d['gain'])))}, the gain of most frames; the others get none here")
+        log(f"  right for this night: {_cal_set_words(list(d['want'].values())) or 'nothing in the Library matches'}")
+        if d["add"]:
+            log(f"  to link in:           {_cal_set_words(d['add'])}")
+        if d["drop"]:
+            log(f"  linked now, and wrong: {_cal_set_words([c for c in d['drop'] if c.get('capture_datetime') or c.get('exposure_seconds') is not None]) or str(len(d['drop'])) + ' frame(s)'}")
+        if not d["add"] and not d["drop"]:
+            log("  nothing to change")
+        any_change = any_change or bool(d["add"] or d["drop"])
+    if not any_change:
+        success("Every Day folder already has the calibration the rules choose.")
+        res["ok"] = True
+        return res
+    if not apply:
+        info("[dry-run] Nothing was linked or changed. Add --apply to do it.")
+        res["ok"] = True
+        return res
+    trash_lines, filed = [], []
+    for d in days:
+        if d["add"]:
+            matched = {"biases": [], "darks": [], "flats": []}
+            for c in d["add"]:
+                matched[LIB_SUBDIR[c["frame_type"]]].append(c)
+            counts = link_calibration_into(state, matched, d["dest"])
+            res["linked"] += sum(counts.values())
+        keep_names = {c["filename"] for c in d["want"].values()}
+        prefixes = defaultdict(set)
+        for c in d["drop"]:
+            row = state.cal_entry(c["relpath"])
+            if row is None:
+                continue
+            row["linkedInto"] = [l for l in (row.get("linkedInto") or []) if l != d["key"]]
+            row.setdefault("unlinkedFrom", []).append({"link": d["key"], "at": now_stamp(), "why": "relink"})
+            state._dirty = True
+            res["unlinked"] += 1
+            copy = (row.get("archive") or {}).get(d["key"])
+            if isinstance(copy, dict) and copy.get("location"):
+                filed.append(copy["location"])
+            kind_dir = LIB_SUBDIR.get(c.get("frame_type"))
+            if kind_dir and c.get("filename") and os.path.isfile(os.path.join(d["dest"], "calibration", kind_dir, c["filename"])):
+                m = re.match(r"^(.*_\d{8})-\d{6}_", c["filename"])
+                prefixes[(kind_dir, m.group(1) if m else c["filename"])].add(c["filename"])
+        if prefixes:
+            folder = f"wrong calibration, {os.path.basename(d['dest'])}"
+            parts = []
+            for (kind_dir, prefix), names in sorted(prefixes.items()):
+                cdir = os.path.join(d["dest"], "calibration", kind_dir)
+                clash = any(n.startswith(prefix) for n in keep_names)
+                if clash:
+                    parts += [f'"{os.path.join(cdir, n)}"' for n in sorted(names)]
+                else:
+                    parts.append(f'"{os.path.join(cdir, prefix)}"*')
+            if IS_WINDOWS:
+                trash_lines.append(f"In {os.path.join(d['dest'], 'calibration')}: " + ", ".join(
+                    f"{k}\\{p}*" for (k, p) in sorted(prefixes)))
+            else:
+                trash_lines.append(f'mkdir -p ~/.Trash/"{folder}" && mv {" ".join(parts)} ~/.Trash/"{folder}"/')
+    state.history_event("calibration-relinked", target=target, linked=res["linked"], unlinked=res["unlinked"])
+    state.save_ledger()
+    snapshot_quietly(state)
+    state.publish_mirror()
+    success(f"{res['linked']} calibration frame(s) linked in; {res['unlinked']} wrong one(s) taken out of the record "
+            f"(they will not be filed into the archive, and no longer count for this target).")
+    if trash_lines:
+        log("")
+        warn("The wrong frames are still IN the Day folders (the importer deletes nothing of yours). They are only "
+             "extra names for the Library's copies, so moving them to the Trash loses nothing. "
+             + ("Move these to the Recycle Bin:" if IS_WINDOWS else "Paste these lines:"))
+        for ln in trash_lines:
+            print(ln)
+    if filed:
+        log("")
+        warn(f"{len(filed)} of the wrong frames were already filed into the archive (for example {filed[0]}). "
+             f"Nothing on the archive is ever changed by the importer: remove them there by hand, or leave them.")
+    res["ok"] = True
     return res
 
 def refill_library_plan(state, mount=None):
@@ -19609,6 +19837,10 @@ def main():
                    help="archive PC: file what is home into the archive, read back every copy nobody has "
                         "checked yet, and mark the passes, in one go (the ship, the night check and the ship "
                         "again); the panel's Starfront page has it as a button (1.11.4)")
+    p.add_argument("--relink-calibration", metavar="TARGET",
+                   help="for an ASIAir target already imported: link into each Day folder the calibration the "
+                        "rules choose now from this computer's Library, and take wrongly linked frames out of "
+                        "the record (nothing is deleted). A dry run unless --apply (1.12.1)")
     p.add_argument("--refill-library", action="store_true",
                    help="copy back from the archive every calibration frame the ledger places in this computer's "
                         "Library that is missing there, each checked against its fingerprint. A dry run unless "
@@ -19925,6 +20157,9 @@ def main():
                 release_lock()
             return True
         sys.exit(0 if run_file_and_check(_one_ship).get("ok") else 1)
+    if args.relink_calibration:
+        got = locked(lambda: run_relink_calibration(state, args.relink_calibration, apply=args.apply))
+        sys.exit(0 if got.get("ok") else 1)
     if args.refill_library:
         if not acquire_lock("refill-library"):
             sys.exit(1)

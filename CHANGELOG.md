@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.12.1 (2026-11-30): the right darks, bias and flats for a night with two gains
+
+Brett imported M 1 from the ASIAir with the darks, bias and flats he had shot that morning on the card, and the folders came back with last month's darks and bias and no flats at all: "This is serious... I NEED to make sure I have the right calibration files."
+
+The night had 6 test frames at gain 200 in front of 213 at gain 252. The importer took a session's gain from its **first frame by name**, and "gain200" sorts before "gain252". So the whole night was matched as gain 200: that morning's gain 252 set was turned away, and the nearest gain 200 set (24 October) was linked instead. Nothing was lost: every calibration frame is backed into the Library whatever is linked, and nothing is ever deleted from the ASIAir.
+
+- **A session's gain is the gain of most of its frames.** With two gains the import says so ("213 at gain252, 6 at gain200"), matches calibration for the larger group, and links none for the few (two gains' darks in one folder would be stacked together).
+- **Flats shot on one side of a meridian flip fit the whole night.** A rotation half a circle away from the lights' is the mount having flipped, not the camera having turned; such flats are no longer questioned as "another project's".
+- **`--relink-calibration "M 1"`** repairs a night already imported. It shows, per Day folder, what is right for that night, what it would link in and what is linked and wrong (a dry run). With `--apply` it links the right frames in from the Library (the camera need not be plugged in) and takes the wrong ones out of the record, so they are never filed into the archive. It deletes nothing: the wrong files in the Day folder are only extra names for the Library's copies, and it prints the line that moves them to the Trash for you to run.
+- Three checks in a new chain CG.
+
+Mac / Windows: the same on both (on Windows the closing lines name the files to move to the Recycle Bin).
+
+1176 end-to-end checks (920 engine + 256 panel). On Linux here: engine 914 passed, 4 skipped, the two Mac/PC-only owner lines; panel 256 passed.
+
 ## 1.12.0 (2026-11-30): the PC's frames move to a disk of their own, and stay there
 
 Brett fitted a 2 TB NVMe (P:) to the PC on 30 Nov: "C: is never used for astro data or processing." This release moves the importer's folders there safely, keeps them there, and fixes four faults the move would have walked into.

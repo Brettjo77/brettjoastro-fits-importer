@@ -11957,6 +11957,101 @@ check("PM4 'Start Siril': with no processing folder set Siril starts in the arch
       and _pm4_s2[0][0] is None and "on the system drive" in _pm4_s2[0][1],
       json.dumps([_pm4_s0, _pm4_s1, _pm4_s2]))
 
+print("\n── Chain CG: a session's gain, a meridian flip, and --relink-calibration (1.12.1) ──")
+# Brett's M 1 of 29 Nov 2026 in miniature: two test frames at gain200, then the night at gain252, a
+# meridian flip half way; darks, bias and flats shot the next morning at gain252; last month's gain200 set
+# still on the card.
+CG = teh.Env("CG")
+def cg_light(env, target, seq, gain, dt, rot):
+    name = teh.light_name(target, exp="120.0s", gain=gain, dt=dt, rot=rot, filt=None, seq=seq)
+    teh.make_fits(os.path.join(env.cam, "Plan", "Light", target, name), focallen=749, exptime=120.0,
+                  uniq=f"cg-{target}-{seq}-{gain}-{dt}")
+def cg_cal(env, kind, exp, dt, gain, rot):
+    name = teh.cal_name(kind, exp, dt, rot=rot, gain=gain)
+    teh.make_fits(os.path.join(env.cam, "Autorun", kind, name), focallen=749, uniq=f"cgcal-{kind}-{exp}-{dt}-{gain}")
+    return name
+cg_light(CG, "M 1", "0001", 200, "20261129-210000", "106.8deg")
+cg_light(CG, "M 1", "0002", 200, "20261129-210300", "106.9deg")
+for _n, _dt in enumerate(("20261129-220000", "20261129-220300", "20261129-220600", "20261129-220900"), 3):
+    cg_light(CG, "M 1", f"{_n:04d}", 252, _dt, "106.8deg")
+for _n, _dt in enumerate(("20261130-010000", "20261130-010300", "20261130-010600"), 7):
+    cg_light(CG, "M 1", f"{_n:04d}", 252, _dt, "286.3deg")
+_cg_old_dark = cg_cal(CG, "Dark", "120.0s", "20261024-080000", 200, "348deg")
+_cg_old_bias = cg_cal(CG, "Bias", "1.0ms", "20261024-080600", 200, "348deg")
+_cg_new_dark = cg_cal(CG, "Dark", "120.0s", "20261130-090000", 252, "286.2deg")
+_cg_new_bias = cg_cal(CG, "Bias", "1.0ms", "20261130-091000", 252, "286.2deg")
+_cg_new_flat = cg_cal(CG, "Flat", "10.0ms", "20261130-092000", 252, "286.2deg")
+_cg_imp = CG.run("--no-ship", stdin="n\nn\nn\n")
+_cg_days = [os.path.join(dp, d) for dp, dn, _f in os.walk(CG.dest) for d in dn if d.endswith(" Day 1")]
+_cg_cal = {k: sorted(os.listdir(os.path.join(_cg_days[0], "calibration", k)))
+           if _cg_days and os.path.isdir(os.path.join(_cg_days[0], "calibration", k)) else None
+           for k in ("darks", "biases", "flats")}
+check("CG a night with a few frames at one gain in front of the rest at another is calibrated for the gain of "
+      "MOST of its frames: the darks, bias and flats shot for it are linked, not last month's set at the test "
+      "frames' gain (the first frame by name used to decide for the whole night); the import says there are "
+      "two gains; and flats taken on one side of a meridian flip are linked without being asked about as "
+      "'another project's'",
+      lambda: _cg_imp.returncode == 0 and len(_cg_days) == 1
+      and _cg_cal == {"darks": [_cg_new_dark], "biases": [_cg_new_bias], "flats": [_cg_new_flat]}
+      and "more than one gain (7 at gain252, 2 at gain200)" in _cg_imp.stdout
+      and "Calibration is matched for gain252" in _cg_imp.stdout
+      and "another project's flats" not in _cg_imp.stdout and "ANOTHER project" not in _cg_imp.stdout,
+      f"{_cg_cal} {_cg_imp.stdout[-900:]} {_cg_imp.stderr[-300:]}")
+_cg_sg = probe(CG.env,
+    "from datetime import datetime as D\n"
+    "f = lambda g, h: {'gain': g, 'capture_datetime': D(2026, 11, 29, h), 'sensor_temp': -10.0 if g == 'gain252' else 5.0}\n"
+    "a = m.session_gain([f('gain200', 20), f('gain252', 21), f('gain252', 22)])\n"
+    "b = m.session_gain([f('gain200', 20), f('gain252', 21)])\n"
+    "c = m.session_gain([f('gain252', 20), f('gain200', 21)])\n"
+    "print(json.dumps([a[0], a[1], a[2]['sensor_temp'], b[0], c[0], m.session_gain([])[0],"
+    " m._rot_delta(106.8, 286.2), m._rot_delta(359.0, 1.0)]))\n")
+check("CG session_gain: the gain of most frames (with that gain's own sensor temperature, which the dark gate "
+      "reads), a tie goes to the later frames, and no frames is no gain",
+      lambda: _cg_sg[:6] == ["gain252", {"gain200": 1, "gain252": 2}, -10.0, "gain252", "gain200", ""]
+      and abs(_cg_sg[6] - 179.4) < 0.01 and _cg_sg[7] == 2.0, json.dumps(_cg_sg))
+
+# the repair for a night already imported with the wrong set
+CG2 = teh.Env("CG2")
+cg_light(CG2, "M 1", "0001", 200, "20261129-210000", "106.8deg")
+cg_light(CG2, "M 1", "0002", 200, "20261129-210300", "106.8deg")
+_cg2_old = cg_cal(CG2, "Dark", "120.0s", "20261024-080000", 200, "348deg")
+_cg2_bias = cg_cal(CG2, "Bias", "1.0ms", "20261024-080600", 200, "348deg")
+_cg2_a = CG2.run("--no-ship", stdin="n\nn\nn\n")
+_cg2_day = [os.path.join(dp, d) for dp, dn, _f in os.walk(CG2.dest) for d in dn if d.endswith(" Day 1")][0]
+_cg2_linked0 = sorted(os.listdir(os.path.join(_cg2_day, "calibration", "darks")))
+_cg2_new = cg_cal(CG2, "Dark", "120.0s", "20261130-090000", 200, "106.8deg")   # the right darks reach the Library later
+cg_light(CG2, "M 2", "0001", 200, "20261130-200000", "10.0deg")
+_cg2_b = CG2.run("--no-ship", stdin="n\nn\nn\n")
+_cg2_led0 = CG2.ledger()
+_cg2_dry = CG2.run("--relink-calibration", "M 1")
+_cg2_dry_same = CG2.ledger() == _cg2_led0 and sorted(os.listdir(os.path.join(_cg2_day, "calibration", "darks"))) == _cg2_linked0
+_cg2_go = CG2.run("--relink-calibration", "M 1", "--apply")
+_cg2_led1 = CG2.ledger()
+_cg2_key = os.path.relpath(_cg2_day, CG2.dest).replace("\\", "/")
+_cg2_rows = {c["filename"]: c for c in _cg2_led1["calibration"].values()}
+_cg2_again = CG2.run("--relink-calibration", "M 1", "--apply")
+_cg2_none = CG2.run("--relink-calibration", "M 1000")
+check("CG --relink-calibration puts right a night that was imported with the wrong set: a dry run by default "
+      "(says what is right for the night, what it would link, what is linked and wrong; changes nothing); with "
+      "--apply the right darks are linked in from the Library (no camera needed), the wrong ones leave the "
+      "RECORD (not filed into the archive any more; the unlinking is kept as history) but stay on disk, and the "
+      "command prints the line that moves them to the Trash; the bias that was right all along is untouched; "
+      "run again it has nothing to do; an unknown target is refused with the names it knows",
+      lambda: _cg2_linked0 == [_cg2_old]
+      and _cg2_dry.returncode == 0 and "to link in:" in _cg2_dry.stdout and "2026-11-30" in _cg2_dry.stdout
+      and "linked now, and wrong: 1 dark (120 s, gain200, 2026-10-24)" in _cg2_dry.stdout
+      and "[dry-run] Nothing was linked or changed" in _cg2_dry.stdout and _cg2_dry_same
+      and _cg2_go.returncode == 0 and "1 calibration frame(s) linked in; 1 wrong one(s) taken out of the record" in _cg2_go.stdout
+      and sorted(os.listdir(os.path.join(_cg2_day, "calibration", "darks"))) == sorted([_cg2_old, _cg2_new])
+      and _cg2_key in _cg2_rows[_cg2_new]["linkedInto"] and _cg2_rows[_cg2_old]["linkedInto"] == []
+      and _cg2_rows[_cg2_old]["unlinkedFrom"][0]["link"] == _cg2_key and _cg2_key in _cg2_rows[_cg2_bias]["linkedInto"]
+      and len(_cg2_led1["calibration"]) == len(_cg2_led0["calibration"])
+      and ("~/.Trash/" in _cg2_go.stdout and "Dark_120.0s_Bin1_585MC_gain200_20261024\"*" in _cg2_go.stdout
+           if os.name != "nt" else "Recycle Bin" in _cg2_go.stdout)
+      and _cg2_again.returncode == 0 and "already has the calibration the rules choose" in _cg2_again.stdout
+      and _cg2_none.returncode == 1 and "M 1 - Crab Nebula" in _cg2_none.stdout,
+      f"{_cg2_linked0} | {_cg2_dry.stdout[-700:]} | {_cg2_go.stdout[-900:]} {_cg2_go.stderr[-300:]} | {_cg2_none.stdout[-200:]}{_cg2_none.stderr[-200:]}")
+
 print("\n── Chain CS: 'ready to process now', the one hand-set fact, set and undone (1.11.6) ──")
 # Brett, 29 Nov 2026: the To process tab showed one project while everything pulled that week sat folded away
 # under Still capturing for 14 nights. The mark that moves one across was a hand-edited file.
