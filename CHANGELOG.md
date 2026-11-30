@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.12.2 (2026-11-30): flats are not turned away for their gain; a closer set passed over is said
+
+The first dry run of `--relink-calibration` on Brett's M 1 was right for last night and showed two things about the October night. Its own flats, shot the same morning at the same camera angle, were at gain 0, so they had been skipped for not matching the lights' gain 200. And the command was about to link an older set at another camera angle, which an import would have asked about first. Brett: "Gain, Date are the priority... with other sanity checks", and for flats: use them, with a note.
+
+- **A flat is chosen by date, with filter, focal length, camera angle and age as checks. Its gain no longer turns it away.** When the chosen flats were shot at another gain than the lights, the import says so in one line and links them. Darks and bias must still match the gain.
+- **A closer set that was turned away is said.** When darks, bias or flats shot within three days of the night fail a check and an older set is used (or none), the import names them and gives the reason: "40 darks shot on 2026-11-30 are closer to this night than the ones chosen (2026-10-24) and were NOT used: gain gain252 != gain200."
+- **`--relink-calibration` never links flats an import would ask about** (another camera angle, or more than 7 days from the night). It names them and leaves them, and it never takes away flats of that kind you linked yourself. Each Day now shows its night's date and any notes.
+- Two more checks in chain CG (5).
+
+Mac / Windows: the same on both.
+
+1178 end-to-end checks (922 engine + 256 panel). On Linux here: engine 916 passed, 4 skipped, the two Mac/PC-only owner lines; panel 256 passed.
+
 ## 1.12.1 (2026-11-30): the right darks, bias and flats for a night with two gains
 
 Brett imported M 1 from the ASIAir with the darks, bias and flats he had shot that morning on the card, and the folders came back with last month's darks and bias and no flats at all: "This is serious... I NEED to make sure I have the right calibration files."

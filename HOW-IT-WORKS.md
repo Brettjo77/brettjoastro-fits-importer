@@ -69,8 +69,15 @@ Stacks are only ever added to your Mac, never pruned by an import.
 
 For ASIAir sessions, the tool keeps a library of every dark, flat, and bias
 you've ever shot, and pairs each night's lights with calibration that
-actually fits: same gain, same exposure for darks, same filter, same focal
-length, same rotator angle, taken near in time. Matching pairs are shown on
+actually fits. **Gain first, then date:** darks and bias must be at the
+lights' gain (the gain of most of the night's frames, when it was changed
+part way), and of the sets that fit, the one shot closest to the night is
+taken. The sanity checks: a dark's exposure and sensor temperature; a flat's
+filter, focal length, rotator angle and age (a meridian flip is the same
+angle). A flat is not turned away for its gain, only noted (1.12.2). When a
+set shot within three days of the night is turned away and an older one is
+used, the import says which and why. `--relink-calibration "TARGET"` puts a
+night right afterwards (1.12.1). Matching pairs are shown on
 the scan card **before** the import, each with a tick-box — untick anything
 you disagree with. Darks and biases are exact science and link quietly;
 flats are where mistakes hurt, so a flat set that looks like it belongs to a

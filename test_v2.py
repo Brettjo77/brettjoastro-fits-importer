@@ -11995,7 +11995,8 @@ check("CG a night with a few frames at one gain in front of the rest at another 
       and _cg_cal == {"darks": [_cg_new_dark], "biases": [_cg_new_bias], "flats": [_cg_new_flat]}
       and "more than one gain (7 at gain252, 2 at gain200)" in _cg_imp.stdout
       and "Calibration is matched for gain252" in _cg_imp.stdout
-      and "another project's flats" not in _cg_imp.stdout and "ANOTHER project" not in _cg_imp.stdout,
+      and "another project's flats" not in _cg_imp.stdout and "ANOTHER project" not in _cg_imp.stdout
+      and "passed over" not in _cg_imp.stdout,
       f"{_cg_cal} {_cg_imp.stdout[-900:]} {_cg_imp.stderr[-300:]}")
 _cg_sg = probe(CG.env,
     "from datetime import datetime as D\n"
@@ -12016,6 +12017,7 @@ cg_light(CG2, "M 1", "0001", 200, "20261129-210000", "106.8deg")
 cg_light(CG2, "M 1", "0002", 200, "20261129-210300", "106.8deg")
 _cg2_old = cg_cal(CG2, "Dark", "120.0s", "20261024-080000", 200, "348deg")
 _cg2_bias = cg_cal(CG2, "Bias", "1.0ms", "20261024-080600", 200, "348deg")
+_cg2_flat = cg_cal(CG2, "Flat", "40.0ms", "20261120-090000", 200, "10deg")    # another camera angle, nine days off
 _cg2_a = CG2.run("--no-ship", stdin="n\nn\nn\n")
 _cg2_day = [os.path.join(dp, d) for dp, dn, _f in os.walk(CG2.dest) for d in dn if d.endswith(" Day 1")][0]
 _cg2_linked0 = sorted(os.listdir(os.path.join(_cg2_day, "calibration", "darks")))
@@ -12036,9 +12038,15 @@ check("CG --relink-calibration puts right a night that was imported with the wro
       "--apply the right darks are linked in from the Library (no camera needed), the wrong ones leave the "
       "RECORD (not filed into the archive any more; the unlinking is kept as history) but stay on disk, and the "
       "command prints the line that moves them to the Trash; the bias that was right all along is untouched; "
+      "flats an import would ASK about (another camera angle, days from the night) are named and never linked by "
+      "the command; "
       "run again it has nothing to do; an unknown target is refused with the names it knows",
       lambda: _cg2_linked0 == [_cg2_old]
-      and _cg2_dry.returncode == 0 and "to link in:" in _cg2_dry.stdout and "2026-11-30" in _cg2_dry.stdout
+      and _cg2_dry.returncode == 0 and "to link in:           1 dark (120 s, gain200, 2026-11-30)" in _cg2_dry.stdout
+      and "NOT linked by this command" in _cg2_dry.stdout and "1 flat (40 ms, gain200, 2026-11-20)" in _cg2_dry.stdout
+      and "night of 2026-11-29" in _cg2_dry.stdout
+      and not (os.path.isdir(os.path.join(_cg2_day, "calibration", "flats")) and os.listdir(os.path.join(_cg2_day, "calibration", "flats")))
+      and _cg2_key not in _cg2_rows[_cg2_flat]["linkedInto"]
       and "linked now, and wrong: 1 dark (120 s, gain200, 2026-10-24)" in _cg2_dry.stdout
       and "[dry-run] Nothing was linked or changed" in _cg2_dry.stdout and _cg2_dry_same
       and _cg2_go.returncode == 0 and "1 calibration frame(s) linked in; 1 wrong one(s) taken out of the record" in _cg2_go.stdout
@@ -12051,6 +12059,38 @@ check("CG --relink-calibration puts right a night that was imported with the wro
       and _cg2_again.returncode == 0 and "already has the calibration the rules choose" in _cg2_again.stdout
       and _cg2_none.returncode == 1 and "M 1 - Crab Nebula" in _cg2_none.stdout,
       f"{_cg2_linked0} | {_cg2_dry.stdout[-700:]} | {_cg2_go.stdout[-900:]} {_cg2_go.stderr[-300:]} | {_cg2_none.stdout[-200:]}{_cg2_none.stderr[-200:]}")
+
+# flats at another gain, and a closer set that was turned away (1.12.2)
+CG3 = teh.Env("CG3")
+cg_light(CG3, "M 1", "0001", 200, "20261023-220000", "348deg")
+cg_light(CG3, "M 1", "0002", 200, "20261023-220300", "348deg")
+cg_cal(CG3, "Dark", "120.0s", "20261024-080000", 200, "348deg")
+cg_cal(CG3, "Bias", "1.0ms", "20261024-080600", 200, "348deg")
+_cg3_flat0 = cg_cal(CG3, "Flat", "10.0ms", "20261024-081000", 0, "348deg")     # that morning's flats, shot at gain 0
+cg_cal(CG3, "Flat", "40.0ms", "20261009-090000", 200, "326deg")               # the lights' gain, another project's
+cg_light(CG3, "M 2", "0001", 200, "20261129-220000", "348deg")
+cg_cal(CG3, "Dark", "120.0s", "20261130-080000", 252, "348deg")               # shot for M 2's night, at another gain
+_cg3 = CG3.run("--no-ship", stdin="n\nn\nn\n")
+def _cg3_dir(target, kind):
+    days = [os.path.join(dp, d) for dp, dn, _f in os.walk(CG3.dest) for d in dn if d.endswith(" Day 1") and target in d]
+    p = os.path.join(days[0], "calibration", kind) if days else ""
+    return sorted(os.listdir(p)) if os.path.isdir(p) else None
+check("CG flats are chosen by date (with filter, focal length and camera angle), and a different gain does not "
+      "turn them away (Brett, 30 Nov 2026): the flats shot the morning after the night, at gain 0, are linked for "
+      "gain 200 lights in place of an older set at the lights' gain and another angle, with one plain note; darks "
+      "and bias still must match the gain",
+      lambda: _cg3.returncode == 0 and _cg3_dir("M 1", "flats") == [_cg3_flat0]
+      and "were shot at gain0 and these lights are gain200" in _cg3.stdout and "linked all the same" in _cg3.stdout
+      and len(_cg3_dir("M 1", "darks") or []) == 1 and "gain200" in _cg3_dir("M 1", "darks")[0],
+      f"{_cg3_dir('M 1', 'flats')} {_cg3_dir('M 1', 'darks')} {_cg3.stdout[-1200:]} {_cg3.stderr[-200:]}")
+check("CG a set shot within three days of the night that a check turned away, while what was chosen is further "
+      "off, is SAID, with the reason: M 2's night got last month's gain 200 darks, and the import names the "
+      "darks of the next morning it did not use and why (their gain); a set from the same day as the chosen one, "
+      "or weeks away, is not mentioned",
+      lambda: "passed over: 1 dark(s) shot on 2026-11-30 are closer to this night than the ones chosen (2026-10-24) "
+              "and were NOT used: gain gain252 != gain200." in _cg3.stdout
+      and _cg3.stdout.count("passed over:") == 1 and "gain200_20261024" in (_cg3_dir("M 2", "darks") or [""])[0],
+      f"{_cg3_dir('M 2', 'darks')} {_cg3.stdout[-1500:]}")
 
 print("\n── Chain CS: 'ready to process now', the one hand-set fact, set and undone (1.11.6) ──")
 # Brett, 29 Nov 2026: the To process tab showed one project while everything pulled that week sat folded away

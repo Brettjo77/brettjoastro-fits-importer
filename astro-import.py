@@ -56,7 +56,7 @@ from collections import defaultdict, deque
 from datetime import date, datetime, timedelta, timezone
 
 # One version for every platform (1.5.0: the Windows 11 edition joins the Mac).
-VERSION = "1.12.1"
+VERSION = "1.12.2"
 IS_WINDOWS = os.name == "nt"
 IS_MAC = sys.platform == "darwin"
 PLATFORM = "windows" if IS_WINDOWS else ("mac" if IS_MAC else "linux")
@@ -1406,6 +1406,7 @@ ROTATION_TOLERANCE = 5.0          # deg, wraparound-aware
 FLAT_WINDOW_DAYS = 30
 DARKBIAS_WINDOW_DAYS = 365
 FLAT_STALENESS_WARN_DAYS = 7
+PASSED_OVER_DAYS = 3              # a set shot this close to the night and NOT used is said (1.12.2)
 CAL_GATES_PROBATION = True        # flats FOCALLEN/rotation gates warn, don't reject
 NIGHT_PIVOT_HOURS = 12            # noon-to-noon observing night
 
@@ -3080,11 +3081,17 @@ def match_calibration_group(group_info, calibration, loose=False, explain=None,
             return True
         return abs((cal["capture_datetime"] - ref_dt).total_seconds()) <= window.total_seconds()
 
+    turned_away = {}                  # (type, day) -> {n, gate, detail, dt}: sets a gate rejected
+
     def note(cal, gate, detail, rejected):
         if explain is not None:
             explain.append({"file": cal["filename"], "type": cal["frame_type"],
                             "gate": gate, "detail": detail,
                             "result": "REJECT" if rejected else "pass"})
+        if rejected and cal.get("capture_datetime") is not None:
+            k = (cal["frame_type"], cal["capture_datetime"].strftime("%Y-%m-%d"))
+            rec = turned_away.setdefault(k, {"n": 0, "gate": gate, "detail": detail, "dt": cal["capture_datetime"]})
+            rec["n"] += 1
 
     biases, darks, flats = [], [], []
     prob_sets = {}
@@ -3101,9 +3108,14 @@ def match_calibration_group(group_info, calibration, loose=False, explain=None,
     for cal in calibration:
         t = cal["frame_type"]
         if cal["gain"] != group_info["gain"]:
-            note(cal, "gain", f"{cal['gain']} != {group_info['gain']}", True)
-            continue
-        note(cal, "gain", cal["gain"], False)
+            if t != "Flat":
+                note(cal, "gain", f"{cal['gain']} != {group_info['gain']}", True)
+                continue
+            # a flat is not turned away for its gain (Brett, 30 Nov 2026): it corrects dust and
+            # vignetting whatever gain it was shot at. The difference is said when it is chosen.
+            note(cal, "gain", f"{cal['gain']} (the lights are {group_info['gain']}: said, not refused)", False)
+        else:
+            note(cal, "gain", cal["gain"], False)
         if t == "Bias":
             if not in_window(cal, db_window):
                 note(cal, "window", f">{DARKBIAS_WINDOW_DAYS}d", True); continue
@@ -3170,6 +3182,48 @@ def match_calibration_group(group_info, calibration, loose=False, explain=None,
     biases = _closest_date_group(biases, ref_dt)
     darks = _closest_date_group(darks, ref_dt)
     flats = _closest_date_group(flats, ref_dt)
+    flats_gain_differs = None
+    if flats:
+        # within the chosen day: the lights' own gain when that day has it, else ONE gain's frames
+        same = [f for f in flats if f["gain"] == group_info["gain"]]
+        if same:
+            flats = same
+        else:
+            tally = {}
+            for f in flats:
+                tally[f["gain"]] = tally.get(f["gain"], 0) + 1
+            other = max(tally, key=tally.get)
+            flats = [f for f in flats if f["gain"] == other]
+            flats_gain_differs = other
+            day = flats[0]["capture_datetime"].strftime("%Y-%m-%d") if flats[0].get("capture_datetime") else "no date"
+            warnings.append(f"flats: the {len(flats)} flat(s) chosen ({day}) were shot at {other} and these lights "
+                            f"are {group_info['gain'] or 'an unknown gain'}. They are linked all the same (a flat "
+                            f"corrects dust and vignetting at any gain); your stacker will calibrate them with this "
+                            f"night's {group_info['gain']} bias.")
+
+    # A set shot within a few days of the night that a gate turned away, while what was chosen is
+    # further off (or nothing was): said, never silent (1.12.2; Brett's M 1 came home with October's
+    # darks while that morning's sat on the card).
+    if ref_dt is not None:
+        for kind, chosen in (("Bias", biases), ("Dark", darks), ("Flat", flats)):
+            c_dts = [c["capture_datetime"] for c in chosen if c.get("capture_datetime")]
+            c_day = c_dts[0].strftime("%Y-%m-%d") if c_dts else None
+            c_dist = min(abs((d - ref_dt).total_seconds()) for d in c_dts) if c_dts else None
+            near = None
+            for (t, day), rec in turned_away.items():
+                if t != kind or day == c_day:
+                    continue
+                dist = abs((rec["dt"] - ref_dt).total_seconds())
+                if dist > PASSED_OVER_DAYS * 86400 or (c_dist is not None and dist >= c_dist):
+                    continue
+                if near is None or dist < near[0]:
+                    near = (dist, day, rec)
+            if near:
+                _d, day, rec = near
+                word = {"Bias": "bias frame(s)", "Dark": "dark(s)", "Flat": "flat(s)"}[kind]
+                warnings.append(f"passed over: {rec['n']} {word} shot on {day} are closer to this night than "
+                                + (f"the ones chosen ({c_day})" if c_day else "anything chosen (none fit)")
+                                + f" and were NOT used: {rec['gate']} {rec['detail']}.")
 
     # Flat age transparency + questionable-set assessment (feeds the ask-gate)
     flats_age = None
@@ -3199,7 +3253,8 @@ def match_calibration_group(group_info, calibration, loose=False, explain=None,
                         f"without flats; shoot flats and re-run to link them in")
 
     return {"biases": biases, "darks": darks, "flats": flats, "warnings": warnings,
-            "flatsQuestionable": flats_questionable, "flatsAge": flats_age}
+            "flatsQuestionable": flats_questionable, "flatsAge": flats_age,
+            "flatsGainDiffers": flats_gain_differs}
 
 # ── Panel pre-consent (Brett, 2026-08-09) ───────────────────────────────────
 # The panel's scan card shows which calibration SET pairs with which target and
@@ -10216,7 +10271,7 @@ def relink_plan(state, target):
         groups = defaultdict(list)
         for m in metas:
             groups[((m.get("filter") or "").lower(), round(m.get("exposure_seconds") or 0, 1))].append(m)
-        want, gains, chosen = {}, {}, []
+        want, gains, chosen, maybe, notes = {}, {}, [], {}, []
         for (g_filter, g_exp), members in groups.items():
             g_gain, g_counts, g_meta = session_gain(members)
             for g, n in g_counts.items():
@@ -10229,18 +10284,25 @@ def relink_plan(state, target):
                      "focal_length": focal, "earliest_dt": min(dts) if dts else None,
                      "latest_dt": max(dts) if dts else None}
             matched = match_calibration_group(ginfo, cands, quiet=True)
+            notes += [w for w in matched["warnings"] if not w.startswith("probation:")]
             for kind in ("biases", "darks", "flats"):
                 for c in matched[kind]:
-                    want[c["relpath"]] = c
+                    if kind == "flats" and matched.get("flatsQuestionable"):
+                        maybe[c["relpath"]] = dict(c)      # an import ASKS about these: never linked from here
+                    else:
+                        want[c["relpath"]] = c
         linked = {}
         for ckey, c in linked_all.items():
             if isinstance(c, dict) and key in (c.get("linkedInto") or []):
                 p = parse_calibration_filename(c.get("filename") or "") or {"frame_type": c.get("frameType"), "filename": c.get("filename")}
                 p.update(relpath=ckey, filename=c.get("filename"), frame_type=c.get("frameType") or p.get("frame_type"))
                 linked[ckey] = p
+        nights = sorted({observing_night(m["capture_datetime"]) for m in metas if m.get("capture_datetime")})
         days.append({"dest": dest, "key": key, "lights": len(metas), "gains": gains, "gain": chosen,
                      "want": want, "add": [want[k] for k in sorted(want) if k not in linked],
-                     "drop": [linked[k] for k in sorted(linked) if k not in want], "unreadable": unreadable})
+                     "drop": [linked[k] for k in sorted(linked) if k not in want and k not in maybe],
+                     "maybe": [maybe[k] for k in sorted(maybe) if k not in linked],
+                     "notes": notes, "nights": nights, "unreadable": unreadable})
     return days, sorted(n for n in known if n)
 
 def run_relink_calibration(state, target, apply=False):
@@ -10263,7 +10325,9 @@ def run_relink_calibration(state, target, apply=False):
     any_change = False
     for d in days:
         log("")
-        log(f"{os.path.basename(d['dest'])}: {d['lights']} light(s), {_gain_words(d['gains'])}"
+        log(f"{os.path.basename(d['dest'])}: {d['lights']} light(s), "
+            + (f"night of {d['nights'][0]}, " if len(d["nights"]) == 1 else
+               (f"nights {d['nights'][0]} to {d['nights'][-1]}, " if d["nights"] else "")) + f"{_gain_words(d['gains'])}"
             + (f"; {d['unreadable']} with a name that cannot be read" if d["unreadable"] else ""))
         if len(d["gains"]) > 1:
             log(f"  matched for {', '.join(sorted(set(d['gain'])))}, the gain of most frames; the others get none here")
@@ -10272,6 +10336,11 @@ def run_relink_calibration(state, target, apply=False):
             log(f"  to link in:           {_cal_set_words(d['add'])}")
         if d["drop"]:
             log(f"  linked now, and wrong: {_cal_set_words([c for c in d['drop'] if c.get('capture_datetime') or c.get('exposure_seconds') is not None]) or str(len(d['drop'])) + ' frame(s)'}")
+        if d["maybe"]:
+            log(f"  NOT linked by this command (an import asks about flats like these first: another camera "
+                f"angle, or more than {FLAT_STALENESS_WARN_DAYS} days from the night): {_cal_set_words(d['maybe'])}")
+        for w in d["notes"]:
+            log(f"  note: {w}")
         if not d["add"] and not d["drop"]:
             log("  nothing to change")
         any_change = any_change or bool(d["add"] or d["drop"])
