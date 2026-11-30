@@ -11336,6 +11336,627 @@ check("RV the rebuild's source: it stamps nothing in the ledger (no archiveVerif
       and _rv_fn.count("open(") == 1 and 'open(slog, "a"' in _rv_fn and "_archive_ship_lock(mount, op=\"rebuild\")" in _rv_fn,
       "source guard")
 
+print("\n── Chain PM1: the P: drive move, stage 1: four faults found in review, and the state folder's note (1.12.0) ──")
+# 30 Nov 2026: the PC's workbench is moving off the system drive onto P:. Three reviews of the plan found four
+# faults that only show once a frame's folder is no longer under the home folder, or the settings file is damaged.
+PM1 = teh.Env("PM1", asiair=False, seestar=True)
+PM1.env.update(D7_MAC)
+os.makedirs(os.path.join(PM1.archive, "S30P"))
+for st in ("20260910-224402", "20260910-225402"):
+    PM1.add_seestar_sub("M 27", st)
+PM1.run("--no-ship")
+_pm1_rows = sorted(PM1.ledger()["files"].values(), key=lambda e: e["filename"])
+_pm1_gone = os.path.join(_pm1_rows[0]["dest"], _pm1_rows[0]["filename"])
+_pm1_home = PM1.env["HOME"]
+os.remove(_pm1_gone)                                   # (the test's own fixture: a frame gone from the workbench)
+_pm1_ship = PM1.run("--ship")
+_pm1_note = os.path.join(PM1.state, "DO NOT DELETE - the importer's records.txt")
+_pm1_note_text = open(_pm1_note, encoding="utf-8").read() if os.path.isfile(_pm1_note) else ""
+with open(_pm1_note, "a", encoding="utf-8") as f:
+    f.write("Brett's own line\n")
+PM1.run("--ship")
+check("PM1 a frame missing from an import folder that is NOT under the home folder (the PC's P: drive) is said by "
+      "the ship ('missing on this computer'), not passed over without a word; the other frame still ships",
+      lambda: not os.path.normcase(_pm1_rows[0]["dest"]).startswith(os.path.normcase(_pm1_home))
+      and "missing on this computer" in _pm1_ship.stdout + _pm1_ship.stderr and "Shipped 1 file(s)" in _pm1_ship.stdout,
+      f"{_pm1_rows[0]['dest']} home={_pm1_home} {_pm1_ship.stdout[-500:]!r} {_pm1_ship.stderr[-300:]!r}")
+check("PM1 the state folder carries one plain note saying what it is and that it must not be deleted (the ledger "
+      "and the settings stay on the system drive on purpose); it is made once and never rewritten",
+      lambda: "DO NOT DELETE, MOVE OR RENAME THIS FOLDER" in _pm1_note_text and "ledger.json" in _pm1_note_text
+      and PM1.state in _pm1_note_text and open(_pm1_note, encoding="utf-8").read().endswith("Brett's own line\n"),
+      _pm1_note_text[:300])
+_pm1_aside = probe(PM1.env,
+    "a = os.path.join(m.TEST_ROOT, 'old-disk', 'M 27', 'Day 1'); os.makedirs(a)\n"
+    "f1 = os.path.join(a, 'one.fit'); open(f1, 'wb').write(b'x' * 10)\n"
+    "f2 = os.path.join(a, 'two.fit'); open(f2, 'wb').write(b'y' * 10)\n"
+    "root = os.path.join(m.TEST_ROOT, 'new-disk'); os.makedirs(root)\n"
+    "r1 = m.sf_set_aside(f1, root)\n"                       # not under the root at all
+    "real = m.os.path.relpath\n"
+    "def other_drive(p, start=None):\n"
+    "    raise ValueError('path is on drive C:, start on drive P:')\n"
+    "m.os.path.relpath = other_drive\n"
+    "try:\n"
+    "    r2 = m.sf_set_aside(f2, root); err = None\n"
+    "except Exception as e:\n"
+    "    r2, err = None, repr(e)\n"
+    "m.os.path.relpath = real\n"
+    "inside = os.path.join(root, 'M 27', 'x.fit'); os.makedirs(os.path.dirname(inside)); open(inside, 'wb').write(b'z')\n"
+    "r3 = m.sf_set_aside(inside, root)\n"
+    "rel = lambda q: os.path.relpath(q, m.TEST_ROOT).replace(os.sep, '/') if q else None\n"
+    "print(json.dumps({'r1': rel(r1), 'r2': rel(r2), 'r3': rel(r3), 'err': err, 'left': sorted(os.listdir(a)), 'newdisk': sorted(os.listdir(root))}))\n")
+check("PM1 setting a mismatched copy aside never fails because the copy is on another drive from the destination "
+      "(Windows raises there; a row from before the move): it is set aside beside itself, on its own disk, and a "
+      "copy inside the destination goes to the destination's own quarantine as before",
+      lambda: _pm1_aside["err"] is None
+      and _pm1_aside["r1"] == "old-disk/M 27/Day 1/_Quarantine/starfront-mismatch/one.fit"
+      and _pm1_aside["r2"] == "old-disk/M 27/Day 1/_Quarantine/starfront-mismatch/two.fit"
+      and _pm1_aside["r3"] == "new-disk/_Quarantine/starfront-mismatch/M 27/x.fit"
+      and _pm1_aside["left"] == ["_Quarantine"], json.dumps(_pm1_aside))
+# a JPEG preview whose sibling row points at the old disk
+PMJ = teh.Env("PMJ", asiair=False, seestar=True)
+PMJ.env["SEESTAR_IMPORT_SUB_JPEGS"] = "1"
+def pmj_add(stamp, jpg, target="M 33"):
+    base = f"Light_{target}_30.0s_IRCUT_{stamp}"
+    fp = os.path.join(PMJ.myworks, f"{target}_sub", base + ".fit")
+    if not os.path.exists(fp):
+        teh.make_seestar_fits(fp, creator="Seestar S50 Pro", exptime=30.0, dateobs=teh.stamp_to_dateobs(stamp), uniq=f"pmj-{stamp}")
+    if jpg:
+        with open(os.path.join(PMJ.myworks, f"{target}_sub", base + ".jpg"), "wb") as f:
+            f.write(b"\xff\xd8\xff\xe0" + stamp.encode() + b"j" * 400)
+    return base
+_pmj_b = pmj_add("20260905-013205", jpg=False)
+PMJ.run(stdin="n\ny\n", extra_env={"ASTRO_STDIN_PROMPTS": "1"})
+_pmj_led = PMJ.ledger()
+_pmj_old = os.path.join(PMJ.root, "old-disk", "Seestar S50 Pro", "M 33 - Triangulum Galaxy", "M 33_sub Day 1")
+for _e in _pmj_led["files"].values():
+    _e["dest"] = _pmj_old                               # the row as it stood before the workbench moved
+with open(os.path.join(PMJ.state, "ledger.json"), "w") as f:
+    json.dump(_pmj_led, f)
+pmj_add("20260905-013205", jpg=True)
+_pmj_r = PMJ.run(stdin="n\ny\n", extra_env={"ASTRO_STDIN_PROMPTS": "1"})
+_pmj_new = os.path.join(PMJ.sdest50p, "M 33 - Triangulum Galaxy", "M 33_sub Day 1")
+_pmj_row = [e for e in PMJ.ledger()["files"].values() if e.get("sourceType") == "sub-jpg"]
+_pmj_rf = probe(PMJ.env,
+    "r = '/disk/P/Seestar S50 Pro'\n"
+    "print(json.dumps([m.rider_folder('/x/Seestar S50 Pro/M 33/M 33_sub Day 1', r), m.rider_folder('C:\\\\Users\\\\b/Documents/Astro/Seestar S50 Pro\\\\M 33\\\\Day 2', r),\n"
+    "                  m.rider_folder('/elsewhere/M 33/Day 3', r), m.rider_folder('/a/../../etc/passwd', r)]))\n")
+check("PM1 a JPEG preview whose sibling FIT's row points at the old disk lands under the destination as it is set "
+      "now, in the same folder under it, and the old disk's folder is not brought back; the ledger records where "
+      "it really went (mixed separators in an old row are read; nothing climbs out of the destination)",
+      lambda: os.path.isfile(os.path.join(_pmj_new, _pmj_b + ".jpg")) and not os.path.exists(os.path.join(PMJ.root, "old-disk"))
+      and len(_pmj_row) == 1 and _pmj_row[0]["dest"] == _pmj_new
+      and _pmj_rf[0] == os.path.join("/disk/P/Seestar S50 Pro", "M 33", "M 33_sub Day 1")
+      and _pmj_rf[1] == os.path.join("/disk/P/Seestar S50 Pro", "M 33", "Day 2")
+      and _pmj_rf[2] == os.path.join("/disk/P/Seestar S50 Pro", "M 33", "Day 3")
+      and _pmj_rf[3].startswith("/disk/P/Seestar S50 Pro") and ".." not in _pmj_rf[3],
+      _pmj_r.stdout[-600:] + _pmj_r.stderr[-300:] + json.dumps([_pmj_row, _pmj_rf]))
+# a settings file that is there and does not read
+PMC = teh.Env("PMC", asiair=False, seestar=True)
+PMC.env.update(D7_MAC)
+os.makedirs(os.path.join(PMC.archive, "S30P"))
+PMC.add_seestar_sub("M 27", "20260910-224402")
+_pmc_cfg = os.path.join(PMC.root, "config.json")
+PMC.env["ASIAIR_CONFIG"] = _pmc_cfg
+with open(_pmc_cfg, "w", encoding="utf-8") as f:
+    f.write('{"SEESTAR_DEST_S30": "P:\\Astro\\Import\\Seestar S30 Pro"}')       # one backslash each: not JSON
+_PMC_STRICT = {"ASTRO_CONFIG_STRICT": "1"}
+_pmc_imp = PMC.run("--no-ship", extra_env=_PMC_STRICT)
+_pmc_rows_refused = len((PMC.ledger() if os.path.exists(os.path.join(PMC.state, "ledger.json")) else {"files": {}})["files"])
+_pmc_sp = probe({**PMC.env, **_PMC_STRICT}, "print(json.dumps({'p': m.setup_problems(), 'broken': m.CONFIG_BROKEN}))\n")
+_pmc_mac = probe(PMC.env, "print(json.dumps({'p': m.setup_problems(), 'refusal': m.config_refusal(), 'broken': bool(m.CONFIG_BROKEN), 'warn': m.CONFIG_WARNINGS}))\n")
+with open(_pmc_cfg, "w", encoding="utf-8") as f:
+    f.write('["not", "settings"]')
+_pmc_list = probe({**PMC.env, **_PMC_STRICT}, "print(json.dumps(m.setup_problems()))\n")
+os.remove(_pmc_cfg)
+_pmc_none = probe({**PMC.env, **_PMC_STRICT}, "print(json.dumps([m.setup_problems(), m.CONFIG_BROKEN]))\n")
+with open(_pmc_cfg, "w", encoding="utf-8") as f:
+    json.dump({"//note": "fine"}, f)
+_pmc_ok = PMC.run("--no-ship", extra_env=_PMC_STRICT)
+with open(_pmc_cfg, "w", encoding="utf-8") as f:
+    f.write("{broken")
+_pmc_ship = PMC.run("--ship", extra_env=_PMC_STRICT)
+_pmc_unshipped = [e for e in PMC.ledger()["files"].values() if not e.get("archiveLocation")]
+check("PM1 a config.json that is THERE and does not read (one backslash in a hand-typed Windows path) no longer "
+      "becomes 'no settings' in silence: on the PC (strict) nothing is imported ('Nothing imported… could not be "
+      "read… two backslashes'), nothing is filed, and the set-up problems say so for the panel; a JSON list is "
+      "refused the same way; no file at all is fine; a good file imports. On the Mac (not strict) it is a warning "
+      "only, as its defaults are its real folders",
+      lambda: _pmc_imp.returncode == 2 and "Nothing imported." in _pmc_imp.stderr and "could not be read" in _pmc_imp.stderr
+      and "two backslashes" in _pmc_imp.stderr and _pmc_rows_refused == 0
+      and len(_pmc_sp["p"]) == 1 and "not valid JSON" in _pmc_sp["broken"]
+      and _pmc_mac["p"] == [] and _pmc_mac["refusal"] is None and _pmc_mac["broken"] is True
+      and any("could not be read" in w for w in _pmc_mac["warn"])
+      and len(_pmc_list) == 1 and "not a set of settings" in _pmc_list[0]
+      and _pmc_none == [[], None]
+      and _pmc_ok.returncode == 0 and len(PMC.ledger()["files"]) == 1
+      and "Nothing shipped." in _pmc_ship.stdout + _pmc_ship.stderr and len(_pmc_unshipped) == 1,
+      f"{_pmc_imp.returncode} {_pmc_imp.stderr[-400:]!r} {_pmc_sp} {_pmc_mac} {_pmc_list} {_pmc_none} {_pmc_ok.returncode} {(_pmc_ship.stdout + _pmc_ship.stderr)[-300:]!r}")
+_pmc_pull_env = {**SFM.env, "ASIAIR_CONFIG": os.path.join(SFM.root, "config.json"), **_PMC_STRICT, **_SFM_NIGHT}
+with open(_pmc_pull_env["ASIAIR_CONFIG"], "w", encoding="utf-8") as f:
+    f.write("{broken")
+_pmc_keep, SFM.env = SFM.env, _pmc_pull_env
+_pmc_pull = SFM.run("--starfront-pull", "M 31", "--dry-run")
+SFM.env = _pmc_keep
+os.remove(_pmc_pull_env["ASIAIR_CONFIG"])
+check("PM1 a Starfront pull is refused the same way while the settings file cannot be read (it would land on the "
+      "system drive)",
+      lambda: _pmc_pull.returncode == 1 and "Pull refused: the settings file" in _pmc_pull.stderr
+      and "could not be read" in _pmc_pull.stderr, _pmc_pull.stderr[-400:])
+
+print("\n── Chain PM2: the guards that keep astro data where it belongs (1.12.0) ──")
+PM2 = teh.Env("PM2", asiair=False, seestar=True)
+PM2.add_seestar_sub("M 27", "20260910-224402")
+_pm2_dest = os.path.dirname(PM2.sdest50p)                 # <root>/dest: every destination is under it
+_PM2_SYS = {"ASTRO_TEST_SYSTEM_ROOT": _pm2_dest}          # ...and here it stands in for the system drive
+def pm2_n():
+    f = os.path.join(PM2.state, "ledger.json")
+    return len(json.load(open(f))["files"]) if os.path.exists(f) else 0
+_pm2_a = probe({**PM2.env, **_PM2_SYS}, "print(json.dumps({'p': m.setup_problems(), 'w': m.setup_warnings(), 'n': len(m.system_drive_roots()), 'rule': m.ASTRO_OFF_SYSTEM_DRIVE}))\n")
+_pm2_b = PM2.run("--no-ship", "--dry-run", extra_env={**_PM2_SYS, "ASTRO_OFF_SYSTEM_DRIVE": "1"})
+_pm2_c = PM2.run("--no-ship", extra_env={**_PM2_SYS, "ASTRO_OFF_SYSTEM_DRIVE": "1"})
+_pm2_c_n = pm2_n()
+_pm2_d = probe({**PM2.env, **_PM2_SYS, "ASTRO_OFF_SYSTEM_DRIVE": "0"}, "print(json.dumps({'p': m.setup_problems(), 'w': m.setup_warnings()}))\n")
+_pm2_e = probe({**PM2.env, "ASTRO_TEST_SYSTEM_ROOT": os.path.join(PM2.root, "sys"), "ASTRO_OFF_SYSTEM_DRIVE": "1",
+                "ASTRO_PROCESSING_DIR": os.path.join(PM2.root, "sys", "Processing")},
+               "print(json.dumps({'p': m.setup_problems(), 'roots': [k for k, _w, _f in m.system_drive_roots()]}))\n")
+_pm2_f = probe(PM2.env, "print(json.dumps({'p': m.setup_problems(), 'w': m.setup_warnings(), 'mac': m.on_system_drive(m.DEST_DIR)}))\n")
+check("PM2 the system-drive rule. Not chosen yet (a PC before its move): destinations on the system drive are a "
+      "note, and imports run. ASTRO_OFF_SYSTEM_DRIVE true: an import is REFUSED before anything is copied, naming "
+      "the folders, as a dry run and for real; false: allowed, without a word. The processing folder counts too. "
+      "With no destination there, nothing is said",
+      lambda: _pm2_a["p"] == [] and len(_pm2_a["w"]) == 1 and "on the system drive" in _pm2_a["w"][0] and _pm2_a["n"] == 7 and _pm2_a["rule"] is None
+      and _pm2_b.returncode == 2 and "Nothing imported. Astro data is set to stay off the system drive" in _pm2_b.stderr
+      and _pm2_c.returncode == 2 and "the Seestar S30 Pro's frames" in _pm2_c.stderr and _pm2_c_n == 0
+      and _pm2_d == {"p": [], "w": []}
+      and len(_pm2_e["p"]) == 1 and "the processing folder" in _pm2_e["p"][0] and _pm2_e["roots"] == ["ASTRO_PROCESSING_DIR"]
+      and _pm2_f == {"p": [], "w": [], "mac": False},
+      json.dumps([_pm2_a, _pm2_b.returncode, _pm2_b.stderr[-300:], _pm2_c.stderr[-300:], _pm2_c_n, _pm2_d, _pm2_e, _pm2_f]))
+_pm2_pull_keep, SFM.env = SFM.env, {**SFM.env, "ASTRO_TEST_SYSTEM_ROOT": SFM.root, "ASTRO_OFF_SYSTEM_DRIVE": "1", **_SFM_NIGHT}
+_pm2_pull = SFM.run("--starfront-pull", "M 31", "--dry-run")
+SFM.env = _pm2_pull_keep
+check("PM2 a Starfront pull is refused by the same rule while its landing folder is on the system drive",
+      lambda: _pm2_pull.returncode == 1 and "Pull refused: astro data is set to stay off the system drive" in _pm2_pull.stderr
+      and "Nothing is imported or pulled until config.json points them elsewhere" in _pm2_pull.stderr, _pm2_pull.stderr[:400])
+# the marker in the import root
+_pm2_m = probe(PM2.env,
+    f"root = {_pm2_dest!r}\n"
+    "a = m.write_import_marker(root); b = m.write_import_marker(root)\n"
+    "text = open(m.import_marker_path(root), encoding='utf-8').read()\n"
+    "print(json.dumps({'a': a, 'b': b, 'read': m.read_import_marker(root), 'text': text, 'state': m.STATE_DIR}))\n")
+_PM2_ROOT = {"ASTRO_IMPORT_ROOT": _pm2_dest, "ASTRO_IMPORT_ROOT_ID": _pm2_m["a"]}
+_pm2_ok = probe({**PM2.env, **_PM2_ROOT}, "print(json.dumps(m.setup_problems()))\n")
+_pm2_wrong = probe({**PM2.env, **_PM2_ROOT, "ASTRO_IMPORT_ROOT_ID": "deadbeefdeadbeef"}, "print(json.dumps(m.setup_problems()))\n")
+_pm2_marker = os.path.join(_pm2_dest, "BrettjoAstro import folder - do not delete.txt")
+os.rename(_pm2_marker, _pm2_marker + ".aside")
+_pm2_lost = PM2.run("--no-ship", extra_env=_PM2_ROOT)
+_pm2_lost_n = pm2_n()
+os.rename(_pm2_marker + ".aside", _pm2_marker)
+_pm2_gone = probe({**PM2.env, "ASTRO_IMPORT_ROOT": os.path.join(PM2.root, "unplugged", "Import"), "ASTRO_IMPORT_ROOT_ID": _pm2_m["a"]},
+                  "print(json.dumps(m.setup_problems()))\n")
+check("PM2 the import folder carries a marker note with an id (and says where the ledger lives); it is made once and "
+      "kept. Once the settings name that folder and id, an import is refused when the marker is gone, when it "
+      "carries another id (another disk took the letter), or when the folder is not there (the drive unplugged): "
+      "frames never land on the wrong disk",
+      lambda: _pm2_m["a"] == _pm2_m["b"] == _pm2_m["read"] and len(_pm2_m["a"]) == 32
+      and "THIS IS WHERE NEW FRAMES LAND" in _pm2_m["text"] and _pm2_m["state"] in _pm2_m["text"] and f"id: {_pm2_m['a']}" in _pm2_m["text"]
+      and _pm2_ok == []
+      and len(_pm2_wrong) == 1 and "not the one the importer was set up on" in _pm2_wrong[0]
+      and _pm2_lost.returncode == 2 and "has lost its marker note" in _pm2_lost.stderr and _pm2_lost_n == 0
+      and len(_pm2_gone) == 1 and "is not there (is the drive connected?)" in _pm2_gone[0],
+      json.dumps([_pm2_m, _pm2_ok, _pm2_wrong, _pm2_lost.stderr[-300:], _pm2_gone]))
+# room on the disk, asked before the first byte
+_pm2_small = PM2.run("--no-ship", extra_env={"ASTRO_TEST_LOCAL_FREE": str(1024 ** 3)})
+_pm2_small_n, _pm2_cam = pm2_n(), count_fits(os.path.join(PM2.myworks, "M 27_sub"))
+_pm2_small_dry = PM2.run("--no-ship", "--dry-run", extra_env={"ASTRO_TEST_LOCAL_FREE": str(1024 ** 3)})
+_pm2_room = PM2.run("--no-ship", extra_env={"ASTRO_TEST_LOCAL_FREE": str(6 * 1024 ** 3)})
+_pm2_bytes = probe(PM2.env, "print(json.dumps([m.scan_new_bytes({'targets': [{'new': [{'size': 5}, {'size': 7}], 'new_stacks': [{'size': 100}], 'skipped': False},"
+                            " {'new': [{'size': 1000}], 'skipped': True}], 'calibration': [{'size': 11}]}), m.scan_new_bytes({}), m.scan_new_bytes(None)]))\n")
+check("PM2 an import asks first whether there is room where the frames land (what it would copy, and 5 GB to "
+      "spare): with 1 GB free it is refused before the first byte ('Make room first… the camera is untouched'), "
+      "nothing is imported and the frame is still on the camera; a dry run says the same as a warning and goes "
+      "on; with 6 GB free it imports",
+      lambda: _pm2_small.returncode == 2 and "Nothing imported. This computer has" in _pm2_small.stderr
+      and "Make room first" in _pm2_small.stderr and _pm2_small_n == 0 and _pm2_cam == 1
+      and _pm2_small_dry.returncode == 0 and "Make room first" in _pm2_small_dry.stdout + _pm2_small_dry.stderr
+      and _pm2_room.returncode == 0 and pm2_n() == 1 and _pm2_bytes == [123, 0, 0],
+      f"{_pm2_small.returncode} {_pm2_small.stderr[-300:]!r} {_pm2_small_n} {_pm2_cam} {_pm2_small_dry.returncode} {_pm2_room.returncode} {_pm2_bytes}")
+# the settings changed under a running importer
+_pm2_cfgp = os.path.join(PM2.root, "config.json")
+with open(_pm2_cfgp, "w", encoding="utf-8") as f:
+    json.dump({"//note": "before"}, f)
+_pm2_chg = probe({**PM2.env, "ASIAIR_CONFIG": _pm2_cfgp},
+    "a = [m.config_changed(), m.setup_problems()]\n"
+    "open(m._CONFIG_PATH, 'w', encoding='utf-8').write(json.dumps({'//note': 'after', 'SEESTAR_DEST_S30': m.SEESTAR_DEST_S30}))\n"
+    "b = [m.config_changed(), m.setup_problems()]\n"
+    "open(m._CONFIG_PATH, 'w', encoding='utf-8').write(json.dumps({'//note': 'before'}))\n"
+    "print(json.dumps({'a': a, 'b': b, 'back': m.config_changed()}))\n")
+os.remove(_pm2_cfgp)
+check("PM2 a panel or watcher that was started before config.json was changed still has the old folders in mind: "
+      "it says so and imports nothing until it is restarted (a fresh process never sees this; the same bytes "
+      "put back are not a change)",
+      lambda: _pm2_chg["a"] == [False, []] and _pm2_chg["b"][0] is True
+      and "has changed since the importer started" in _pm2_chg["b"][1][0] and _pm2_chg["back"] is False,
+      json.dumps(_pm2_chg))
+
+print("\n── Chain PM3: moving the workbench to another disk (1.12.0) ──")
+PM3 = teh.Env("PM3", asiair=True, seestar=True)
+for _seq in ("0001", "0002"):
+    PM3.add_light("Plan", "M 81", _seq, dt=f"20260721-01{_seq[-2:]}00")
+PM3.add_cal("Bias", "1.0ms", "20260719-090000")
+PM3.add_cal("Dark", "300.0s", "20260719-091000")
+PM3.add_cal("Flat", "20.0ms", "20260720-090000", filt="LUltimate")
+PM3.add_seestar_sub("M 27", "20260910-224402")
+_pm3_imp = PM3.run("--no-ship", stdin="n\nn\nn\n")
+_pm3_old = os.path.join(PM3.root, "dest")
+_pm3_sf_old = os.path.join(_pm3_old, "Seestar S50 Pro (Starfront)")
+_pm3_m27 = os.path.join(PM3.sdest30, "M 27 - Dumbbell Nebula")
+def _pm3_put(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+_pm3_put(os.path.join(_pm3_m27, "masterLight M 27.xisf"), "a master the ledger has never heard of")
+_pm3_put(os.path.join(_pm3_sf_old, "darklibrary", "dark_10s.fit"), "a dark from the telescope")
+os.makedirs(os.path.join(_pm3_m27, "an empty folder"))
+_PM3_KEYS = {"ASIAIR_DEST": PM3.dest, "ASIAIR_CAL_LIBRARY": PM3.lib, "SEESTAR_DEST_S30": PM3.sdest30,
+             "SEESTAR_DEST_S30_ORIG": PM3.sdest30o, "SEESTAR_DEST_S50": PM3.sdest50, "SEESTAR_DEST_S50PRO": PM3.sdest50p,
+             "SEESTAR_DEST_S50PRO_STARFRONT": _pm3_sf_old, "ASIAIR_MIRROR": PM3.mirror, "ASIAIR_RECEIPTS": PM3.receipts,
+             "ASIAIR_EQUIPMENT": os.path.join(PM3.root, "equipment.json")}
+_pm3_cfg = os.path.join(PM3.root, "config.json")
+with open(_pm3_cfg, "w", encoding="utf-8") as f:
+    json.dump({"//note": "Brett's own note", "SEESTAR_IMPORT_SUB_JPEGS": False, "ASTRO_DRIVE_EXCLUDE": "D:", **_PM3_KEYS}, f)
+_pm3_env_keep, PM3.env = PM3.env, {**{k: v for k, v in PM3.env.items() if k not in _PM3_KEYS}, "ASIAIR_CONFIG": _pm3_cfg}
+_pm3_new = os.path.join(PM3.root, "P", "Astro", "Import")
+_pm3_hold = os.path.join(PM3.root, "_hold")
+def _pm3_tree(top):
+    out = {}
+    for dp, _dn, fns in os.walk(top):
+        for fn in fns:
+            full = os.path.join(dp, fn)
+            with open(full, "rb") as f:
+                out[os.path.relpath(full, top)] = (f.read(), os.stat(full).st_mtime_ns)
+    return out
+_pm3_before = _pm3_tree(_pm3_old)
+_pm3_led0 = PM3.ledger()
+_pm3_cfg0 = open(_pm3_cfg, encoding="utf-8").read()
+
+_pm3_pure = probe(PM3.env,
+    "pairs = [('C:\\\\Users\\\\brett\\\\Documents\\\\Astro\\\\Seestar S50 Pro', 'P:\\\\Astro\\\\Import\\\\Seestar S50 Pro'),"
+    "         ('C:\\\\Users\\\\brett\\\\Documents\\\\Astro\\\\Seestar S50 Pro (Starfront)', 'P:\\\\Astro\\\\Import\\\\Seestar S50 Pro (Starfront)')]\n"
+    "print(json.dumps([m.mv_rewrite('C:\\\\Users\\\\brett/Documents/Astro/Seestar S50 Pro\\\\M 1\\\\M 1_sub Day 2', pairs, winlike=True),"
+    " m.mv_rewrite('c:/users/BRETT/documents/astro/seestar s50 pro (starfront)/M 31', pairs, winlike=True),"
+    " m.mv_rewrite('C:\\\\Users\\\\brett\\\\Documents\\\\Astro\\\\Seestar S50 Pro', pairs, winlike=True),"
+    " m.mv_rewrite('C:\\\\Users\\\\brett\\\\Documents\\\\Astro\\\\Seestar S50 Professional\\\\x', pairs, winlike=True),"
+    " m.mv_rewrite('E:\\\\Astro Image Data\\\\S50P', pairs, winlike=True),"
+    " m.mv_rewrite('/a/b/c/d', [('/a/b', '/x')], winlike=False), m.mv_rewrite('/a/bb/c', [('/a/b', '/x')], winlike=False)]))\n")
+check("PM3 a ledger folder is respelled from its old root to its new one the way Windows writes it: mixed "
+      "separators and another case are read, the longer of two roots that start alike wins, a folder that only "
+      "starts with a root's name is not under it, and a path under no old root is left alone",
+      lambda: _pm3_pure == ["P:\\Astro\\Import\\Seestar S50 Pro\\M 1\\M 1_sub Day 2",
+                            "P:\\Astro\\Import\\Seestar S50 Pro (Starfront)\\M 31",
+                            "P:\\Astro\\Import\\Seestar S50 Pro", None, None, "/x/c/d", None], json.dumps(_pm3_pure))
+
+_pm3_r1 = PM3.run("--move-workbench", _pm3_new, extra_env={"ASIAIR_DEST": PM3.dest})
+_pm3_r2 = PM3.run("--move-workbench", os.path.join(PM3.sdest30, "inside"))
+_pm3_r3 = PM3.run("--move-workbench", "P/Astro/Import")
+_pm3_r4 = PM3.run("--move-workbench", _pm3_new, extra_env={"ASTRO_TEST_SYSTEM_ROOT": os.path.join(PM3.root, "P")})
+_pm3_r5 = PM3.run("--move-workbench-hold", "--holding", _pm3_hold)
+check("PM3 the move refuses, changing nothing: a folder setting held in the environment (config.json would not "
+      "win), a new folder inside one being moved, a path that is not whole, a new folder on the system drive; and "
+      "the holding step refuses before any move",
+      lambda: all(r.returncode == 1 for r in (_pm3_r1, _pm3_r2, _pm3_r3, _pm3_r4, _pm3_r5))
+      and "set in the environment" in _pm3_r1.stderr and "ASIAIR_DEST" in _pm3_r1.stderr
+      and "is inside a folder that is being moved" in _pm3_r2.stderr and "is not a full path" in _pm3_r3.stderr
+      and "is on the system drive" in _pm3_r4.stderr and "no finished move" in _pm3_r5.stderr
+      and not os.path.exists(os.path.join(PM3.root, "P")) and not os.path.exists(os.path.join(PM3.state, "workbench-move.json")),
+      f"{[r.returncode for r in (_pm3_r1, _pm3_r2, _pm3_r3, _pm3_r4, _pm3_r5)]} {_pm3_r1.stderr[-200:]!r} {_pm3_r4.stderr[-200:]!r}")
+
+_pm3_dry = PM3.run("--move-workbench", _pm3_new)
+check("PM3 a dry run (the default) says the whole plan: every setting with its old and new folder, the files and "
+      "their size, how many are in the ledger and how many are not, the hard links, the rows to respell; and it "
+      "copies nothing, makes nothing and changes nothing",
+      lambda: _pm3_dry.returncode == 0 and "[dry-run] Nothing was copied" in _pm3_dry.stdout
+      and f"{PM3.dest} → {os.path.join(_pm3_new, 'ZWO ASI AIR')}" in _pm3_dry.stdout
+      and "SEESTAR_DEST_S50PRO_STARFRONT" in _pm3_dry.stdout and "are hard links" in _pm3_dry.stdout
+      and "3 ledger rows name a folder under the old places" in _pm3_dry.stdout
+      and "9 in the ledger" in _pm3_dry.stdout
+      and not os.path.exists(os.path.join(PM3.root, "P")) and not os.path.exists(os.path.join(PM3.state, "workbench-move.json"))
+      and PM3.ledger() == _pm3_led0 and open(_pm3_cfg, encoding="utf-8").read() == _pm3_cfg0,
+      _pm3_dry.stdout[-1800:] + _pm3_dry.stderr[-300:])
+
+# one ledgered frame has rotted on the old disk: same size, other bytes
+_pm3_light = os.path.join(PM3.sdest30, "M 27 - Dumbbell Nebula", "M 27_sub Day 1", "20260910-224402.fit")
+with open(_pm3_light, "rb") as f:
+    _pm3_light_bytes = f.read()
+_pm3_light_st = os.stat(_pm3_light)
+with open(_pm3_light, "r+b") as f:
+    f.seek(100)
+    f.write(b"ROT!")
+os.utime(_pm3_light, ns=(_pm3_light_st.st_atime_ns, _pm3_light_st.st_mtime_ns))
+_pm3_bad = PM3.run("--move-workbench", _pm3_new, "--apply")
+_pm3_bad_state = json.load(open(os.path.join(PM3.state, "workbench-move.json")))
+_pm3_bad_new_has = os.path.exists(os.path.join(_pm3_new, "Seestar S30 Pro", "M 27 - Dumbbell Nebula", "M 27_sub Day 1", "20260910-224402.fit"))
+_pm3_bad_tmp = [fn for dp, _dn, fns in os.walk(_pm3_new) for fn in fns if fn.endswith((".moving", ".partial"))]
+check("PM3 a frame that no longer matches its fingerprint in the ledger is NOT taken across as if it were good: "
+      "the move says which file and why, its copy is not left at the new place, and NOTHING is switched (the "
+      "ledger and config.json are as they were, so imports still land in the old folders); everything else is "
+      "copied and proven, and remembered",
+      lambda: _pm3_bad.returncode == 1 and "no longer matches the fingerprint in the ledger" in _pm3_bad.stdout
+      and "Nothing was switched" in _pm3_bad.stderr and not _pm3_bad_new_has and _pm3_bad_tmp == []
+      and PM3.ledger() == _pm3_led0 and open(_pm3_cfg, encoding="utf-8").read() == _pm3_cfg0
+      and _pm3_bad_state["stage"] == "copying" and "← NOT ALL" in _pm3_bad.stdout
+      and os.path.isfile(os.path.join(PM3.state, "workbench-move-problems.txt")),
+      _pm3_bad.stdout[-900:] + _pm3_bad.stderr[-400:])
+with open(_pm3_light, "wb") as f:
+    f.write(_pm3_light_bytes)
+os.utime(_pm3_light, ns=(_pm3_light_st.st_atime_ns, _pm3_light_st.st_mtime_ns))
+_pm3_other = PM3.run("--move-workbench", os.path.join(PM3.root, "Q", "Import"), "--apply")
+_pm3_go = PM3.run("--move-workbench", _pm3_new, "--apply", "--exclude-drives", "d:")
+_pm3_after_old = _pm3_tree(_pm3_old)
+_pm3_names = {"ZWO ASI AIR": PM3.dest, "ASIAir Calibration Library": PM3.lib, "Seestar S30 Pro": PM3.sdest30,
+              "Seestar S50 Pro (Starfront)": _pm3_sf_old}
+def _pm3_same(name, old):
+    a, b = _pm3_tree(old), _pm3_tree(os.path.join(_pm3_new, name))
+    return a and {k: v for k, v in b.items()} == a
+_pm3_led1 = PM3.ledger()
+_pm3_cfg1 = json.load(open(_pm3_cfg, encoding="utf-8"))
+_pm3_marker = probe(PM3.env, f"print(json.dumps([m.read_import_marker({_pm3_new!r}), m.DEST_DIR, m.setup_problems(), m.MIRROR_DIR]))\n")
+def _pm3_ino(*parts):
+    return os.stat(os.path.join(_pm3_new, *parts)).st_ino
+_pm3_day = ("ZWO ASI AIR", "M 81 - Bode's Galaxy", "lights", "M 81 - Bode's Galaxy Day 1")
+_pm3_dark = "Dark_300.0s_Bin1_585MC_gain200_20260719-091000_120.0deg_-10.0C_0001.fit"
+check("PM3 a second folder is refused while a move is unfinished; the same command again carries on ('copied and "
+      "proven before') and finishes. Every file is at the new place with the same bytes and the same modified "
+      "time: frames, the master the ledger never knew, the dark library, .imported_files, an empty folder. A "
+      "calibration frame and its Library copy are ONE file under two names again, not two copies. The originals "
+      "are untouched",
+      lambda: _pm3_other.returncode == 1 and "is not finished" in _pm3_other.stderr
+      and _pm3_go.returncode == 0 and "Carrying on:" in _pm3_go.stdout and "✓ Moved." in _pm3_go.stdout
+      and all(_pm3_same(n, o) for n, o in _pm3_names.items())
+      and os.path.isdir(os.path.join(_pm3_new, "Seestar S30 Pro", "M 27 - Dumbbell Nebula", "an empty folder"))
+      and os.path.isfile(os.path.join(_pm3_new, "equipment.json"))
+      and _pm3_ino(*_pm3_day, "calibration", "darks", _pm3_dark) == _pm3_ino("ASIAir Calibration Library", "darks", _pm3_dark)
+      and _pm3_after_old == _pm3_before,
+      _pm3_go.stdout[-1500:] + _pm3_go.stderr[-400:])
+check("PM3 the ledger says where the files are now: every row's folder is under the new place with the old "
+      "spelling kept beside it (destBefore), no row is added or removed, and the fingerprints are untouched",
+      lambda: set(_pm3_led1["files"]) == set(_pm3_led0["files"])
+      and all(e["dest"].startswith(_pm3_new + os.sep) and e["destBefore"] == _pm3_led0["files"][k]["dest"]
+              and e["sha256"] == _pm3_led0["files"][k]["sha256"] for k, e in _pm3_led1["files"].items())
+      and _pm3_led1["calibration"] == _pm3_led0["calibration"],
+      json.dumps({k: [e.get("dest"), e.get("destBefore")] for k, e in _pm3_led1["files"].items()})[:900])
+check("PM3 config.json names EVERY folder in full (the Starfront one too), the processing folder, the import "
+      "folder with its marker's id, the keep-off-the-system-drive rule only where there is a system drive to "
+      "leave, the new disk's own drives added to the never-a-camera list; Brett's note and his other settings are "
+      "kept, and the file as it was is kept beside it. A fresh importer uses the new folders and has no complaint",
+      lambda: all(_pm3_cfg1[k] == os.path.join(_pm3_new, n) for k, n, _f in
+                  [("ASIAIR_DEST", "ZWO ASI AIR", 0), ("ASIAIR_CAL_LIBRARY", "ASIAir Calibration Library", 0),
+                   ("SEESTAR_DEST_S30", "Seestar S30 Pro", 0), ("SEESTAR_DEST_S30_ORIG", "Seestar S30", 0),
+                   ("SEESTAR_DEST_S50", "Seestar S50", 0), ("SEESTAR_DEST_S50PRO", "Seestar S50 Pro", 0),
+                   ("SEESTAR_DEST_S50PRO_STARFRONT", "Seestar S50 Pro (Starfront)", 0),
+                   ("ASIAIR_MIRROR", "Import Status", 0), ("ASIAIR_RECEIPTS", "astrolog-receipts", 0),
+                   ("ASIAIR_EQUIPMENT", "equipment.json", 1)])
+      and _pm3_cfg1["ASTRO_PROCESSING_DIR"] == os.path.join(PM3.root, "P", "Astro", "Processing")
+      and os.path.isdir(_pm3_cfg1["ASTRO_PROCESSING_DIR"])
+      and _pm3_cfg1["ASTRO_IMPORT_ROOT"] == _pm3_new and _pm3_cfg1["ASTRO_IMPORT_ROOT_ID"] == _pm3_marker[0]
+      and len(_pm3_marker[0]) == 32 and "ASTRO_OFF_SYSTEM_DRIVE" not in _pm3_cfg1
+      and _pm3_cfg1["ASTRO_DRIVE_EXCLUDE"] == "D:" and _pm3_cfg1["//note"] == "Brett's own note"
+      and _pm3_cfg1["SEESTAR_IMPORT_SUB_JPEGS"] is False
+      and any(fn.startswith("config.json.before-the-move ") for fn in os.listdir(PM3.root))
+      and any(fn.startswith("ledger before the move ") for fn in os.listdir(_pm3_new))
+      and _pm3_marker[1] == os.path.join(_pm3_new, "ZWO ASI AIR") and _pm3_marker[2] == []
+      and _pm3_marker[3] == os.path.join(_pm3_new, "Import Status"),
+      json.dumps([_pm3_cfg1, _pm3_marker])[:1500])
+_pm3_mirror_new = json.load(open(os.path.join(_pm3_new, "Import Status", "ledger.json")))
+_pm3_mirror_old = json.load(open(os.path.join(PM3.mirror, "ledger.json")))
+check("PM3 the move ends in a fresh process that reads the NEW settings: the mirror at the new place carries the "
+      "respelled ledger, and nothing was published into the old mirror folder after the move",
+      lambda: all(e["dest"].startswith(_pm3_new + os.sep) for e in _pm3_mirror_new["files"].values())
+      and all(not e["dest"].startswith(_pm3_new + os.sep) for e in _pm3_mirror_old["files"].values())
+      and os.path.isfile(os.path.join(PM3.state, "projects.json")),
+      _pm3_go.stdout[-600:])
+PM3.add_seestar_sub("M 27", "20260911-224402")
+_pm3_imp2 = PM3.run("--no-ship", stdin="n\nn\nn\n")
+_pm3_again = PM3.run("--move-workbench", _pm3_new, "--apply")
+check("PM3 after the move a new frame lands on the new disk, in the same project's folder, and nothing new "
+      "appears in the old folders; asking for the same move again says it is done and copies nothing",
+      lambda: _pm3_imp2.returncode == 0
+      and os.path.isfile(os.path.join(_pm3_new, "Seestar S30 Pro", "M 27 - Dumbbell Nebula", "M 27_sub Day 2", "20260911-224402.fit"))
+      and _pm3_tree(_pm3_old) == _pm3_before
+      and _pm3_again.returncode == 0 and "was already moved" in _pm3_again.stdout,
+      _pm3_imp2.stdout[-500:] + _pm3_imp2.stderr[-300:] + _pm3_again.stdout[-300:])
+
+# the holding step
+_pm3_hd = PM3.run("--move-workbench-hold", "--holding", _pm3_hold)
+_pm3_hd_ok = _pm3_tree(_pm3_old) == _pm3_before and not os.path.exists(_pm3_hold)
+_pm3_master_new = os.path.join(_pm3_new, "Seestar S30 Pro", "M 27 - Dumbbell Nebula", "masterLight M 27.xisf")
+_pm3_master_st = os.stat(_pm3_master_new)
+with open(_pm3_master_new, "r+b") as f:
+    f.write(b"X")
+os.utime(_pm3_master_new, ns=(_pm3_master_st.st_atime_ns, _pm3_master_st.st_mtime_ns))
+_pm3_h1 = PM3.run("--move-workbench-hold", "--holding", _pm3_hold, "--apply")
+_pm3_held = _pm3_tree(_pm3_hold)
+_pm3_left = _pm3_tree(_pm3_old)
+import csv as _pm3_csv
+with open(os.path.join(_pm3_hold, "manifest.csv"), encoding="utf-8-sig", newline="") as f:
+    _pm3_manifest = list(_pm3_csv.reader(f))
+_pm3_master_rel = os.path.join("Seestar S30 Pro", "M 27 - Dumbbell Nebula", "masterLight M 27.xisf")
+_pm3_dark_rel = os.path.join("Seestar S50 Pro (Starfront)", "darklibrary", "dark_10s.fit")
+check("PM3 the holding step is its own command and a dry run by default (nothing moves). With --apply it reads "
+      "every new copy a SECOND time, and only an original whose new copy still matches is moved into the holding "
+      "folder, with a manifest row saying where its proven copy is. A new copy that no longer matches keeps its "
+      "original exactly where it was. A file the importer has gone on writing at the new place (.imported_files, "
+      "its mirror) sends its older version to holding with a note in place of the second read. The dark library's "
+      "originals stay. No file is deleted: every original is "
+      "either in holding or still in its old folder, byte for byte",
+      lambda: _pm3_hd.returncode == 0 and "[dry-run] Nothing was moved" in _pm3_hd.stdout and _pm3_hd_ok
+      and _pm3_h1.returncode == 1 and "no longer matches its fingerprint" in _pm3_h1.stdout
+      and set(_pm3_left) == {_pm3_master_rel, _pm3_dark_rel}
+      and all(_pm3_left[k] == _pm3_before[k] for k in _pm3_left)
+      and {k: v for k, v in _pm3_held.items() if k in _pm3_before} == {k: v for k, v in _pm3_before.items() if k not in _pm3_left}
+      and len(_pm3_manifest) - 1 == len(_pm3_held) - 2
+      and all(os.path.isfile(row[3]) for row in _pm3_manifest[1:])
+      and [bool(row[4]) for row in _pm3_manifest[1:] if row[0].endswith("20260910-224402.fit")] == [True]
+      and ["in use" in row[5] and not row[4] for row in _pm3_manifest[1:] if row[0].endswith(".imported_files") and "M 27" in row[0]] == [True]
+      and os.path.isfile(os.path.join(_pm3_hold, "READ ME - what this folder is.txt"))
+      and not os.path.exists(os.path.join(PM3.sdest30, "M 27 - Dumbbell Nebula", "M 27_sub Day 1"))
+      and os.path.isfile(os.path.join(PM3.state, "workbench-move.json")),
+      _pm3_h1.stdout[-900:] + _pm3_h1.stderr[-300:] + f" left={sorted(_pm3_left)} held={len(_pm3_held)} manifest={len(_pm3_manifest)}")
+with open(_pm3_master_new, "r+b") as f:
+    f.write(b"a")
+os.utime(_pm3_master_new, ns=(_pm3_master_st.st_atime_ns, _pm3_master_st.st_mtime_ns))
+_pm3_h2 = PM3.run("--move-workbench-hold", "--holding", _pm3_hold, "--apply")
+_pm3_new_now = _pm3_tree(os.path.join(_pm3_new, "Seestar S30 Pro"))
+check("PM3 run again once the copy is right, the last original follows; the move's record is kept under a dated "
+      "name (never deleted) so the importer is free again, the new disk's files are untouched by the holding step, "
+      "and the importer still has no complaint",
+      lambda: _pm3_h2.returncode == 0 and set(_pm3_tree(_pm3_old)) == {_pm3_dark_rel}
+      and not os.path.exists(os.path.join(PM3.state, "workbench-move.json"))
+      and any(fn.startswith("workbench-move 2") and fn.endswith(".json") for fn in os.listdir(PM3.state))
+      and any(fn.startswith("workbench-move-done 2") for fn in os.listdir(PM3.state))
+      and len(_pm3_new_now) == 4
+      and probe(PM3.env, "print(json.dumps(m.setup_problems()))\n") == [],
+      _pm3_h2.stdout[-700:] + _pm3_h2.stderr[-300:] + f" old={sorted(_pm3_tree(_pm3_old))} new={sorted(_pm3_new_now)}")
+_pm3_rw = probe(PM3.env,
+    "class S: pass\n"
+    "st = S(); st._dirty = False\n"
+    "st.ledger = {'files': {"
+    " 'a': {'dest': '/old/S50/M 1/Day 1', 'filename': 'a.fit', 'earlier': [{'dest': '/old/S50/M 1/Day 1'}],"
+    "       'setAside': '/old/S50/_Quarantine/x/a.fit', 'sourceMismatches': [{'setAside': '/old/S50/_Quarantine/x/a.fit'}]},"
+    " 'b': {'dest': '/old/S50/M 2/Day 1', 'filename': 'b.fit'},"
+    " 'c': {'dest': '/elsewhere/M 3', 'filename': 'c.fit'},"
+    " 'd': {'dest': '/old/S50/M 4/Day 9', 'filename': 'long-gone.fit', 'archiveVerifiedAt': '2026-10-01'}}}\n"
+    "n = m.mv_rewrite_ledger(st, [('/old/S50', '/new/S50')], leave_keys=['b'])\n"
+    "n2 = m.mv_rewrite_ledger(st, [('/old/S50', '/new/S50')], leave_keys=['b'])\n"
+    "print(json.dumps([n, n2, st._dirty, st.ledger['files']]))\n")
+check("PM3 the ledger rewrite: a row whose copy FAILED is left exactly as it is (--leave-problems); a row whose "
+      "file is long gone and filed in the archive is respelled all the same; the earlier copies' folders and the "
+      "set-aside paths go with the row, each keeping its old spelling; a row elsewhere is untouched; doing it "
+      "twice changes nothing more",
+      lambda: _pm3_rw[:3] == [2, 0, True]
+      and _pm3_rw[3]["a"] == {"dest": "/new/S50/M 1/Day 1", "destBefore": "/old/S50/M 1/Day 1", "filename": "a.fit",
+                              "earlier": [{"dest": "/new/S50/M 1/Day 1", "destBefore": "/old/S50/M 1/Day 1"}],
+                              "setAside": "/new/S50/_Quarantine/x/a.fit", "setAsideBefore": "/old/S50/_Quarantine/x/a.fit",
+                              "sourceMismatches": [{"setAside": "/new/S50/_Quarantine/x/a.fit",
+                                                    "setAsideBefore": "/old/S50/_Quarantine/x/a.fit"}]}
+      and _pm3_rw[3]["b"] == {"dest": "/old/S50/M 2/Day 1", "filename": "b.fit"}
+      and _pm3_rw[3]["c"] == {"dest": "/elsewhere/M 3", "filename": "c.fit"}
+      and _pm3_rw[3]["d"]["dest"] == "/new/S50/M 4/Day 9", json.dumps(_pm3_rw))
+_pm3_src = open(SCRIPT, encoding="utf-8").read()
+_pm3_sec = _pm3_src[_pm3_src.index("# MOVING THE WORKBENCH TO ANOTHER DISK"):_pm3_src.index("def refill_library_plan(")]
+check("PM3 read from the source: the move's code deletes one thing only, the unfinished copy it made itself a "
+      "moment before (.moving); it never removes a tree, never unlinks, and removes a folder only with rmdir, "
+      "which cannot remove a folder that still holds anything",
+      lambda: _pm3_sec.count("os.remove(") == 1 and "os.remove(moving)" in _pm3_sec and "rmtree" not in _pm3_sec
+      and "os.unlink" not in _pm3_sec and _pm3_sec.count("os.rmdir(") == 1 and "send2trash" not in _pm3_sec
+      and "os.replace(" not in _pm3_sec, f"{_pm3_sec.count('os.remove(')} {_pm3_sec.count('os.rmdir(')}")
+PM3.env = _pm3_env_keep
+
+print("\n── Chain PM4: the library refilled from the archive, the drive list, Siril's working folder (1.12.0) ──")
+PM4 = teh.Env("PM4")
+os.makedirs(os.path.join(PM4.archive, "ZWO Askar Scopes"))
+os.makedirs(os.path.join(PM4.archive, "_verify"))
+PM4.add_light("Plan", "M 27", "0001", dt="20260720-220512")
+PM4.add_cal("Bias", "1.0ms", "20260719-090000")
+PM4.add_cal("Dark", "300.0s", "20260719-091000")
+PM4.add_cal("Flat", "20.0ms", "20260720-090000", filt="LUltimate")
+_pm4_imp = PM4.run(stdin="n\n")
+_pm4_led0 = PM4.ledger()
+_pm4_lib = {c["frameType"]: os.path.join(PM4.lib, c["libraryPath"]) for c in _pm4_led0["calibration"].values()}
+_pm4_sha = {c["frameType"]: c["sha256"] for c in _pm4_led0["calibration"].values()}
+_pm4_shipped = all((c.get("archive") or {}) for c in _pm4_led0["calibration"].values())
+_PM4_KIND = {"Bias": "biases", "Dark": "darks", "Flat": "flats"}
+_pm4_day = {c["frameType"]: os.path.join(PM4.dest, c["linkedInto"][0], "calibration", _PM4_KIND[c["frameType"]], c["filename"])
+            for c in _pm4_led0["calibration"].values()}
+os.remove(_pm4_day["Dark"])                              # the dark has no copy left on this computer: the archive's it is
+def _pm4_arch():
+    return {os.path.relpath(os.path.join(dp, fn), PM4.archive): open(os.path.join(dp, fn), "rb").read()
+            for dp, _dn, fns in os.walk(PM4.archive) for fn in fns if "_verify" not in dp}
+_pm4_arch0 = _pm4_arch()
+os.remove(_pm4_lib["Bias"])                              # the test stands in for the hand tidy-up of 23 Nov
+open(_pm4_lib["Dark"], "wb").close()                     # an empty placeholder
+os.remove(_pm4_lib["Flat"])
+with open(_pm4_lib["Flat"], "wb") as f:
+    f.write(b"another file of the same name")
+_pm4_dry = PM4.run("--refill-library")
+_pm4_dry_ok = not os.path.exists(_pm4_lib["Bias"]) and os.path.getsize(_pm4_lib["Dark"]) == 0
+_pm4_go = PM4.run("--refill-library", "--apply")
+def _pm4_h(path):
+    return hashlib.sha256(open(path, "rb").read()).hexdigest()
+check("PM4 --refill-library brings back the calibration frames the ledger places in the Library that are not "
+      "there: a dry run by default; a frame this computer still holds in a Day folder is LINKED back (the same "
+      "file under two names again, no more room taken), the rest are copied from the archive; each lands only if "
+      "it matches the ledger's fingerprint; an "
+      "empty placeholder is set beside it (.empty-placeholder), another file of the same name is never written "
+      "over; the archive is only read and the ledger is not changed",
+      lambda: _pm4_shipped and _pm4_dry.returncode == 0 and "2 are missing and can be brought back" in _pm4_dry.stdout
+      and "1 from this computer's own copy in a Day folder" in _pm4_dry.stdout and "1 from the archive" in _pm4_dry.stdout
+      and os.stat(_pm4_lib["Bias"]).st_ino == os.stat(_pm4_day["Bias"]).st_ino
+      and "[dry-run] Nothing was copied" in _pm4_dry.stdout and _pm4_dry_ok
+      and _pm4_go.returncode == 0 and "2 frame(s) brought back" in _pm4_go.stdout
+      and _pm4_h(_pm4_lib["Bias"]) == _pm4_sha["Bias"] and _pm4_h(_pm4_lib["Dark"]) == _pm4_sha["Dark"]
+      and os.path.getsize(_pm4_lib["Dark"] + ".empty-placeholder") == 0
+      and open(_pm4_lib["Flat"], "rb").read() == b"another file of the same name" and "never written over" in _pm4_go.stdout
+      and _pm4_arch() == _pm4_arch0 and PM4.ledger() == _pm4_led0,
+      _pm4_imp.stdout[-300:] + _pm4_dry.stdout[-500:] + _pm4_go.stdout[-600:] + _pm4_go.stderr[-300:])
+os.remove(_pm4_lib["Bias"])
+os.remove(_pm4_day["Bias"])                              # and no copy of it left on this computer either
+_pm4_loc = next(c for c in _pm4_led0["calibration"].values() if c["frameType"] == "Bias")["archive"]
+_pm4_arch_bias = os.path.join(PM4.archive, *list(_pm4_loc.values())[0]["location"].split("\\"))
+with open(_pm4_arch_bias, "rb") as f:
+    _pm4_good = f.read()
+with open(_pm4_arch_bias, "r+b") as f:                   # the test's own stand-in for a copy gone bad on the archive
+    f.seek(64)
+    f.write(b"BAD!")
+_pm4_bad = PM4.run("--refill-library", "--apply")
+_pm4_bad_ok = not os.path.exists(_pm4_lib["Bias"]) and not os.path.exists(_pm4_lib["Bias"] + ".refill")
+with open(_pm4_arch_bias, "wb") as f:
+    f.write(_pm4_good)
+check("PM4 an archive copy that no longer matches the ledger's fingerprint does not land in the Library: it is "
+      "named, nothing is left behind, and the command says it did not finish clean",
+      lambda: _pm4_bad.returncode == 1 and "does not match the fingerprint in the ledger" in _pm4_bad.stdout and _pm4_bad_ok,
+      _pm4_bad.stdout[-500:] + _pm4_bad.stderr[-300:])
+_pm4_ph = probe(PM4.env,
+    "class S: pass\n"
+    "st = S(); st.ledger = {'files': {}, 'calibration': {'k': {'sha256': 'ab' * 32, 'filename': 'Bias_gone.fit',"
+    " 'frameType': 'Bias', 'libraryPath': 'biases/Bias_gone.fit', 'size': 100}}}\n"
+    "open(os.path.join(m.LIBRARY_DIR, 'biases', 'Bias_gone.fit'), 'wb').close()\n"
+    "open(os.path.join(m.LIBRARY_DIR, 'biases', 'notes.txt'), 'wb').close()\n"
+    "entries = [{'key': 'ASIAIR_CAL_LIBRARY', 'old': m.LIBRARY_DIR, 'new': os.path.join(m.TEST_ROOT, 'N', 'lib'), 'isFile': False}]\n"
+    "items, roots, passed = m._mv_plan(st, entries, {})\n"
+    "print(json.dumps([sorted(os.path.basename(i['old']) for i in items if i['size'] == 0), [p for p in passed if 'Bias_gone' in p]]))\n")
+check("PM4 the move does not trip over an EMPTY file standing where the ledger expects a frame (the two 0-byte "
+      "placeholders the 23 Nov tidy-up left in the PC's library): it is not copied and not a failure, it is said "
+      "and left where it is, with --refill-library named as what brings the real frame back; an empty file the "
+      "ledger knows nothing of travels like any other",
+      lambda: "notes.txt" in _pm4_ph[0] and "Bias_gone.fit" not in _pm4_ph[0] and len(_pm4_ph[1]) == 1 and "an EMPTY file where the ledger expects a frame" in _pm4_ph[1][0]
+      and "--refill-library" in _pm4_ph[1][0], json.dumps(_pm4_ph))
+_pm4_dr = probe(PM4.env,
+    "print(json.dumps([sorted(m.drive_exclude_set('P:,D:')), sorted(m.drive_exclude_set('p:\\\\;d:')),"
+    " sorted(m.drive_exclude_set(['P:', 'D:'])), sorted(m.drive_exclude_set('[\"P:\", \"D:\"]')), sorted(m.drive_exclude_set('')),"
+    " sorted(m.drive_exclude_set(None)), sorted(m.own_drive_letters(['P:\\\\Astro\\\\Import', 'e:\\\\Astro Image Data', '/tmp/x'])),"
+    " m.SEESTAR_DEST_S50PRO_STARFRONT in m.own_folders() and m.RECEIPT_BASE in m.own_folders() and m.SEESTAR_DEST_S30 in m.own_folders()]))\n")
+check("PM4 the never-a-camera list reads 'P:,D:', 'p:\\;d:' and a JSON list alike (a list used to exclude nothing, "
+      "without a word), and a drive that holds a Seestar tree, the receipts or the processing folder counts as "
+      "the importer's own",
+      lambda: _pm4_dr == [["D:", "P:"]] * 4 + [[], [], ["E:", "P:"], True], json.dumps(_pm4_dr))
+_pm4_crab = os.path.join(PM4.archive, "S50P", "Crab Nebula (M 1)")
+os.makedirs(_pm4_crab)
+_pm4_proc = os.path.join(PM4.root, "P", "Astro", "Processing")
+_pm4_code = "print(json.dumps([m.siril_workdir('S50P/Crab Nebula (M 1)'), m.siril_workdir('../state'), m.siril_workdir('S50P/none')]))\n"
+_pm4_s0 = probe(PM4.env, _pm4_code)
+_pm4_s1 = probe({**PM4.env, "ASTRO_PROCESSING_DIR": _pm4_proc}, _pm4_code)
+_pm4_s2 = probe({**PM4.env, "ASTRO_PROCESSING_DIR": _pm4_proc, "ASTRO_TEST_SYSTEM_ROOT": os.path.join(PM4.root, "P"),
+                 "ASTRO_OFF_SYSTEM_DRIVE": "1"}, _pm4_code)
+check("PM4 'Start Siril': with no processing folder set Siril starts in the archive folder, as before; with one, "
+      "in <processing folder>/<the archive folder's own name>, made if missing and never in the archive; a path "
+      "outside the archive and a folder that is not there are refused; a processing folder on the system drive is "
+      "refused while the keep-off rule is on",
+      lambda: _pm4_s0 == [[_pm4_crab, None], [None, "not a folder in the archive"], [None, "not a folder in the archive"]]
+      and _pm4_s1[0] == [os.path.join(_pm4_proc, "Crab Nebula (M 1)"), None] and os.path.isdir(os.path.join(_pm4_proc, "Crab Nebula (M 1)"))
+      and _pm4_s1[1:] == _pm4_s0[1:] and os.listdir(_pm4_crab) == []
+      and _pm4_s2[0][0] is None and "on the system drive" in _pm4_s2[0][1],
+      json.dumps([_pm4_s0, _pm4_s1, _pm4_s2]))
+
 print("\n── Chain CS: 'ready to process now', the one hand-set fact, set and undone (1.11.6) ──")
 # Brett, 29 Nov 2026: the To process tab showed one project while everything pulled that week sat folded away
 # under Still capturing for 14 nights. The mark that moves one across was a hand-edited file.

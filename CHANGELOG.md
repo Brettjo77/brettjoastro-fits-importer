@@ -1,5 +1,47 @@
 # Changelog
 
+## 1.12.0 (2026-11-30): the PC's frames move to a disk of their own, and stay there
+
+Brett fitted a 2 TB NVMe (P:) to the PC on 30 Nov: "C: is never used for astro data or processing." This release moves the importer's folders there safely, keeps them there, and fixes four faults the move would have walked into.
+
+**Moving**
+
+- **`--move-workbench "P:\Astro\Import"`** shows the whole plan first (a dry run: every folder, where it goes, the files, the size, the room). With `--apply` it copies every import folder (frames, the calibration library, receipts, the mirror, the scope table), with a bar showing the per cent, files, GB, speed and time left. It walks the folders, not the ledger, so masters, finals, the Starfront dark library and `.imported_files` travel too.
+- **Every copy is proven.** A file in the ledger must match its fingerprint there; anything else is compared with its original. Modified times are kept. A file that is one file under two names (a calibration frame and its Library copy) is one file under two names again on the new disk.
+- An **empty file standing where the ledger expects a frame** (the two 0-byte placeholders left in the PC's library) is not copied and not a failure: it is said, and left where it is.
+- **A frame that no longer matches the ledger is not taken across as if it were good.** It is named, nothing is switched, and the same command run again retries; what is already proven is not copied twice.
+- Then the ledger is respelled (every row, old spelling kept as `destBefore`; mixed `\` and `/` in old Windows rows are read) and config.json is written with **every** folder in full, your notes and other settings kept, and the old file kept beside it. The ledger is copied to the new disk first.
+- **The originals are not touched by the move.** `--move-workbench-hold` is a second, separate step: it reads every new copy a second time, and only then moves each original into a holding folder on its own disk (`C:\_hold\<date>`), with `manifest.csv` saying where each proven copy is. Nothing is deleted; the holding folder is yours to delete. The dark library's originals stay.
+- **`--refill-library`** brings back from the archive the calibration frames the ledger says are in the Library and are not (the PC's was emptied by a hand tidy-up on 23 Nov), each checked against its fingerprint. A frame this computer still holds in a Day folder is linked back (no more room taken); the rest come from E:. It never writes over a file, and only reads the archive.
+
+**Staying there**
+
+- An import or a Starfront pull is **refused before anything is copied** when a landing folder or the processing folder is on the system drive (once the move has set the rule), when the import disk is unplugged or another disk has taken its letter (a marker note with an id sits in the import folder), or when the disk has not the room for what is about to be copied plus 5 GB.
+- A panel left open while config.json changed says so in red, on every tab, and imports nothing until it is restarted.
+- **A config.json that cannot be read no longer quietly becomes "no settings".** One backslash in a hand-typed path was enough to send every folder back to its default on C:. On Windows nothing is imported, pulled or filed until it is put right, and the message says how.
+- The folder that holds the ledger and the settings now carries a plain note saying what it is and not to delete it. It stays on C: on purpose: small, no images in it.
+
+**Four faults found in review, each fixed**
+
+- A frame missing from an import folder outside the home folder was passed over by the ship without a word. It is said now.
+- Setting a mismatched Starfront copy aside could crash when the copy was on another drive from its destination. It is set aside beside itself.
+- A JPEG preview was written beside its FIT's *recorded* folder, which after a move would have brought the old disk's folders back. It goes under the folder as it is set now.
+- The unreadable config.json above.
+
+**Smaller**
+
+- **Start Siril** works on the processing disk when one is set (`ASTRO_PROCESSING_DIR`): in a folder named after the archive folder, never in the archive.
+- **Restart FITS Importer** (both Desktops) asks the panel to stop first. A panel in the middle of an import says no, and nothing is restarted. On Windows it restarts the camera watcher too.
+- `ASTRO_DRIVE_EXCLUDE` may be a list; a drive holding any import folder is never taken for a camera.
+- The install check looks at every landing folder (Starfront and the library too), the disk rules, free space and the `Astro sync requests` task.
+- 29 checks in four new chains (PM1 to PM4); two more in the panel suite.
+
+Mac / Windows: one command on both. The system-drive rule is Windows' (a Mac's Documents folder is its real workbench, and an unreadable config.json only warns there); everything else is the same.
+
+Not built, and said so: free space in the import preview, and the set-up notes on the panel (the install check shows them).
+
+1173 end-to-end checks (917 engine + 256 panel). On Linux here: engine 911 passed, 4 skipped, the two Mac/PC-only owner lines; panel 256 passed. The Windows installer and its Restart button were changed and could not be run here: check them on the PC.
+
 ## 1.11.6 (2026-11-29): To process shows what is on this computer, and "Ready to process now"
 
 Brett, looking at the To process tab after a week of pulls: "To process isn't updating as to what it has on local disk." The list was current. It showed one project, the only one 14 nights old, and it was on the archive only; everything pulled that week was on the PC but folded away under Still capturing, and the only way to move one across was a hand-edited file.

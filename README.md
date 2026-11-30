@@ -154,7 +154,7 @@ in `config.json`); the step-by-step is in [PC-SYNC.md](PC-SYNC.md).
 In the author's setup both computers take frames off the cameras, each with
 its own ledger, and the archive of record lives on the Windows PC
 (`E:\Astro Image Data`), shared over SMB and mounted on the Mac at
-`/Volumes/AstroImageData`; the PC files into it from its own C: drive. Each
+`/Volumes/AstroImageData`; the PC files into it from its own import disk. Each
 computer leaves its record on the archive and reads the other's, so a frame
 one computer already imported is not offered again on the other (1.7.1).
 Three things keep the two in step, none of which you run by hand:
@@ -221,6 +221,9 @@ The panel covers day-to-day use; everything is also scriptable:
 | `--projects [--with-ledger FILE] [--dry-run]` | Changes nothing in your frames or the archive; writes two files in the state folder from one pass, `projects.json` (per project and scope: still capturing, to process, in progress, done) and `observatory.json` (the Observatory tab's data) (1.7.0) |
 | `--targets-draft` | Writes `targets-draft.json` in the state folder: this ledger's target names against `contract/targets.json`, with the unknown ones listed to add (1.7.0) |
 | `--tidy-stacks [--dry-run]` | List archived Seestar stacks that a later stack of the same session continues, and offer removal (typed DELETE) |
+| `--move-workbench NEW_FOLDER [--apply]` | Move this computer's import folders to another disk: copy, prove every copy, respell the ledger, write config.json. The originals stay. A dry run unless `--apply` (1.12.0) |
+| `--move-workbench-hold [--apply]` | After the move: read every new copy again, then move the originals into a holding folder on their own disk. Nothing is deleted |
+| `--refill-library [--apply]` | Bring back from the archive every calibration frame the ledger places in this computer's Library and that is missing, each checked against its fingerprint |
 | `--refresh-metadata` | Back-fill ledger metadata after parser improvements (safe, repeatable) |
 | `--set-filter "<target>" "<filter>"` | Record the true filter for a target's ASIAir frames (`--night` to limit; `none` clears) |
 | `--discard "<folder or target>" [--night YYYY-MM-DD] [--reason "…"] [--dry-run]` | Delete never-backed-up Seestar files from the camera without importing (typed DISCARD; recorded in the ledger) |
@@ -236,8 +239,8 @@ The panel covers day-to-day use; everything is also scriptable:
 1074 end-to-end checks run the real engine and the real panel against simulated cameras (hand-built minimal FITS files, every device layout, crash/rename/mosaic/Milky-Way/cleanup/consent/interruption/multi-Seestar scenarios — including that the destination preview must equal the folders the import then actually creates, that a folder holding any unproven file is never offered as SAFE, and that the panel refuses foreign-origin requests):
 
 ```bash
-python3 test_v2.py     # 888 engine checks (chain W1 simulates the Windows drive layer)
-python3 test_app.py    # 254 panel checks (boots the real HTTP server)
+python3 test_v2.py     # 917 engine checks (chain W1 simulates the Windows drive layer)
+python3 test_app.py    # 256 panel checks (boots the real HTTP server)
 # on Windows:  py -3 -X utf8 selftest.py   then the two suites above with  py -3 -X utf8
 ```
 

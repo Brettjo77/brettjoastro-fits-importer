@@ -177,16 +177,27 @@ proof), so the panel says "clear it from the Mac". A target name the other
 computer saved is used without the question. Settings can still be carried
 over whole, with one export and one import.
 
-In the author's setup the PC holds the archive (E:) and does the stacking on
-its fast C: drive, so a Windows import lands on C: like the Mac's does in
-Documents, and is then filed into the archive on E: at once and verified
-there by the nightly sweep.
+In the author's setup the PC holds the archive (E:) and does its stacking on
+a fast disk of its own (P:, from 1.12.0; C: before that). A Windows import
+lands in the import folders there, like the Mac's does in Documents, and is
+then filed into the archive on E: at once and verified there by the nightly
+sweep. Nothing astro is kept on C: but the importer's own small records (the
+ledger and the settings), which carry a note saying not to delete them.
+
+Three guards keep it that way once the folders have been moved
+(`--move-workbench`, INSTALL.md). An import or a Starfront pull is refused,
+before anything is copied, when a landing folder is on the system drive,
+when the import disk is not there or is not the disk the importer was set up
+on (a marker note with an id sits in the import folder), or when the disk has
+not the room for what is about to be copied plus 5 GB. A panel left open
+across a change to config.json says so and imports nothing until it is
+restarted.
 
 ## Filing into the archive
 
 Each computer files its verified frames into the archive after an import
-and twice a day: the Mac over the share (PC-SYNC.md), the PC from its C:
-workbench into E:. Calibration frames go with their lights, into the night's
+and twice a day: the Mac over the share (PC-SYNC.md), the PC from its own
+import folders into E:. Calibration frames go with their lights, into the night's
 `calibration` folder. The archive's own names and Day numbers always win,
 whichever computer files: a night one computer started into a Day stays in
 that Day, and a frame already there is adopted when its bytes match, never
@@ -253,7 +264,7 @@ Click a target to see:
 From there:
 - **Open folder:** opens it in File Explorer (Finder on a Mac), ready to drag the nights into PixInsight, SyQon or Lightroom.
 - **Open** next to a master or picture: opens it in its usual app, so a master opens in PixInsight.
-- **Start Siril here:** starts Siril with that folder as its working folder.
+- **Start Siril here:** starts Siril with that folder as its working folder. With a processing folder set (`ASTRO_PROCESSING_DIR`, 1.12.0) the button reads **Start Siril on the processing disk** and Siril works in a folder of the same name there, never in the archive.
 - **Copy path:** copies where the folder is.
 
 The tab only reads. It never changes anything in the archive. It only opens folders and pictures that are inside the archive, never programs.
@@ -273,7 +284,7 @@ A **project** is one object in the sky. A **dataset** is that object on one scop
 
 - **Capturing** — the last session is recent (within the quiet period, 14 days by default), so you're probably still adding nights. The Archive tab says when the first capturing dataset becomes ready.
 - **Ready to process** — the quiet period has passed and nothing has been started. This is the list to look at in front of the telly. From 1.8.0 each ready dataset carries the date it became ready ("ready since Fri 16 Oct · 29.4 h on the FRA400"), and every list — the Observatory's queue, its Pipeline, the Targets view and the panel's To process tab — is in one order: the most recent capture first, ready items newest ready first, ties by hours.
-- **In progress** — a master (a file named master…, …integration…, …_stacked…) is saved in the target's folder on the archive (E:). The Seestar's own `Stacked_…` files never count; only your work does. Processing on C: that hasn't been saved to the target's folder isn't seen.
+- **In progress** — a master (a file named master…, …integration…, …_stacked…) is saved in the target's folder on the archive (E:). The Seestar's own `Stacked_…` files never count; only your work does. Processing on this computer that hasn't been saved to the target's folder isn't seen.
 - **Done** — a finished picture in `E:\Final Astro Images` names the object: its catalogue code (`NGC7023_Iris_Nebula__2026-10_FRA400.jpg`) or any name the target table knows ("Black Eye", "M 64", "M64"). The scope comes from the filename (FRA400, 107PHQ, S30Pro…) or from the folder it sits in (a folder called `Askar FRA400` or `ZWO Askar Scopes`). A picture that names no scope counts only when the object has one dataset; if it could be either Askar it marks neither and is listed in Data checks under "Pictures that could be either Askar". A picture that matches nothing is listed under "Finished pictures that match nothing", with why. A done dataset with nights newer than its picture stays done and says "new frames since …".
 - **Sample** (1.8.0) — under 30 minutes of integration with no master and no final: a test snap, set aside from every count and queue, listed only in a closed Samples group in the Pipeline and Targets views. Change the cut-off with `"ASTRO_SAMPLE_MINUTES": 20` (say) in config.json; 0 switches it off.
 

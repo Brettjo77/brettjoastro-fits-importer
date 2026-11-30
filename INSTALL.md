@@ -124,7 +124,9 @@ Administrator window and prints what to do.
    The first import starts this PC's own ledger.
    - Frames the Mac already imported and verified show as "backed up by the
      Mac", unticked (1.7.1): the PC reads the Mac's record on the archive.
-   - Frames go to your C: workbench, `%USERPROFILE%\Documents\Astro\…`.
+   - Frames go to `%USERPROFILE%\Documents\Astro\…` on C: unless config.json
+     says otherwise. To keep them off C: for good, see "Moving the import
+     folders to another disk" below (1.12.0).
    - Verified frames are then filed into `E:\Astro Image Data` at once, the
      same as the Mac's ship does, and the panel says so.
    - If the self-test's "drives checked" line lists a data drive (say D:),
@@ -162,4 +164,64 @@ list, the scope table — never the ledger):
 **Updating on Windows:** unzip the new version and double-click
 **Install on Windows.cmd** again. Your ledger, config and frames are never
 touched.
+
+### Moving the import folders to another disk (1.12.0)
+
+For a PC whose frames should land on a disk of their own (say `P:`) and never
+on C:. One command copies everything, proves every copy, and switches the
+importer over. Your originals are not touched by it. A second, separate
+command moves the originals into a holding folder on their own disk once you
+are happy; nothing is ever deleted, and the holding folder is yours to delete.
+
+The ledger and the settings stay where they are, in
+`%LOCALAPPDATA%\Astro Import` on C:. They are small, they are not images, and
+from 1.12.0 a note in that folder says not to delete it.
+
+Paste each line into **Terminal** (PowerShell), one at a time.
+
+1. **Look first** (a dry run: nothing changes). It lists every folder, where
+   it would go, how many files, and how much room it needs:
+
+       py -3 -X utf8 "$env:LOCALAPPDATA\BrettjoAstro\bin\astro-import.py" --move-workbench "P:\Astro\Import" --exclude-drives "D:"
+
+2. **Do it.** A bar shows the per cent, the files, the GB, the speed and the
+   time left. It can be stopped and run again: what is already proven is not
+   copied twice.
+
+       py -3 -X utf8 "$env:LOCALAPPDATA\BrettjoAstro\bin\astro-import.py" --move-workbench "P:\Astro\Import" --exclude-drives "D:" --apply
+
+   If it says some files could not be copied and proven, nothing has been
+   switched. Paste the output back to Claude.
+3. **Restart the importer:** double-click **Restart FITS Importer** on the
+   Desktop. A panel opened before the move still has the old folders in mind
+   and refuses to import until it is restarted.
+4. **Check:** run the install check (step 5 above), then import something
+   without clearing the camera and see it land on `P:`.
+5. **The originals, when you are ready.** Look first, then do it:
+
+       py -3 -X utf8 "$env:LOCALAPPDATA\BrettjoAstro\bin\astro-import.py" --move-workbench-hold
+
+       py -3 -X utf8 "$env:LOCALAPPDATA\BrettjoAstro\bin\astro-import.py" --move-workbench-hold --apply
+
+   Every new copy is read a second time first. An original goes to
+   `C:\_hold\<date>\` only when its new copy still matches; `manifest.csv`
+   in there lists each file and where its proven copy is. The Starfront dark
+   library's originals stay where they are.
+
+What the move writes into config.json: every folder in full (the Starfront
+one too), the processing folder (`P:\Astro\Processing` unless you give
+`--processing`), and three guards. From then on an import or a Starfront pull
+is **refused**, before anything is copied, when a landing folder is on C:
+(`ASTRO_OFF_SYSTEM_DRIVE`), when `P:` is unplugged or another disk has taken
+its letter (a marker note in `P:\Astro\Import` carries an id), or when the
+disk has not the room. A config.json that cannot be read is refused the same
+way on Windows, instead of quietly falling back to C:.
+
+**The calibration library, from the archive.** If the library on this PC has
+lost frames (the ledger says they are there and they are not), bring them
+back from E:, each checked against the ledger. Look first, then do it:
+
+       py -3 -X utf8 "$env:LOCALAPPDATA\BrettjoAstro\bin\astro-import.py" --refill-library
+
+       py -3 -X utf8 "$env:LOCALAPPDATA\BrettjoAstro\bin\astro-import.py" --refill-library --apply
 

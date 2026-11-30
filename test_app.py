@@ -1564,7 +1564,8 @@ try:
     launches = teh.os_calls(envd.root, "launch")
     check("AD 'Start Siril here' runs Siril with -d and the target folder (recorded, not started)",
           r_siril.get("ok") is True and len(launches) == 1
-          and launches[0].get("args") == ["-d", os.path.join(ad_arch, *ad_wiz)],
+          and launches[0].get("args") == ["-d", os.path.join(ad_arch, *ad_wiz)]
+          and r_siril.get("workdir") == os.path.join(ad_arch, *ad_wiz) and idx.get("sirilWorkRoot") is None,
           json.dumps([r_siril, launches]))
     os.rename(ad_siril, ad_siril + ".moved")
     r_nosiril = api("/api/archive/siril", {"rel": "/".join(ad_wiz)}, url=URLD)
@@ -2870,6 +2871,13 @@ process.stdout.write(JSON.stringify(out));
               "line still said 'lost history', because it was only worked out again when the ledger changed): an alarm "
               "raised shows within seconds, and one cleared goes within seconds, with the ledger untouched",
               not _sl_before.startswith("Check the archive") and _sl_up and _sl_down, f"{_sl_before!r} up={_sl_up} down={_sl_down}")
+        # ── 1.12.0: what about this computer's set-up stops a job is said at the top of every tab ──
+        _su = api("/api/state", url=URLS)
+        _su_html = load_token(URLS)
+        check("PM the panel's state carries the set-up problems (none here: an empty list), and the page has the red line "
+              "that shows them under the status line, on every tab",
+              _su.get("setupProblems") == [] and 'id="setupLine" role="alert" hidden' in _su_html and "s.setupProblems" in _su_html,
+              json.dumps(_su.get("setupProblems")))
         # ── 1.11.0: the Starfront page (the sixth tab), its document and its buttons ──
         _sfp_html = load_token(URLS)
         check("SF page: the panel has a sixth tab, Starfront (shown when Starfront is set up), its page and the script that draws it "
@@ -3650,6 +3658,27 @@ try:
     check("PR an import refused before it starts (a newer importer's ledger) still clears the scan: no stale "
           "counts and no live Import button",
           "newer version" in str(sp.get("lastResult")) and sp.get("scan") is None, json.dumps([sp.get("lastResult"), bool(sp.get("scan"))]))
+    # ── 1.12.0: the Restart button's polite stop (astro-app.py --quit-panel) ──
+    def _quit_panel(env):
+        return subprocess.run([sys.executable, os.path.join(BUILD, "astro-app.py"), "--quit-panel", "--port", str(PORTP)],
+                              env=dict(env), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+    _qp_other = _quit_panel(envd.env)                    # another importer's state folder: not its panel to stop
+    _qp_still = api("/api/ping", url=URLP).get("ok") is True
+    _qp_own = _quit_panel(envp.env)
+    try:
+        procp.wait(timeout=20)
+        _qp_gone = True
+    except subprocess.TimeoutExpired:
+        _qp_gone = False
+    _qp_none = _quit_panel(envp.env)
+    check("PM --quit-panel (what the Desktop Restart button asks first, so a restart never cuts an import in half): "
+          "a panel that belongs to another state folder is left alone (exit 1); this importer's own idle panel "
+          "stops through its own /api/quit and its process ends (exit 0); with no panel running it says so (exit 0)",
+          _qp_other.returncode == 1 and "left alone" in _qp_other.stdout and _qp_still
+          and _qp_own.returncode == 0 and "The panel has stopped" in _qp_own.stdout and _qp_gone
+          and _qp_none.returncode == 0 and "No panel is running" in _qp_none.stdout,
+          json.dumps([_qp_other.returncode, _qp_other.stdout, _qp_still, _qp_own.returncode, _qp_own.stdout, _qp_gone,
+                      _qp_none.returncode, _qp_none.stdout, _qp_own.stderr[-300:]]))
 finally:
     procp.terminate()
     procp.wait(timeout=30)

@@ -132,12 +132,9 @@ def main():
     print(f"  ----  ledger lives in {eng.STATE_DIR}")
     cfg = eng._CONFIG_PATH
     if os.path.isfile(cfg):
-        try:
-            with open(cfg, encoding="utf-8") as f:
-                json.load(f)
-            check("config.json parses", True)
-        except ValueError as e:
-            check("config.json parses", False, f"{cfg}: {e}")
+        # the engine's own reading (1.12.0): a file that is there and does not
+        # read makes every folder fall back to its default on the system drive
+        check("config.json parses", not eng.CONFIG_BROKEN, f"{cfg}: {eng.CONFIG_BROKEN}")
     else:
         line("SKIP", "config.json", "none yet (defaults in use)")
     mid = eng.machine_id()
@@ -191,9 +188,19 @@ def main():
         except RuntimeError as e:
             check("Seestar identified and scanned (read-only)", False, str(e))
 
-    # workbench (C:) and archive (E:)
-    for label, path in (("workbench (Seestar S50 Pro tree)", eng.SEESTAR_DEST_S50PRO),
-                        ("workbench (ASIAir tree)", eng.DEST_DIR)):
+    # where frames land (every tree: 1.12.0) and the archive
+    problems = eng.setup_problems()
+    check("nothing in this computer's set-up stops an import", not problems,
+          problems[0] if problems else "")
+    for extra in problems[1:]:
+        line("FAIL", "set-up", extra)
+    for note in eng.setup_warnings():
+        line("WARN", "set-up", note)
+    if eng.ASTRO_IMPORT_ROOT:
+        check("the import folder's marker note is there", bool(eng.read_import_marker()),
+              eng.import_marker_path(), warn_only=bool(problems))
+    for _key, what, path in eng.import_roots():
+        label = f"where {what} land" if what.endswith("frames") else what
         parent = path
         while parent and not os.path.isdir(parent):
             nxt = os.path.dirname(parent)
@@ -207,7 +214,10 @@ def main():
             check(f"{label} is writable", True)
         except OSError as e:
             check(f"{label} is writable", False, f"{parent}: {e}")
-    print(f"  ----  frames go under {os.path.dirname(eng.SEESTAR_DEST_S50PRO)}")
+    print(f"  ----  frames go under {eng.ASTRO_IMPORT_ROOT or os.path.dirname(eng.SEESTAR_DEST_S50PRO)}")
+    free = eng.local_free(eng.SEESTAR_DEST_S50PRO)
+    if free is not None:
+        print(f"  ----  free space there: {eng.human_size(free)}")
     if os.path.isdir(eng.ARCHIVE_MOUNT):
         ok, why = eng.archive_check(eng.ARCHIVE_MOUNT)
         check(f"archive reachable ({eng.ARCHIVE_MOUNT})", ok, why)
@@ -234,6 +244,7 @@ def main():
                   warn_only=True)
         for task, needed in (("BrettjoAstro FITS Importer ship", os.path.isdir(eng.ARCHIVE_MOUNT)),
                              ("Astro archive sweep", os.path.isdir(eng.ARCHIVE_MOUNT)),
+                             ("Astro sync requests", os.path.isdir(eng.ARCHIVE_MOUNT)),
                              # every 20 minutes; it also runs the scan once a day (the
                              # two-hourly "Astro Starfront scan" task is gone, and not asked for)
                              ("Astro Starfront watch", True)):

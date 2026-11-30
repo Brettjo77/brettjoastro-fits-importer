@@ -277,6 +277,10 @@ class App:
                                 + ". Let it finish, then try again.")
                             return
                     fn()
+            except eng.ConfigRefused as e:
+                # 1.12.0: the settings file cannot be read (or a set-up guard said no):
+                # only this job stops, and the banner says why in the engine's words
+                self.last_result = f"{label} did not start. {e.why}"
             except eng.FitsUnavailable as e:
                 # astropy would not load: only this job stops, and the panel
                 # stays up. The engine said why in the log, once; the banner
@@ -884,9 +888,19 @@ class App:
             # "status" above is the operation; this is the status line (U9)
             "statusSummary": STATUS.value,
             "sides": self._sides(),
+            # 1.12.0: what about this computer's set-up stops an import, a pull or a ship
+            # (the settings file unreadable…): a list of sentences, usually empty
+            "setupProblems": _setup_problems(),
             # Starfront (phase 1): the last scan's summary and the two flags, or null
             "starfront": starfront_state(),
         }
+
+
+def _setup_problems():
+    try:
+        return list(eng.setup_problems())
+    except Exception:
+        return []
 
 
 APP = App()
@@ -1936,8 +1950,11 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/api/archive/siril":
                 if not os.path.isdir(path):
                     self._json({"ok": False, "error": "Siril starts in a folder"}, 400)
-                elif eng.launch_app(eng.SIRIL_EXE, ["-d", path]):
-                    self._json({"ok": True})
+                elif not eng.siril_workdir(rel)[0]:
+                    self._json({"ok": False, "error": "Siril was not started: " + str(eng.siril_workdir(rel)[1])}, 400)
+                elif eng.launch_app(eng.SIRIL_EXE, ["-d", eng.siril_workdir(rel)[0]]):
+                    # 1.12.0: with a processing folder set, Siril works there, never in the archive
+                    self._json({"ok": True, "workdir": eng.siril_workdir(rel)[0]})
                 else:
                     self._json({"ok": False, "error": f"Siril wasn't found at {eng.SIRIL_EXE}. "
                                 "Put the path to siril.exe in config.json as ASTRO_SIRIL_EXE."}, 400)
@@ -2322,6 +2339,7 @@ button.sflink{background:none;border:0;padding:2px 0;color:var(--accent);text-de
 .sfjobs{margin-top:12px;padding-top:12px;border-top:1px solid var(--border,rgba(128,128,128,.25));gap:10px;align-items:center;flex-wrap:wrap}
 .sflive .sfbanner{margin-top:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 /* the roof, live (1.11.5): a small observatory whose roof slides, two clocks, a day of roof history */
+.setupbad{margin-top:6px;padding:8px 12px;border-radius:10px;background:#b3261e;color:#fff;font-size:13px;font-weight:600;max-width:760px;line-height:1.35}
 .sfsky{padding:16px 18px}
 .sfskytop{display:grid;grid-template-columns:auto minmax(190px,1.3fr) minmax(150px,1fr) minmax(150px,1fr);gap:14px 22px;align-items:center}
 .sfroofart{width:168px;height:101px;display:block;border-radius:12px}
@@ -2550,7 +2568,8 @@ button.linkbtn:disabled{opacity:.5;cursor:default}
       <circle cx="50" cy="38" r="1.4" fill="#cfe0ff"/><circle cx="14" cy="44" r="1.1" fill="#cfe0ff"/>
       <path d="M32 14l4.2 10.6L47 28l-10.8 3.4L32 42l-4.2-10.6L17 28l10.8-3.4z" fill="#3987e5"/></svg>
     <div><h1>FITS Importer</h1><div class="sub">by BrettjoAstro · backup-first · everything local</div>
-      <div class="safe" id="safeLine" hidden></div></div>
+      <div class="safe" id="safeLine" hidden></div>
+      <div class="setupbad" id="setupLine" role="alert" hidden></div></div>
   </div>
   <span class="pill"><span class="dot" id="camDot"></span><span id="camText">checking…</span></span>
   <span class="pill"><span class="dot" id="busyDot"></span><span id="statusText">idle</span></span>
@@ -3339,7 +3358,7 @@ async function deskOpen(rel){
     ${facts?`<div class="ad-facts">${facts}</div>`:""}
     <div class="ad-path"><code id="deskPath">${esc(r.abs)}</code><button id="deskCopy">Copy path</button></div>
     <div class="ad-btns"><button class="primary" data-open="${esc(r.rel)}">Open folder</button>
-      <button id="deskSiril"${desk&&desk.sirilFound?"":` title="Siril not found at ${esc((desk&&desk.sirilPath)||"")}"`}>Start Siril here</button></div>
+      <button id="deskSiril"${desk&&desk.sirilFound?(desk.sirilWorkRoot?` title="Siril works in ${esc(desk.sirilWorkRoot)}, in a folder named after this one. Nothing is written in the archive."`:""):` title="Siril not found at ${esc((desk&&desk.sirilPath)||"")}"`}>${desk&&desk.sirilWorkRoot?"Start Siril on the processing disk":"Start Siril here"}</button></div>
     <div id="deskMsg" aria-live="polite"></div>
     <p class="ad-hint">For PixInsight WBPP, SyQon or Lightroom: open the folder and drag the nights in. A master opens in PixInsight and a finished picture in its usual app, from the lists below.</p>
     ${folderRows(r.nights,"Nights")}
@@ -3359,7 +3378,7 @@ async function deskOpen(rel){
   }));
   $("#deskSiril").addEventListener("click",async()=>{
     const res=await api("/api/archive/siril",{rel:r.rel});
-    msg(res.ok?"Siril is starting in this folder.":(res.error||"Couldn't start Siril."),!res.ok);
+    msg(res.ok?(desk&&desk.sirilWorkRoot&&res.workdir?"Siril is starting in "+res.workdir+" (not in the archive).":"Siril is starting in this folder."):(res.error||"Couldn't start Siril."),!res.ok);
   });
   $("#deskCopy").addEventListener("click",async()=>{
     try{ await navigator.clipboard.writeText(r.abs); msg("Path copied."); }
@@ -3398,6 +3417,8 @@ async function tick(){
     $("#statusText").textContent=busy?s.status+"…":"idle";
     ["btnScan","btnEject"].forEach(id=>$("#"+id).disabled=busy||!s.cameraPresent);
     $("#btnReport").disabled=busy;
+    const sp=Array.isArray(s.setupProblems)?s.setupProblems:[], spl=$("#setupLine");
+    if(spl){ spl.hidden=!sp.length; const t=sp.join("  "); if(spl.textContent!==t) spl.textContent=t; }
     const sum=s.statusSummary, sl=$("#safeLine");
     sl.hidden=!sum;
     if(sum){ sl.textContent=sum.text; sl.className="safe"+(sum.safe?"":" warn");
@@ -3935,11 +3956,69 @@ def serve(port=None, open_browser=False):
         server.server_close()
 
 
+def quit_running_panel(port, wait_s=15):
+    """--quit-panel (1.12.0): ask THIS importer's panel on this computer to
+    stop the polite way, through its own /api/quit, as the page would. The
+    Desktop Restart button asks this first, so a restart never cuts an import
+    in half. Returns 0 when it stopped or none was running, 3 when it is busy
+    (mid-job, or a question on screen: it is left alone), 1 when something
+    answers on the port that is not this importer's panel or will not stop."""
+    import urllib.request, urllib.error
+    if eng.TEST_ROOT and int(port) == 8765:
+        print("TEST MODE: port 8765 is never used under a test.")
+        return 1
+    base = f"http://127.0.0.1:{port}"
+    try:
+        with urllib.request.urlopen(base + "/api/ping", timeout=4) as r:
+            ping = json.loads(r.read().decode("utf-8", "replace"))
+    except (OSError, ValueError):
+        print("No panel is running.")
+        return 0
+    if ping.get("app") != "astro-import" or ping.get("instance") != INSTANCE:
+        print("Something else answers on the panel's port; it was left alone.")
+        return 1
+    try:
+        with urllib.request.urlopen(base + "/", timeout=6) as r:
+            page = r.read().decode("utf-8", "replace")
+        m = re.search(r'const TOKEN="([^"]+)"', page)
+        req = urllib.request.Request(base + "/api/quit", data=b"{}", method="POST",
+                                     headers={"Content-Type": "application/json", "X-Astro-Token": m.group(1) if m else ""})
+        with urllib.request.urlopen(req, timeout=6) as r:
+            ok = bool(json.loads(r.read().decode("utf-8", "replace")).get("ok"))
+    except urllib.error.HTTPError as e:
+        if e.code == 409:
+            print("The importer is in the middle of a job (or is asking a question). It was left running: "
+                  "nothing was interrupted. Try again when it has finished.")
+            return 3
+        print(f"The panel would not stop (HTTP {e.code}).")
+        return 1
+    except (OSError, ValueError) as e:
+        print(f"The panel did not answer ({e}).")
+        return 1
+    if not ok:
+        return 1
+    t0 = time.time()
+    while time.time() - t0 < wait_s:
+        try:
+            urllib.request.urlopen(base + "/api/ping", timeout=2).close()
+        except (OSError, ValueError):
+            print("The panel has stopped.")
+            return 0
+        time.sleep(0.3)
+    print("The panel said yes but is still there.")
+    return 1
+
+
 def main():
     p = argparse.ArgumentParser(description="BrettjoAstro FITS Importer control panel")
     p.add_argument("--port", type=int, default=eng.panel_port())
     p.add_argument("--no-browser", action="store_true")
+    p.add_argument("--quit-panel", action="store_true",
+                   help="ask the running panel to stop (only when it is idle), then exit: 0 stopped or none "
+                        "running, 3 busy and left alone, 1 it would not stop")
     args = p.parse_args()
+    if args.quit_panel:
+        sys.exit(quit_running_panel(args.port))
     serve(args.port, open_browser=not args.no_browser)
 
 

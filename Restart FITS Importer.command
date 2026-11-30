@@ -12,6 +12,13 @@ if "$PYTHON" "$HOME/bin/astro-import.py" --app-owner >/dev/null 2>&1; then
 fi
 # <<< app-owner check
 echo "Restarting the FITS Importer panel..."
+# 1.12.0: ask the panel to stop first. It says no while it is importing, and
+# then nothing is touched (exit 3); anything else falls through to pkill.
+"$PYTHON" "$HOME/bin/astro-app.py" --quit-panel
+if [ $? -eq 3 ]; then
+    echo "Nothing was restarted. Double-click this again when the job has finished."
+    exit 1
+fi
 # match the web panel only (python … ~/bin/astro-app.py), never an editor
 # that happens to have the file open (1.4.3, V9), never the app (1.5.3)
 pkill -f "[Pp]ython[^ ]* .*$HOME/bin/(asiair|astro)-app\.py" 2>/dev/null

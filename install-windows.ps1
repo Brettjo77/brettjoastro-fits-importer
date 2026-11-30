@@ -198,9 +198,13 @@ if (-not (Test-Path -LiteralPath $cfg)) {
     Ok "Config kept: $cfg"
 }
 $archiveSet = $false
+# where frames land, for the closing line: the import folder config.json names (1.12.0), else the default
+$landing = Join-Path $env:USERPROFILE 'Documents\Astro'
 try {
     $cj = Get-Content -LiteralPath $cfg -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($cj.ASTRO_ARCHIVE_MOUNT -and (Test-Path -LiteralPath $cj.ASTRO_ARCHIVE_MOUNT)) { $archiveSet = $true; $archive = $cj.ASTRO_ARCHIVE_MOUNT }
+    $landingSet = $cj.PSObject.Properties['ASTRO_IMPORT_ROOT']
+    if ($landingSet -and $landingSet.Value) { $landing = [string]$landingSet.Value }
 } catch { Warn "config.json does not parse - check it: $cfg" }
 
 # ── 4. Watcher at logon (Startup folder shortcut — no admin needed) ──────────
@@ -229,13 +233,23 @@ if %errorlevel% equ 0 (
     exit /b 0
 )
 rem app-owner check: end
-echo Restarting the FITS Importer panel...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-CimInstance Win32_Process | Where-Object { `$_.Name -match '^pythonw?\.exe$' -and `$_.CommandLine -match ([regex]::Escape(`$env:LOCALAPPDATA + '\BrettjoAstro\bin\') + 'astro-app\.py') } | ForEach-Object { Stop-Process -Id `$_.ProcessId -Force }"
+echo Restarting the FITS Importer...
+rem 1.12.0: ask the panel to stop first. It says no while it is importing, and then nothing is touched.
+"$py" -X utf8 "%LOCALAPPDATA%\BrettjoAstro\bin\astro-app.py" --quit-panel
+if %errorlevel% equ 3 (
+    echo.
+    echo Nothing was restarted. Press this button again when the job has finished.
+    pause
+    exit /b 1
+)
+rem whatever is left: a panel that did not answer, and the camera watcher, which must reread the settings too
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-CimInstance Win32_Process | Where-Object { `$_.Name -match '^pythonw?\.exe$' -and `$_.CommandLine -match ([regex]::Escape(`$env:LOCALAPPDATA + '\BrettjoAstro\bin\') + 'astro-(app|watch)\.py') } | ForEach-Object { Stop-Process -Id `$_.ProcessId -Force }"
 timeout /t 1 /nobreak >nul
-start "" "$pyw" -X utf8 "%LOCALAPPDATA%\BrettjoAstro\bin\astro-app.py" --no-browser
+start "" /D "%LOCALAPPDATA%\BrettjoAstro\bin" "$pyw" -X utf8 "%LOCALAPPDATA%\BrettjoAstro\bin\astro-app.py" --no-browser
 timeout /t 2 /nobreak >nul
+start "" /D "%LOCALAPPDATA%\BrettjoAstro\bin" "$pyw" -X utf8 "%LOCALAPPDATA%\BrettjoAstro\bin\astro-watch.py"
 start "" "http://127.0.0.1:8765"
-echo Done - the panel is open in your browser. You can close this window.
+echo Done - the panel is open in your browser and the camera watcher is running. You can close this window.
 "@
 # cmd.exe reads batch files in the OEM code page — write it that way, so a
 # Python path with an accented user name survives
@@ -366,6 +380,6 @@ if (-not $appOwns) {
     Write-Host "Open the FITs Importer App to import: it handles the cameras on this PC." -ForegroundColor White
 }
 Write-Host ""
-Write-Host "Frames go to $env:USERPROFILE\Documents\Astro (your C: workbench); the ledger lives in $state."
+Write-Host "Frames go to $landing; the ledger lives in $state (keep that folder: it is the importer's memory)."
 if ($archiveSet) { Write-Host "Verified frames are filed into the archive at $archive." }
 Write-Host ""

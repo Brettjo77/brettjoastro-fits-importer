@@ -56,7 +56,7 @@ from collections import defaultdict, deque
 from datetime import date, datetime, timedelta, timezone
 
 # One version for every platform (1.5.0: the Windows 11 edition joins the Mac).
-VERSION = "1.11.6"
+VERSION = "1.12.0"
 IS_WINDOWS = os.name == "nt"
 IS_MAC = sys.platform == "darwin"
 PLATFORM = "windows" if IS_WINDOWS else ("mac" if IS_MAC else "linux")
@@ -230,7 +230,9 @@ def _test_root_guard():
              ("ASTRO_CONTRACT_DIR", CONTRACT_DIR), ("ASTRO_FINALS_DIR", FINALS_DIR),
              ("ASTRO_OBSERVATORY_TEMPLATE", OBSERVATORY_TEMPLATE), ("ASTRO_PHONE_DIR", PHONE_DIR),
              ("STARFRONT_SHARE", STARFRONT_SHARE), ("STARFRONT_ROOF_SHARE", STARFRONT_ROOF_SHARE),
-             ("STARFRONT_ROOF_FILE", STARFRONT_ROOF_FILE)]
+             ("STARFRONT_ROOF_FILE", STARFRONT_ROOF_FILE),
+             ("ASTRO_PROCESSING_DIR", ASTRO_PROCESSING_DIR), ("ASTRO_IMPORT_ROOT", ASTRO_IMPORT_ROOT),
+             ("ASTRO_TEST_SYSTEM_ROOT", os.environ.get("ASTRO_TEST_SYSTEM_ROOT"))]
     paths += [("SEESTAR_VOLUME", v) for v in SEESTAR_VOLUMES]
     paths += [("ASTRO_DRIVE_ROOTS", r)
               for r in (os.environ.get("ASTRO_DRIVE_ROOTS") or "").split(os.pathsep)]
@@ -254,14 +256,60 @@ _CONFIG_PATH = os.path.expanduser(os.environ.get(
     "ASIAIR_CONFIG", os.path.join(_DEF_STATE, "config.json")))
 if TEST_ROOT and _CONFIG_PATH and not _within(_CONFIG_PATH, TEST_ROOT):
     _test_refuse(f"ASIAIR_CONFIG is outside the test root {TEST_ROOT}: {_CONFIG_PATH}")
+# 1.12.0: a config.json that is THERE and does not read used to become {} without a word, and
+# every destination fell back to its default: on the PC, the system drive. One unescaped
+# backslash in a hand edit is enough ("P:\Astro" must be written "P:\\Astro" or "P:/Astro").
+# CONFIG_BROKEN holds why; config_refusal() is what an import, a pull and a ship ask.
+CONFIG_BROKEN = None
 try:
     # utf-8-sig: Notepad on Windows writes a byte-order mark (1.7.0)
     with open(_CONFIG_PATH, encoding="utf-8-sig") as _cf:
         _CONFIG = json.load(_cf)
     if not isinstance(_CONFIG, dict):
+        CONFIG_BROKEN = "it holds a JSON value that is not a set of settings ({...})"
         _CONFIG = {}
-except (OSError, ValueError):
+except FileNotFoundError:
     _CONFIG = {}
+except ValueError as _ce:
+    CONFIG_BROKEN = f"it is not valid JSON ({_ce})"
+    _CONFIG = {}
+except OSError as _ce:
+    CONFIG_BROKEN = f"it could not be opened ({_ce.strerror or _ce})"
+    _CONFIG = {}
+
+def _config_signature():
+    """(size, sha256) of config.json as it is on disk now, or None when it is
+    not there. Cheap: the file is a few hundred bytes."""
+    try:
+        with open(_CONFIG_PATH, "rb") as f:
+            raw = f.read(4 * 1024 * 1024)
+        return (len(raw), hashlib.sha256(raw).hexdigest())
+    except OSError:
+        return None
+
+_CONFIG_SIG = _config_signature()
+
+def config_changed():
+    """Has config.json changed on disk since this process read it? The panel
+    and the watcher read it once, at start: an import from a panel started
+    before the folders were moved would land in the OLD folders (1.12.0)."""
+    return _config_signature() != _CONFIG_SIG
+
+def config_refusal():
+    """Why nothing may be imported, pulled or filed right now because of
+    config.json itself, or None. On Windows (and where a test asks for it)
+    a settings file that is there and cannot be read stops the work: with
+    it unread every folder falls back to its default on the system drive.
+    The Mac's defaults are its real folders, so there it only warns."""
+    if not CONFIG_BROKEN:
+        return None
+    words = (f"The settings file {_CONFIG_PATH} is there but could not be read: {CONFIG_BROKEN}. "
+             f"Until it is put right the importer would fall back to its default folders")
+    strict = IS_WINDOWS or os.environ.get("ASTRO_CONFIG_STRICT") == "1"
+    if not strict:
+        return None
+    return (words + " on the system drive, so nothing is imported, pulled or filed. In a path write "
+            "two backslashes (\"P:\\\\Astro\\\\Import\") or forward slashes (\"P:/Astro/Import\").")
 
 def _env_path(var, default):
     value = os.environ.get(var) or _CONFIG.get(var)
@@ -397,12 +445,8 @@ def _drive_roots():
         system = (os.environ.get("SystemDrive") or "C:").upper().rstrip("\\")
         # drives that hold this tool's own folders (the archive on E:, the
         # workbench, the ledger) are never cameras, whatever is on them
-        ours = {os.path.splitdrive(os.path.abspath(p))[0].upper()
-                for p in (ARCHIVE_MOUNT, DEST_DIR, STATE_DIR, MIRROR_DIR, LIBRARY_DIR)
-                if p}
-        exclude = {x.strip().upper().rstrip("\\").rstrip(":")[:1] + ":" for x in
-                   str(os.environ.get("ASTRO_DRIVE_EXCLUDE") or _CONFIG.get("ASTRO_DRIVE_EXCLUDE") or "")
-                   .replace(";", ",").split(",") if x.strip()}
+        ours = own_drive_letters(own_folders())
+        exclude = drive_exclude_set(os.environ.get("ASTRO_DRIVE_EXCLUDE") or _CONFIG.get("ASTRO_DRIVE_EXCLUDE"))
         for i in range(26):
             if not mask & (1 << i):
                 continue
@@ -420,6 +464,43 @@ def _drive_roots():
     except Exception:
         pass
     return roots
+
+def drive_exclude_set(value):
+    """ASTRO_DRIVE_EXCLUDE as a set of drive letters ('P:'). It may be
+    written 'P:,D:', 'P:;D:', 'p:\\', or as a JSON list ["P:", "D:"] (1.12.0:
+    a list used to exclude nothing, without a word)."""
+    if isinstance(value, str) and value.strip().startswith("["):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            pass
+    parts = [str(x) for x in value] if isinstance(value, (list, tuple)) \
+        else str(value or "").replace(";", ",").split(",")
+    out = set()
+    for x in parts:
+        x = x.strip().upper()
+        if x and x[0].isalpha() and (len(x) == 1 or x[1] == ":"):
+            out.add(x[0] + ":")
+    return out
+
+def own_folders():
+    """Every folder this tool keeps its own things in: the archive, the
+    ledger, and each place frames land or are worked on. A drive that holds
+    one of them is never a camera (1.12.0 adds the Seestar trees, the
+    receipts and the processing folder: on the PC they are on P:)."""
+    g = globals()
+    names = ("ARCHIVE_MOUNT", "DEST_DIR", "STATE_DIR", "MIRROR_DIR", "LIBRARY_DIR", "SEESTAR_DEST_S30",
+             "SEESTAR_DEST_S30_ORIG", "SEESTAR_DEST_S50", "SEESTAR_DEST_S50PRO", "SEESTAR_DEST_S50PRO_STARFRONT",
+             "RECEIPT_BASE", "ASTRO_PROCESSING_DIR", "ASTRO_IMPORT_ROOT")
+    return [g[n] for n in names if g.get(n)]
+
+def own_drive_letters(paths):
+    out = set()
+    for p in paths:
+        m = re.match(r"^[A-Za-z]:", os.path.abspath(p) if IS_WINDOWS else str(p))
+        if m:
+            out.add(m.group(0).upper())
+    return out
 
 _VOL_CACHE = {"t": 0.0}
 
@@ -888,6 +969,60 @@ FINALS_DIR = _env_path(
 # isn't a whole number in its range falls back to the default, and
 # build_projects says so in a notice (CONFIG_WARNINGS) rather than guessing.
 CONFIG_WARNINGS = []
+if CONFIG_BROKEN:
+    CONFIG_WARNINGS.append(f"config.json is there but could not be read ({CONFIG_BROKEN}): every setting is at its default")
+
+class ConfigRefused(SystemExit):
+    """A job stopped by config.json itself (1.12.0). A SystemExit, like
+    FitsUnavailable: the panel's _run fails only that job and says why."""
+    def __init__(self, why):
+        super().__init__(2)
+        self.why = why
+
+def _refuse_on_config(doing):
+    """Stop a job that would write frames while this computer's set-up says
+    no (the settings unreadable or changed, the import drive or its marker
+    missing, a destination on the system drive against the rule)."""
+    probs = setup_problems()
+    if probs:
+        error(f"{doing}. {probs[0]}")
+        for more in probs[1:]:
+            error(more)
+        emit("config-refused", why=probs[0])
+        raise ConfigRefused(probs[0])
+
+def setup_problems():
+    """Everything about this computer's set-up that stops an import, a pull
+    or a ship right now, in words, for the panel's banner and the CLI
+    (1.12.0). Empty when all is well."""
+    out = []
+    why = config_refusal()
+    if why:
+        out.append(why)
+    if config_changed():
+        out.append("The settings file (config.json) has changed since the importer started, so this window still "
+                   "has the OLD folders in mind. Restart it (Restart FITS Importer on the Desktop, or quit and "
+                   "reopen) before importing: nothing is imported until then.")
+    why = import_root_problem()
+    if why:
+        out.append(why)
+    on_sys = system_drive_roots()
+    if on_sys and ASTRO_OFF_SYSTEM_DRIVE:
+        names = "; ".join(f"{what} ({folder})" for _k, what, folder in on_sys[:4])
+        out.append(f"Astro data is set to stay off the system drive, but these are on it: {names}"
+                   + (f"; and {len(on_sys) - 4} more" if len(on_sys) > 4 else "")
+                   + ". Nothing is imported or pulled until config.json points them elsewhere "
+                     "(or ASTRO_OFF_SYSTEM_DRIVE is set to false).")
+    return out
+
+def setup_warnings():
+    """Set-up notes that stop nothing (1.12.0): on Windows, destinations on
+    the system drive while no rule about it has been chosen."""
+    on_sys = system_drive_roots()
+    if on_sys and ASTRO_OFF_SYSTEM_DRIVE is None:
+        return [f"{len(on_sys)} of this computer's astro folders are on the system drive "
+                f"({on_sys[0][2]}{' and others' if len(on_sys) > 1 else ''}). --move-workbench moves them."]
+    return []
 def _env_rule(var, default, lo, hi):
     raw = os.environ.get(var)
     if raw is None:
@@ -1071,6 +1206,171 @@ SF_PAUSE_FLAG = "starfront-pause"
 SF_VPN_HOLD_FLAG = "starfront-vpn-hold"
 SF_LEDGER_SAVE_EVERY = 25           # the pull saves the ledger after this many files, and at the end
 SF_RETRY_WAITS = (5, 15, 45)        # seconds before a file's second, third and fourth try after a dropped link
+# ── 1.12.0: where this computer may keep astro data (the PC's P: drive move, 30 Nov 2026) ──
+# ASTRO_PROCESSING_DIR: where Siril and PixInsight work ("Start Siril here" opens the target's
+#   folder under it). Empty: not set.
+# ASTRO_OFF_SYSTEM_DRIVE: true = nothing astro may land on the system drive: an import or a pull is
+#   REFUSED while any destination, or the processing folder, is on it. Not set: said as a warning on
+#   Windows only (the Mac's home folder is its real workbench). --move-workbench writes true.
+# ASTRO_IMPORT_ROOT + ASTRO_IMPORT_ROOT_ID: the folder the destinations live under and the id in its
+#   marker file. Once set, an import or a pull is refused when the folder, the marker or the id is
+#   not there: the drive is unplugged, or another disk has taken its letter.
+ASTRO_PROCESSING_DIR = (_env_path("ASTRO_PROCESSING_DIR", "")
+                        if (os.environ.get("ASTRO_PROCESSING_DIR") or _CONFIG.get("ASTRO_PROCESSING_DIR")) else "")
+_OFF_SYS_RAW = os.environ.get("ASTRO_OFF_SYSTEM_DRIVE", _CONFIG.get("ASTRO_OFF_SYSTEM_DRIVE"))
+ASTRO_OFF_SYSTEM_DRIVE = None if _OFF_SYS_RAW is None else _env_flag("ASTRO_OFF_SYSTEM_DRIVE", False)
+ASTRO_IMPORT_ROOT = (_env_path("ASTRO_IMPORT_ROOT", "")
+                     if (os.environ.get("ASTRO_IMPORT_ROOT") or _CONFIG.get("ASTRO_IMPORT_ROOT")) else "")
+ASTRO_IMPORT_ROOT_ID = _env_text("ASTRO_IMPORT_ROOT_ID", "")
+IMPORT_MARKER_NAME = "BrettjoAstro import folder - do not delete.txt"
+IMPORT_FREE_MARGIN = 5 * 1024 ** 3            # an import leaves this much free where the frames land
+
+def import_roots():
+    """[(setting, what it is, folder)] for every folder this computer lands
+    astro data in or works on it: the guards and the move walk this list."""
+    out = [("ASIAIR_DEST", "the ASIAir's frames", DEST_DIR),
+           ("ASIAIR_CAL_LIBRARY", "the calibration library", LIBRARY_DIR),
+           ("SEESTAR_DEST_S30", "the Seestar S30 Pro's frames", SEESTAR_DEST_S30),
+           ("SEESTAR_DEST_S30_ORIG", "the Seestar S30's frames", SEESTAR_DEST_S30_ORIG),
+           ("SEESTAR_DEST_S50", "the Seestar S50's frames", SEESTAR_DEST_S50),
+           ("SEESTAR_DEST_S50PRO", "the Seestar S50 Pro's frames", SEESTAR_DEST_S50PRO),
+           ("SEESTAR_DEST_S50PRO_STARFRONT", "the Starfront Seestar's frames", SEESTAR_DEST_S50PRO_STARFRONT)]
+    if ASTRO_PROCESSING_DIR:
+        out.append(("ASTRO_PROCESSING_DIR", "the processing folder", ASTRO_PROCESSING_DIR))
+    return out
+
+def on_system_drive(path):
+    """Is this folder on the drive Windows itself is on? Never true on the
+    Mac. A test names a folder to stand in for that drive
+    (ASTRO_TEST_SYSTEM_ROOT), since a test never touches a drive letter."""
+    if not path:
+        return False
+    if TEST_ROOT:
+        stand_in = os.environ.get("ASTRO_TEST_SYSTEM_ROOT")
+        return bool(stand_in) and _within(path, stand_in)
+    if not IS_WINDOWS:
+        return False
+    sysdrive = (os.environ.get("SystemDrive") or "C:").rstrip("\\/").upper()
+    return os.path.splitdrive(os.path.abspath(path))[0].upper() == sysdrive
+
+def system_drive_roots():
+    """The destinations that are on the system drive now: [(setting, what, folder)]."""
+    return [r for r in import_roots() if on_system_drive(r[2])]
+
+def import_marker_path(root=None):
+    return os.path.join(root or ASTRO_IMPORT_ROOT, IMPORT_MARKER_NAME)
+
+def read_import_marker(root=None):
+    """The id in the marker file of an import root, or None (no folder, no
+    marker, or a marker without an id)."""
+    try:
+        with open(import_marker_path(root), encoding="utf-8-sig", errors="replace") as f:
+            for line in f.read(8192).splitlines():
+                m = re.match(r"^\s*id:\s*([0-9a-fA-F-]{8,64})\s*$", line)
+                if m:
+                    return m.group(1).lower()
+    except OSError:
+        return None
+    return None
+
+def write_import_marker(root, marker_id=None):
+    """Make the marker in an import root (exclusive create: an existing one
+    is kept and its id returned). The note doubles as the pointer to where
+    the ledger lives (Brett's decision 1, 30 Nov 2026). Returns the id."""
+    have = read_import_marker(root)
+    if have:
+        return have
+    marker_id = (marker_id or uuid.uuid4().hex).lower()
+    path = import_marker_path(root)
+    _confine(path, "the import folder's marker")
+    os.makedirs(root, exist_ok=True)
+    text = ("BRETTJOASTRO FITS IMPORTER: THIS IS WHERE NEW FRAMES LAND\r\n"
+            "\r\n"
+            "Do not delete, move or rename this file or this folder. The importer looks for\r\n"
+            "this note before every import and every Starfront pull, so that frames are never\r\n"
+            "written to the wrong disk when this drive is unplugged or its letter changes.\r\n"
+            "\r\n"
+            "The importer's own records (the ledger, the settings) are NOT here. They are on\r\n"
+            f"the system drive, in:\r\n  {STATE_DIR}\r\n"
+            "and must not be deleted either.\r\n"
+            "\r\n"
+            f"id: {marker_id}\r\n"
+            f"Written by the importer on {machine_identity()['label']}, {_utc_iso()[:10]}.\r\n")
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o644)
+    except FileExistsError:
+        return read_import_marker(root)
+    with os.fdopen(fd, "wb") as f:
+        f.write(text.encode("utf-8"))
+    return marker_id
+
+def import_root_problem():
+    """Why the import root cannot be trusted right now, or None (also None
+    when no root is configured: a computer that has not been moved)."""
+    if not ASTRO_IMPORT_ROOT:
+        return None
+    if not os.path.isdir(ASTRO_IMPORT_ROOT):
+        return (f"The import folder {ASTRO_IMPORT_ROOT} is not there (is the drive connected?), so nothing is "
+                f"imported or pulled: frames must never land anywhere else.")
+    have = read_import_marker()
+    if not have:
+        return (f"The import folder {ASTRO_IMPORT_ROOT} has lost its marker note ({IMPORT_MARKER_NAME}), so the "
+                f"importer cannot tell it is the right disk and nothing is imported or pulled.")
+    if ASTRO_IMPORT_ROOT_ID and have != ASTRO_IMPORT_ROOT_ID.lower():
+        return (f"The disk at {ASTRO_IMPORT_ROOT} is not the one the importer was set up on (its marker note carries "
+                f"another id), so nothing is imported or pulled.")
+    return None
+
+def local_free(path):
+    """Free bytes on the disk a local folder is (or will be) on, or None when
+    it can't be told: asked of the nearest folder that exists. A test names
+    the bytes itself (ASTRO_TEST_LOCAL_FREE)."""
+    if TEST_ROOT and os.environ.get("ASTRO_TEST_LOCAL_FREE"):
+        try:
+            return int(os.environ["ASTRO_TEST_LOCAL_FREE"])
+        except ValueError:
+            return None
+    p = os.path.abspath(path)
+    for _ in range(64):
+        if os.path.isdir(p):
+            try:
+                return int(shutil.disk_usage(p).free)
+            except OSError:
+                return None
+        parent = os.path.dirname(p)
+        if parent == p:
+            return None
+        p = parent
+    return None
+
+def scan_new_bytes(scan):
+    """How many bytes an import of this scan would copy: every list of new
+    files a target carries ('new', 'new_stacks', 'new_jpgs'…), plus an
+    ASIAir scan's calibration frames. A file with no size counts nothing."""
+    total = 0
+    for t in (scan or {}).get("targets") or []:
+        if not isinstance(t, dict) or t.get("skipped"):
+            continue
+        for k, v in t.items():
+            if k.startswith("new") and isinstance(v, list):
+                total += sum(int(f.get("size") or 0) for f in v if isinstance(f, dict))
+    total += sum(int(f.get("size") or 0) for f in ((scan or {}).get("calibration") or []) if isinstance(f, dict))
+    return total
+
+def import_space_problem(dest, need, what="this import"):
+    """Words when the disk `dest` is on has not the room for `need` bytes and
+    IMPORT_FREE_MARGIN to spare, else None (also when the free space cannot
+    be told, or nothing is to be copied)."""
+    if not need:
+        return None
+    free = local_free(dest)
+    margin = 0 if (TEST_ROOT and not os.environ.get("ASTRO_TEST_LOCAL_FREE")) else IMPORT_FREE_MARGIN
+    if free is None or free - need >= margin:
+        return None
+    return (f"This computer has {human_size(free)} free where the frames go ({dest}), and {what} needs "
+            f"{human_size(need)} with {human_size(margin)} to spare. Make room first, then import: nothing "
+            f"was copied and the camera is untouched.")
+
 _test_root_guard()
 
 # One-time migration from the pre-unification state locations (spec §1).
@@ -3164,6 +3464,7 @@ def run_import(state, args, only_targets=None):
     # copying them, unrecorded (adopted by size alone, unverified, next time).
     # Now nothing is copied, marked or ledgered unless it loads.
     get_fits()
+    _refuse_on_config("Nothing imported")
     dry_run = args.dry_run
     checksum = not args.no_checksum
     loose = args.loose_cal
@@ -3183,6 +3484,15 @@ def run_import(state, args, only_targets=None):
 
     scan = scan_camera(state)
     scope_lookup = load_equipment_scope_lookup()
+    # 1.12.0: is there room where the frames land? Asked before the first byte (the library
+    # backup included), so a full disk never leaves an import half done.
+    why_space = import_space_problem(DEST_DIR, scan_new_bytes(scan), "this import")
+    if why_space and not dry_run:
+        error(f"Nothing imported. {why_space}")
+        emit("config-refused", why=why_space)
+        raise ConfigRefused(why_space)
+    if why_space:
+        warn(why_space)
 
     if not dry_run:
         if scan.get("incomplete"):
@@ -4662,6 +4972,16 @@ def only_on_this_machine(state):
 # read "421 frames only on the Mac" for 421 ledger rows whose files were not on
 # the Mac at all: moved or deleted by hand long before, never recorded on the
 # archive. Those are counted apart and never called safe or unsafe here.
+def _dest_under(dest, roots):
+    """Is a ledger row's folder under one of these roots (each normcased,
+    absolute, ending in the separator)? The row's own spelling may mix
+    separators ('C:\\Users\\brett/Documents/Astro'): it is normalised first."""
+    try:
+        d = os.path.normcase(os.path.abspath(os.path.normpath(str(dest)))) + os.sep
+    except (TypeError, ValueError):
+        return False
+    return any(d.startswith(r) for r in roots)
+
 def _live_workbench_roots():
     """The import folders of this computer that are there to be looked in: a
     root that is missing or empty (a disk not connected) tells nothing, and a
@@ -4970,6 +5290,37 @@ def archive_resolve(rel):
     path = os.path.join(ARCHIVE_MOUNT, *parts)
     return path if _within(path, ARCHIVE_MOUNT) else None
 
+def siril_workdir(rel):
+    """The folder Siril is started in for an archive folder: (path, None), or
+    (None, why). `rel` names the archive folder and is checked by
+    archive_resolve, for identity only. With no ASTRO_PROCESSING_DIR that
+    folder itself is the answer, as before 1.12.0. With one, Siril works in
+    <processing folder>/<the archive folder's own name>, made if missing and
+    always inside the processing folder: the archive is read, never worked
+    in, and Siril's big sequence files stay off the system drive."""
+    src = archive_resolve(rel)
+    if not src or not os.path.isdir(src):
+        return None, "not a folder in the archive"
+    if not ASTRO_PROCESSING_DIR:
+        return src, None
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", os.path.basename(os.path.normpath(src)))
+    name = re.sub(r"\s+", " ", name).strip(" .")
+    if not name or name in (".", ".."):
+        return None, "that folder's name cannot be used for a working folder"
+    work = os.path.join(ASTRO_PROCESSING_DIR, name)
+    if not _within(work, ASTRO_PROCESSING_DIR) or _within(work, ARCHIVE_MOUNT):
+        return None, "the working folder would not be inside the processing folder"
+    if on_system_drive(work) and ASTRO_OFF_SYSTEM_DRIVE:
+        return None, (f"the processing folder {ASTRO_PROCESSING_DIR} is on the system drive, and astro data is "
+                      f"set to stay off it")
+    try:
+        _confine(work, "Start Siril here")
+        os.makedirs(work, exist_ok=True)
+    except OSError as e:
+        return None, (f"the working folder {work} could not be made ({e.strerror or e}). Is the processing "
+                      f"drive connected?")
+    return work, None
+
 def _desk_rel(path):
     return _rel(path, ARCHIVE_MOUNT)
 
@@ -5047,6 +5398,7 @@ def archive_index(dataset=None):
             "datasetFound": bool(dataset), "datasetPath": OBSERVATORY_DATASET,
             "generatedAt": (dataset or {}).get("generatedAt"),
             "sirilFound": os.path.exists(SIRIL_EXE), "sirilPath": SIRIL_EXE,
+            "sirilWorkRoot": ASTRO_PROCESSING_DIR or None,
             "items": items}
 
 def _desk_kind(name, parent_rel):
@@ -5187,7 +5539,10 @@ def ship_plan(state, mount, own_rows=None):
     _tree_index = {}
     listings, tfolders = {}, {}     # per archive root; per (root, display, mosaic) (1.7.1 review)
     seeds = _ship_seeds(_all_ship_rows(mount, own_rows), mount)
-    home = os.path.expanduser("~")
+    # where a frame of this computer is looked for: its home folder, and (1.12.0) every import
+    # folder that is there, wherever it is. Before, a frame missing from a folder outside the home
+    # folder (the PC's P: drive) was passed over without a word.
+    ours = [os.path.normcase(os.path.abspath(os.path.expanduser("~"))) + os.sep] + _live_workbench_roots()
     for key, e in state.ledger["files"].items():
         if not e.get("verifiedAtImport") or e.get("archiveVerifiedAt") or e.get("tidiedAt"):
             continue
@@ -5207,7 +5562,7 @@ def ship_plan(state, mount, own_rows=None):
             src = _find_moved_file(dest, e["filename"], e.get("size"), _tree_index,
                                    allow_prefixed=True)
             if not src:
-                if dest.startswith(home):
+                if _dest_under(dest, ours):
                     notes.append(("missing on this computer", key))
                 continue
         seestar = e.get("device") == "seestar"
@@ -6193,6 +6548,12 @@ def run_ship(state, dry_run=False, mount=None, checksum=True):
         info("Nothing has been imported on this computer, so there is nothing to ship.")
         emit("ship", reachable=None, shipped=0, problems=0, nothing=True)
         return True
+    why_cfg = config_refusal()
+    if why_cfg:                               # 1.12.0: the archive's own place is a setting too
+        warn(f"Nothing shipped. {why_cfg}")
+        emit("ship", reachable=None, refused="config.json could not be read")
+        return False
+    ensure_state_note()
     bad = slug_problem()
     if bad:
         warn(f"Nothing shipped: {bad}.")
@@ -6809,6 +7170,46 @@ def archive_watch(mount=None, remember=True):
         _watch_save(d)
     return active_alarms() if remember else \
         ([{"kind": "history-lost", "short": short, "text": text, "since": None}] if lost else [])
+
+STATE_NOTE_NAME = "DO NOT DELETE - the importer's records.txt"
+
+def ensure_state_note():
+    """One plain-text note in the state folder saying what it is (1.12.0,
+    Brett's decision of 30 Nov 2026: the ledger and the settings stay on the
+    system drive, labelled so they are never tidied away). Created only when
+    missing, never rewritten. Returns the path when it made it."""
+    path = os.path.join(STATE_DIR, STATE_NOTE_NAME)
+    try:
+        _confine(path, "the note in the state folder")
+        if os.path.lexists(path) or not os.path.isdir(STATE_DIR):
+            return None
+        text = ("DO NOT DELETE, MOVE OR RENAME THIS FOLDER\r\n"
+                "\r\n"
+                "This is the BrettjoAstro FITS Importer's own memory on this computer:\r\n"
+                "\r\n"
+                "  - ledger.json: the record of every frame it has imported, with the proof\r\n"
+                "    (a fingerprint) that each copy is good, and where it was filed;\r\n"
+                "  - config.json: your settings (where frames land, the archive, Starfront);\r\n"
+                "  - the Starfront records (what is on the telescope, what came home).\r\n"
+                "\r\n"
+                "It is small and it stays on this drive on purpose, away from the disks the\r\n"
+                "images are worked on. No image is in here. If it is lost, no image is lost,\r\n"
+                "but the importer no longer knows what it has backed up, and nothing can be\r\n"
+                "safely cleared from a camera until that is rebuilt.\r\n"
+                "\r\n"
+                f"The importer expects it exactly here:\r\n  {STATE_DIR}\r\n"
+                "\r\n"
+                "If you are not sure, leave it and ask.\r\n"
+                "\r\n"
+                f"Written by the importer on {machine_identity()['label']}, {_utc_iso()[:10]}. "
+                "Nothing in here needs doing by hand.\r\n")
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o644)
+        with os.fdopen(fd, "wb") as f:
+            f.write(text.encode("utf-8"))
+        return path
+    except OSError as e:
+        debug(f"the note in the state folder could not be written: {e}")
+        return None
 
 def ensure_verify_note(mount=None):
     """The PC leaves one plain-text note in _verify saying what the folder is
@@ -8004,6 +8405,7 @@ def run_pc_tick(mount=None):
     if not os.path.isdir(mount):
         return {"ok": False, "why": "archive missing"}
     write_heartbeat(mount)
+    ensure_state_note()                # 1.12.0: what the state folder is, said in the folder itself
     ensure_verify_note(mount)          # 1.10.1: what _verify is, said in the folder itself
     archive_watch(mount)               # ...and an alarm within five minutes of it losing its history
     want = {}
@@ -8895,6 +9297,962 @@ def run_import_settings(state, path, dry_run=False):
     state.publish_mirror()
     success("Settings imported. The ledger was not touched.")
     return True
+
+# ═══════════════════════════════════════════════════════════════════════════
+# MOVING THE WORKBENCH TO ANOTHER DISK (1.12.0)
+# ═══════════════════════════════════════════════════════════════════════════
+# --move-workbench NEW copies every import folder of this computer under NEW,
+# proves each copy, respells the ledger and writes config.json. The originals
+# are not touched by it. --move-workbench-hold, a second and separate step,
+# reads every new copy once more and only then moves the originals into a
+# holding folder ON THEIR OWN DISK (a rename, never a delete: the one named
+# exception to rule 7, Brett's decisions 2 and 6 of 30 Nov 2026). Brett
+# deletes the holding folder himself.
+MOVE_SCHEMA = "workbench-move/1"
+MOVE_STATE_NAME = "workbench-move.json"
+MOVE_JOURNAL_NAME = "workbench-move-done.jsonl"
+MOVE_LAYOUT = (        # (setting, its name under the new import folder, a single file?)
+    ("ASIAIR_DEST", "ZWO ASI AIR", False),
+    ("ASIAIR_CAL_LIBRARY", "ASIAir Calibration Library", False),
+    ("SEESTAR_DEST_S30", "Seestar S30 Pro", False),
+    ("SEESTAR_DEST_S30_ORIG", "Seestar S30", False),
+    ("SEESTAR_DEST_S50", "Seestar S50", False),
+    ("SEESTAR_DEST_S50PRO", "Seestar S50 Pro", False),
+    ("SEESTAR_DEST_S50PRO_STARFRONT", "Seestar S50 Pro (Starfront)", False),
+    ("ASIAIR_MIRROR", "Import Status", False),
+    ("ASIAIR_RECEIPTS", "astrolog-receipts", False),
+    ("ASIAIR_EQUIPMENT", "equipment.json", True),
+)
+MOVE_DARK_FOLDER = "darklibrary"      # copied, and its originals left where they are
+
+def _mv_current():
+    """What each setting of MOVE_LAYOUT is in THIS process."""
+    return {"ASIAIR_DEST": DEST_DIR, "ASIAIR_CAL_LIBRARY": LIBRARY_DIR,
+            "SEESTAR_DEST_S30": SEESTAR_DEST_S30, "SEESTAR_DEST_S30_ORIG": SEESTAR_DEST_S30_ORIG,
+            "SEESTAR_DEST_S50": SEESTAR_DEST_S50, "SEESTAR_DEST_S50PRO": SEESTAR_DEST_S50PRO,
+            "SEESTAR_DEST_S50PRO_STARFRONT": SEESTAR_DEST_S50PRO_STARFRONT,
+            "ASIAIR_MIRROR": MIRROR_DIR, "ASIAIR_RECEIPTS": RECEIPT_BASE, "ASIAIR_EQUIPMENT": EQUIPMENT_JSON}
+
+def _mv_parts(path, winlike):
+    parts = re.split(r"[\\/]+", str(path)) if winlike else str(path).split("/")
+    while len(parts) > 1 and parts[-1] == "":
+        parts.pop()
+    return parts
+
+def mv_rewrite(path, pairs, winlike=None):
+    """A path from the ledger that is under one of the OLD roots, respelled
+    under that root's new place; None when it is under none of them. `pairs`:
+    [(old root, new root)]. A Windows row may mix its separators
+    ('C:\\Users\\brett/Documents/Astro/…') and differ in case: both are read,
+    and the answer is spelled the way the new root is."""
+    winlike = IS_WINDOWS if winlike is None else winlike
+    sep = "\\" if winlike else "/"
+    fold = (lambda x: x.casefold()) if winlike else (lambda x: x)
+    parts = _mv_parts(path, winlike)
+    for old, new in sorted(pairs, key=lambda pr: -len(str(pr[0]))):
+        op = _mv_parts(old, winlike)
+        if len(parts) >= len(op) and [fold(x) for x in parts[:len(op)]] == [fold(x) for x in op]:
+            rest = [x for x in parts[len(op):] if x]
+            return sep.join([str(new).rstrip("\\/" if winlike else "/")] + rest)
+    return None
+
+def _mv_key(path):
+    return os.path.normcase(os.path.normpath(str(path)))
+
+def _mv_why(e):
+    """Why a local copy or move failed, in the system's own words."""
+    return (getattr(e, "strerror", None) or str(e)) if isinstance(e, OSError) else str(e)
+
+def _mv_walk_root(path):
+    """The root handed to os.walk: on Windows always in the \\\\?\\ form, so a
+    file whose whole path is longer than 260 characters is still listed and
+    read (a deep Day folder plus a long frame name gets there)."""
+    if not IS_WINDOWS or str(path).startswith("\\\\?\\"):
+        return path
+    full = os.path.abspath(path)
+    return ("\\\\?\\UNC\\" + full[2:]) if full.startswith("\\\\") else ("\\\\?\\" + full)
+
+def _mv_state_path():
+    return os.path.join(STATE_DIR, MOVE_STATE_NAME)
+
+def _mv_journal_path():
+    return os.path.join(STATE_DIR, MOVE_JOURNAL_NAME)
+
+def mv_state_read():
+    got = _read_json_file(_mv_state_path())
+    return got if isinstance(got, dict) and got.get("schema") == MOVE_SCHEMA else None
+
+def _mv_state_write(doc):
+    path = _mv_state_path()
+    _confine(path, "the workbench move's record")
+    os.makedirs(STATE_DIR, exist_ok=True)
+    _atomic_write_json(path, doc)
+
+def _mv_journal_read():
+    """{old path: its last line} of the files already copied and proven."""
+    out = {}
+    try:
+        with open(_mv_journal_path(), encoding="utf-8") as f:
+            for line in f:
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue            # a line cut short by a crash: that file is simply done again
+                if isinstance(rec, dict) and rec.get("old"):
+                    out[rec["old"]] = rec
+    except OSError:
+        pass
+    return out
+
+class _MoveBar:
+    """One live line: 'Copying [███░░░] 41% · 5,120 of 13,535 files · 88.1 of
+    215.4 GB · 310 MB/s · about 7 min left'. Redrawn at most four times a
+    second; a finished bar ends its line."""
+    def __init__(self, label, files, total_bytes):
+        self.label, self.files, self.total = label, files, max(0, int(total_bytes))
+        self.n = self.done = 0
+        self.t0 = self.last = time.monotonic()
+        self.moved = 0                   # bytes really read in this run (speed)
+    def add(self, nbytes, counted=True):
+        self.done += nbytes
+        if counted:
+            self.moved += nbytes
+        self.draw()
+    def file_done(self):
+        self.n += 1
+        self.draw(force=self.n == self.files)
+    def draw(self, force=False):
+        now = time.monotonic()
+        if not force and now - self.last < 0.25:
+            return
+        self.last = now
+        frac = (self.done / self.total) if self.total else (self.n / self.files if self.files else 1.0)
+        frac = max(0.0, min(1.0, frac))
+        filled = int(frac * 30)
+        took = max(now - self.t0, 0.001)
+        rate = self.moved / took
+        left = (self.total - self.done) / rate if rate > 0 and self.total > self.done else 0
+        tail = (f" · {human_size(rate)}/s · about {max(1, int(left / 60))} min left"
+                if rate > 0 and left > 30 else "")
+        end = "\n" if self.n >= self.files else ""
+        print(f"\r  {self.label} [{'█' * filled}{'░' * (30 - filled)}] {int(frac * 100)}% · {self.n:,} of "
+              f"{self.files:,} files · {human_size(self.done)} of {human_size(self.total)}{tail}   ",
+              end=end, flush=True)
+
+def _mv_map(new_root):
+    """The explicit map for a new move: one entry per setting, from what this
+    process holds now. A resumed move never calls this: it reads the map it
+    saved, because by then config.json may already name the new folders."""
+    cur = _mv_current()
+    return [{"key": key, "old": os.path.abspath(cur[key]), "new": os.path.join(new_root, name),
+             "isFile": is_file} for key, name, is_file in MOVE_LAYOUT]
+
+def _mv_walk(entry):
+    """Every file under one old root, links and junctions never followed:
+    ([{rel, size, mtimeNs, link}], [folders], [what was passed over])."""
+    old = entry["old"]
+    files, dirs, passed = [], [], []
+    if entry.get("isFile"):
+        if os.path.isfile(old) and not os.path.islink(old):
+            st = os.stat(old)
+            files.append({"rel": "", "size": st.st_size, "mtimeNs": st.st_mtime_ns, "link": None})
+        return files, dirs, passed
+    if not os.path.isdir(old):
+        return files, dirs, passed
+    is_junction = getattr(os.path, "isjunction", lambda _p: False)
+    top = _mv_walk_root(old)
+    for dirpath, dirnames, filenames in os.walk(top):
+        for d in sorted(dirnames):
+            full = os.path.join(dirpath, d)
+            if os.path.islink(full) or is_junction(full):
+                dirnames.remove(d)
+                passed.append(os.path.relpath(full, top) + " (a link to a folder)")
+            else:
+                dirs.append(os.path.relpath(full, top))
+        dirnames.sort()
+        for fn in sorted(filenames):
+            full = os.path.join(dirpath, fn)
+            try:
+                st = os.lstat(full)
+            except OSError as e:
+                passed.append(f"{os.path.relpath(full, top)} ({_mv_why(e)})")
+                continue
+            if not stat.S_ISREG(st.st_mode):
+                passed.append(os.path.relpath(full, top) + " (not a plain file)")
+                continue
+            link = f"{st.st_dev}:{st.st_ino}" if st.st_nlink > 1 and st.st_ino else None
+            files.append({"rel": os.path.relpath(full, top), "size": st.st_size,
+                          "mtimeNs": st.st_mtime_ns, "link": link})
+    return files, dirs, passed
+
+def _mv_ledger_index(state):
+    """{normalised path of a ledgered file on this computer: ([ledger keys], {its proven fingerprints})}."""
+    out = {}
+    for key, e in ((state.ledger or {}).get("files") or {}).items():
+        if not isinstance(e, dict) or not e.get("dest") or not e.get("filename"):
+            continue
+        k = _mv_key(os.path.join(str(e["dest"]), str(e["filename"])))
+        keys, shas = out.setdefault(k, ([], set()))
+        keys.append(key)
+        if e.get("sha256"):
+            shas.add(str(e["sha256"]).lower())
+    # calibration: the Library copy and every Day folder it is linked into
+    for c in ((state.ledger or {}).get("calibration") or {}).values():
+        if not isinstance(c, dict) or not c.get("sha256") or not c.get("filename"):
+            continue
+        places = [os.path.join(LIBRARY_DIR, c["libraryPath"])] if c.get("libraryPath") else []
+        kind_dir = LIB_SUBDIR.get(c.get("frameType"))
+        if kind_dir:
+            places += [os.path.join(DEST_DIR, link, "calibration", kind_dir, c["filename"])
+                       for link in (c.get("linkedInto") or []) if isinstance(link, str)]
+        for place in places:
+            out.setdefault(_mv_key(place), ([], set()))[1].add(str(c["sha256"]).lower())
+    return out
+
+def _mv_default_holding(entries, stamp):
+    olds = [e["old"] for e in entries if not e.get("isFile") and os.path.isdir(e["old"])] \
+        or [os.path.dirname(e["old"]) for e in entries]
+    drive = os.path.splitdrive(olds[0])[0]
+    if drive and not TEST_ROOT:
+        return f"{drive}\\_hold\\{stamp[:10]}"
+    try:
+        common = os.path.commonpath(olds)
+    except ValueError:
+        common = olds[0]
+    return os.path.join(os.path.dirname(common.rstrip("\\/")) or common, "_hold", stamp[:10])
+
+def _mv_refusals(new_root, entries, resumed):
+    """Why this move may not run at all, in words (a list; empty: go on)."""
+    out = []
+    if CONFIG_BROKEN:
+        out.append(f"the settings file {_CONFIG_PATH} is there but could not be read ({CONFIG_BROKEN}), so it "
+                   f"cannot be rewritten safely. Put it right first.")
+    if not os.path.isabs(new_root):
+        out.append(f"'{new_root}' is not a full path. Give the whole folder, for example P:\\Astro\\Import.")
+        return out
+    if on_system_drive(new_root):
+        out.append(f"{new_root} is on the system drive, which is the drive this move is for leaving.")
+    for bad, what in ((ARCHIVE_MOUNT, "the archive"), (STATE_DIR, "the importer's own records")):
+        if bad and _within(new_root, bad):
+            out.append(f"{new_root} is inside {what} ({bad}). The import folder must be a folder of its own.")
+    dirs = [e for e in entries if not e.get("isFile")]
+    for e in dirs:
+        if _within(new_root, e["old"]):
+            out.append(f"{new_root} is inside a folder that is being moved ({e['old']}).")
+        for o in dirs:
+            if o is not e and _within(o["old"], e["old"]):
+                out.append(f"{o['old']} is inside {e['old']}: two import folders, one inside the other, "
+                           f"cannot be moved by this command.")
+    if not resumed:
+        over = [e["key"] for e in entries if os.environ.get(e["key"])]
+        if over:
+            out.append("these settings are set in the environment, which wins over config.json, so writing "
+                       f"config.json would change nothing: {', '.join(over)}. Unset them first.")
+    if sf_pull_running():
+        out.append("A Starfront pull is running. Let it finish (or stop it on the Starfront page) first.")
+    busy = [n for n in ("sweep", "inventory", "hash") if job_running(n)]
+    if busy:
+        out.append(f"The archive's night check is running ({', '.join(busy)}). Try again when it has finished.")
+    return out
+
+def _mv_plan(state, entries, journal):
+    """Walk every old root and decide each file: (items, per-root rows, passed
+    over). An item: {entry, old, new, size, mtimeNs, link, keys, shas, done}."""
+    index = _mv_ledger_index(state)
+    items, roots, passed_all, placeholders = [], [], [], []
+    for n, e in enumerate(entries):
+        if _mv_key(e["old"]) == _mv_key(e["new"]):
+            roots.append({"entry": e, "files": 0, "bytes": 0, "note": "already there"})
+            continue
+        files, dirs, passed = _mv_walk(e)
+        passed_all += [f"{e['old']}: {x}" for x in passed]
+        for f in files:
+            old = os.path.join(e["old"], f["rel"]) if f["rel"] else e["old"]
+            new = os.path.join(e["new"], f["rel"]) if f["rel"] else e["new"]
+            keys, shas = index.get(_mv_key(old), ([], set()))
+            if f["size"] == 0 and shas:
+                # an empty file where the ledger expects a frame (a placeholder left by a hand
+                # tidy-up): nothing is in it to lose, so it is not copied, and stays where it is
+                placeholders.append(old)
+                continue
+            j = journal.get(old)
+            done = bool(j and j.get("size") == f["size"] and j.get("mtimeNs") == f["mtimeNs"]
+                        and j.get("new") == new and j.get("sha256"))
+            if done:
+                try:
+                    done = os.path.getsize(_win_long(new)) == f["size"]
+                except OSError:
+                    done = False            # proven once, and gone since: copied again
+            items.append({"entry": n, "old": old, "new": new, "size": f["size"], "mtimeNs": f["mtimeNs"],
+                          "link": f["link"], "keys": keys, "shas": shas, "done": done,
+                          "sha": j.get("sha256") if done else None})
+        roots.append({"entry": e, "files": len(files), "bytes": sum(f["size"] for f in files),
+                      "dirs": dirs, "note": "" if (files or dirs or os.path.exists(e["old"])) else "nothing there"})
+    passed_all += [f"{x} (an EMPTY file where the ledger expects a frame; --refill-library brings the real "
+                   f"one back from the archive after the move)" for x in placeholders]
+    return items, roots, passed_all
+
+def _mv_rows_under(state, pairs):
+    """How many ledger rows have a path under one of the old roots."""
+    n = 0
+    for e in ((state.ledger or {}).get("files") or {}).values():
+        if isinstance(e, dict) and e.get("dest") and mv_rewrite(e["dest"], pairs) is not None:
+            n += 1
+    return n
+
+def mv_rewrite_ledger(state, pairs, leave_keys=()):
+    """Respell every row's folder from its old root to its new one: rows whose
+    file was moved, rows already filed in the archive, rows whose file is long
+    gone (a stale folder loses that night its calibration match on the other
+    computer). The old spelling is kept beside it (destBefore). A row whose
+    copy FAILED is left exactly as it is. Returns how many rows changed."""
+    leave = set(leave_keys)
+    changed = 0
+    for key, e in ((state.ledger or {}).get("files") or {}).items():
+        if not isinstance(e, dict) or key in leave:
+            continue
+        hit = False
+        if e.get("dest"):
+            nd = mv_rewrite(e["dest"], pairs)
+            if nd is not None and nd != e["dest"]:
+                e["destBefore"], e["dest"] = e["dest"], nd
+                hit = True
+        for old in e.get("earlier") or []:
+            if isinstance(old, dict) and old.get("dest"):
+                nd = mv_rewrite(old["dest"], pairs)
+                if nd is not None and nd != old["dest"]:
+                    old["destBefore"], old["dest"] = old["dest"], nd
+                    hit = True
+        for holder in [e] + [m for m in (e.get("sourceMismatches") or []) if isinstance(m, dict)]:
+            if isinstance(holder.get("setAside"), str) and holder["setAside"]:
+                nd = mv_rewrite(holder["setAside"], pairs)
+                if nd is not None and nd != holder["setAside"]:
+                    holder["setAsideBefore"], holder["setAside"] = holder["setAside"], nd
+                    hit = True
+        changed += 1 if hit else 0
+    if changed:
+        state._dirty = True
+    return changed
+
+def _mv_copy_one(it, first_of_link):
+    """Copy one file to its new place and prove it. Returns (sha256, how) or
+    raises IOError with the reason. Never writes over a file that is there."""
+    old, new = _win_long(it["old"]), _win_long(it["new"])
+    _confine(new, "--move-workbench")
+    os.makedirs(os.path.dirname(new), exist_ok=True)
+    if os.path.lexists(new):
+        if os.path.getsize(new) != it["size"]:
+            raise IOError("a different file of that name is already at the new place (left as it is)")
+        sha_new = _hash_dest_uncached(new)
+        if sha_new != sha256_of(old):
+            raise IOError("a different file of that name is already at the new place (left as it is)")
+        if it["shas"] and sha_new not in it["shas"]:
+            raise IOError("it no longer matches the fingerprint in the ledger")
+        return sha_new, "there"
+    first = first_of_link.get(it["link"]) if it["link"] else None
+    if first and os.path.isfile(_win_long(first["new"])) and first.get("sha"):
+        try:
+            os.link(_win_long(first["new"]), new)       # the same file under a second name, as it was
+            return first["sha"], "link"
+        except OSError:
+            pass
+    moving = new + ".moving"
+    _confine(moving, "--move-workbench")
+    sha, _size = copy_file_verified(old, moving, checksum=True)
+    try:
+        st = os.stat(old)
+        if st.st_size != it["size"] or st.st_mtime_ns != it["mtimeNs"]:
+            raise IOError("it changed while it was being copied")
+        if it["shas"] and sha not in it["shas"]:
+            raise IOError("it no longer matches the fingerprint in the ledger")
+        if os.path.lexists(new):
+            raise IOError("a file appeared at the new place while it was being copied")
+        os.rename(moving, new)
+    except Exception:
+        try:
+            os.remove(moving)                # the copy this run made a moment ago, never an original
+        except OSError:
+            pass
+        raise
+    return sha, "copy"
+
+def _mv_write_config(entries, new_root, marker_id, processing, exclude_drives):
+    """Every folder setting, written out in full, into config.json: the file
+    as it is on disk now with those keys replaced, '//' notes and every other
+    setting kept. The file as it was is kept beside it first."""
+    try:
+        with open(_CONFIG_PATH, encoding="utf-8-sig") as f:
+            cfg = json.load(f)
+        if not isinstance(cfg, dict):
+            raise ValueError("not a JSON object")
+        had = True
+    except FileNotFoundError:
+        cfg, had = {}, False
+    for e in entries:
+        cfg[e["key"]] = e["new"]
+    cfg["ASTRO_PROCESSING_DIR"] = processing
+    cfg["ASTRO_IMPORT_ROOT"] = new_root
+    cfg["ASTRO_IMPORT_ROOT_ID"] = marker_id
+    if IS_WINDOWS or os.environ.get("ASTRO_TEST_SYSTEM_ROOT"):
+        cfg["ASTRO_OFF_SYSTEM_DRIVE"] = True
+    drives = [x.strip().upper().rstrip("\\").rstrip(":")[:1] + ":" for x in
+              (cfg.get("ASTRO_DRIVE_EXCLUDE") if isinstance(cfg.get("ASTRO_DRIVE_EXCLUDE"), list)
+               else str(cfg.get("ASTRO_DRIVE_EXCLUDE") or "").replace(";", ",").split(","))
+              if isinstance(x, str) and x.strip()]
+    for pth in [new_root, processing] + [d if len(d) > 1 else d + ":" for d in exclude_drives]:
+        d = os.path.splitdrive(pth)[0].upper() if IS_WINDOWS or re.match(r"^[A-Za-z]:", pth) else ""
+        if d and d not in drives:
+            drives.append(d)
+    cfg["ASTRO_DRIVE_EXCLUDE"] = ",".join(drives)
+    _confine(_CONFIG_PATH, "--move-workbench")
+    os.makedirs(os.path.dirname(_CONFIG_PATH), exist_ok=True)
+    if had:
+        keep = f"{_CONFIG_PATH}.before-the-move {now_stamp()}"
+        _confine(keep, "--move-workbench")
+        if not os.path.lexists(keep):
+            shutil.copy2(_CONFIG_PATH, keep)
+    _atomic_write_json(_CONFIG_PATH, cfg)
+    return cfg
+
+def run_move_workbench(state, new_root, apply=False, processing=None, exclude_drives=(), leave_problems=False):
+    """--move-workbench NEW. A dry run unless `apply`. Runs under the import
+    lock. Returns {"ok", "applied", "finish"}; `finish` True asks the caller
+    to run the finishing step in a fresh process (which reads the NEW config)."""
+    res = {"ok": False, "applied": False, "finish": False}
+    new_root = os.path.expanduser(str(new_root))
+    if os.path.isabs(new_root):
+        new_root = os.path.abspath(new_root)
+    saved = mv_state_read()
+    resumed = bool(saved and saved.get("stage") in ("copying", "moved"))
+    if resumed and _mv_key(saved.get("newRoot", "")) != _mv_key(new_root):
+        error(f"A move to {saved.get('newRoot')} was started on {str(saved.get('startedAt'))[:10]} and is not "
+              f"finished. Run --move-workbench with that folder again (it carries on where it stopped).")
+        return res
+    if resumed and saved.get("stage") == "moved":
+        success(f"The workbench was already moved to {new_root} on {str(saved.get('movedAt'))[:10]}. "
+                f"The originals are still where they were.")
+        log("Next: check an import lands on the new disk, then run --move-workbench-hold to see what would "
+            "go to the holding folder.")
+        res["ok"] = True
+        return res
+    entries = saved["map"] if resumed else _mv_map(new_root)
+    refusals = _mv_refusals(new_root, entries, resumed)
+    if refusals:
+        for why in refusals:
+            error(f"Not moved: {why}")
+        return res
+    processing = os.path.abspath(os.path.expanduser(processing)) if processing else (
+        (saved or {}).get("processing") or ASTRO_PROCESSING_DIR
+        or os.path.join(os.path.dirname(new_root.rstrip("\\/")), "Processing"))
+    if on_system_drive(processing):
+        error(f"Not moved: the processing folder {processing} is on the system drive.")
+        return res
+
+    info(f"Moving this computer's import folders to {new_root}" + ("" if apply else "  (a dry run: nothing changes)"))
+    journal = _mv_journal_read() if resumed else {}
+    items, roots, passed = _mv_plan(state, entries, journal)
+    pairs = [(e["old"], e["new"]) for e in entries if _mv_key(e["old"]) != _mv_key(e["new"])]
+    todo = [it for it in items if not it["done"]]
+    seen_links, need = set(), 0
+    for it in todo:
+        if it["link"] and it["link"] in seen_links:
+            continue
+        if it["link"]:
+            seen_links.add(it["link"])
+        need += it["size"]
+    linked = sum(1 for it in items if it["link"])
+    ledgered = sum(1 for it in items if it["keys"] or it["shas"])
+    log("")
+    log(f"  {'setting':<32} {'files':>8} {'size':>10}   from → to")
+    for r in roots:
+        e = r["entry"]
+        log(f"  {e['key']:<32} {r['files']:>8,} {human_size(r['bytes']):>10}   {e['old']} → {e['new']}"
+            + (f"   ({r['note']})" if r.get("note") else ""))
+    total_bytes = sum(it["size"] for it in items)
+    log("")
+    log(f"{len(items):,} files, {human_size(total_bytes)}: {ledgered:,} in the ledger (each must match its "
+        f"fingerprint there), {len(items) - ledgered:,} not in it (masters, finals, notes: copied and compared "
+        f"with their originals).")
+    if linked:
+        log(f"{linked:,} of them are hard links (one file under several names): they are linked again on the new "
+            f"disk, not copied twice.")
+    if resumed:
+        log(f"Carrying on: {len(items) - len(todo):,} files were copied and proven before.")
+    for x in passed[:20]:
+        warn(f"Passed over, and left where it is: {x}")
+    if len(passed) > 20:
+        warn(f"…and {len(passed) - 20} more passed over.")
+    long_paths = sum(1 for it in items if len(it["new"]) > 240)
+    if long_paths:
+        log(f"{long_paths:,} new paths are longer than 240 characters (the importer copes; some other programs do not).")
+    rows = _mv_rows_under(state, pairs)
+    log(f"{rows:,} ledger rows name a folder under the old places and would be respelled (the old spelling is kept).")
+    log(f"config.json would name every folder in full, with the processing folder {processing}.")
+    free = local_free(new_root)
+    margin = 0 if (TEST_ROOT and not os.environ.get("ASTRO_TEST_LOCAL_FREE")) else IMPORT_FREE_MARGIN
+    if free is not None and free - need < margin:
+        error(f"Not moved: {new_root} has {human_size(free)} free and the copy needs {human_size(need)} with "
+              f"{human_size(margin)} to spare.")
+        return res
+    if free is not None:
+        log(f"Room on the new disk: {human_size(free)} free, {human_size(need)} needed.")
+    if not apply:
+        info("[dry-run] Nothing was copied, and nothing changed. Add --apply to do it. The originals stay where "
+             "they are until the separate --move-workbench-hold step.")
+        res["ok"] = True
+        return res
+
+    # ── apply ────────────────────────────────────────────────────────────
+    stamp = _utc_iso()
+    doc = saved if resumed else {"schema": MOVE_SCHEMA, "stage": "copying", "startedAt": stamp, "newRoot": new_root,
+                                 "map": entries, "host": machine_identity().get("label")}
+    doc["processing"] = processing
+    _mv_state_write(doc)
+    _confine(new_root, "--move-workbench")
+    os.makedirs(new_root, exist_ok=True)
+    marker_id = write_import_marker(new_root)
+    if not marker_id:
+        error(f"Not moved: the marker note could not be written in {new_root}.")
+        return res
+    snapshot_quietly(state)                               # the ledger's copy on the archive, by its usual writer
+    if state.has_ledger() and os.path.isfile(state.ledger_path):
+        keep = os.path.join(new_root, f"ledger before the move {now_stamp()}.json")
+        _confine(keep, "--move-workbench")
+        try:
+            shutil.copy2(state.ledger_path, keep)
+            log(f"The ledger as it is now was copied to {keep}")
+        except OSError as e:
+            warn(f"Could not copy the ledger to the new disk first: {_mv_why(e)}")
+    for r in roots:                                       # the folders themselves, empty ones too
+        e = r["entry"]
+        if e.get("isFile") or r.get("note") == "already there" or not os.path.isdir(e["old"]):
+            continue
+        for d in [""] + list(r.get("dirs") or []):
+            target = os.path.join(e["new"], d) if d else e["new"]
+            _confine(target, "--move-workbench")
+            os.makedirs(_win_long(target), exist_ok=True)
+
+    problems = []                                         # (item, why)
+    first_of_link = {}
+    for it in items:
+        if it["done"] and it["link"]:
+            first_of_link.setdefault(it["link"], it)
+    bar = _MoveBar("Copying", len(items), total_bytes)
+    jpath = _mv_journal_path()
+    _confine(jpath, "the workbench move's journal")
+    last_sync = time.monotonic()
+    with open(jpath, "a", encoding="utf-8") as jf:
+        for it in items:
+            if it["done"]:
+                bar.add(it["size"], counted=False)
+                bar.file_done()
+                continue
+            try:
+                sha, how = _mv_copy_one(it, first_of_link)
+            except (OSError, IOError, ValueError) as e:
+                problems.append((it, _mv_why(e)))
+                bar.add(it["size"], counted=False)
+                bar.file_done()
+                continue
+            it["done"], it["sha"] = True, sha
+            if it["link"]:
+                first_of_link.setdefault(it["link"], it)
+            jf.write(json.dumps({"old": it["old"], "new": it["new"], "size": it["size"], "mtimeNs": it["mtimeNs"],
+                                 "sha256": sha, "how": how, "ledger": bool(it["keys"] or it["shas"]), "at": _utc_iso()}) + "\n")
+            if time.monotonic() - last_sync > 2:
+                jf.flush()
+                os.fsync(jf.fileno())
+                last_sync = time.monotonic()
+            bar.add(it["size"], counted=how != "link")
+            bar.file_done()
+        jf.flush()
+        os.fsync(jf.fileno())
+    if not items:
+        log("Nothing to copy.")
+
+    log("")
+    log(f"  {'setting':<32} {'copied and proven':>20} {'size':>10}")
+    for n, r in enumerate(roots):
+        mine = [it for it in items if it["entry"] == n]
+        good = [it for it in mine if it["done"]]
+        log(f"  {r['entry']['key']:<32} {len(good):>9,} of {len(mine):<8,} {human_size(sum(i['size'] for i in good)):>10}"
+            + ("" if len(good) == len(mine) else "   ← NOT ALL"))
+    if problems:
+        plist = os.path.join(STATE_DIR, "workbench-move-problems.txt")
+        _confine(plist, "the workbench move's problem list")
+        with open(plist, "w", encoding="utf-8", newline="\r\n") as f:
+            f.write(f"Files the move could not copy and prove, {stamp}\n\n")
+            for it, why in problems:
+                f.write(f"{it['old']}\n    {why}\n")
+        warn(f"{len(problems):,} file(s) could not be copied and proven. Each is still where it was, untouched:")
+        for it, why in problems[:10]:
+            log(f"  {it['old']}: {why}")
+        if len(problems) > 10:
+            log(f"  …and {len(problems) - 10} more. The whole list: {plist}")
+        if not leave_problems:
+            error("Nothing was switched: the ledger and config.json are as they were, and imports still land in "
+                  "the old folders. Run the same command again to retry (what is proven is not copied twice), or "
+                  "add --leave-problems to go on and leave those files where they are.")
+            return res
+    leave_keys = {k for it, _why in problems for k in it["keys"]}
+
+    # the ledger, then config.json: in that order, so a stop between the two
+    # leaves rows that already say where the files now are
+    changed = mv_rewrite_ledger(state, pairs, leave_keys)
+    state.history_event("workbench-moved", to=new_root, files=sum(1 for it in items if it["done"]),
+                        bytes=sum(it["size"] for it in items if it["done"]), rows=changed, problems=len(problems))
+    state.save_ledger()
+    log(f"Ledger: {changed:,} rows respelled" + (f"; {len(leave_keys):,} left as they were (their copy failed)"
+                                                  if leave_keys else "") + ".")
+    _confine(processing, "--move-workbench")
+    try:
+        os.makedirs(processing, exist_ok=True)
+    except OSError as e:
+        warn(f"Could not make the processing folder {processing}: {_mv_why(e)}")
+    _mv_write_config(entries, new_root, marker_id, processing, exclude_drives)
+    doc.update({"stage": "moved", "movedAt": _utc_iso(), "markerId": marker_id, "problems": len(problems),
+                "files": sum(1 for it in items if it["done"])})
+    _mv_state_write(doc)
+    success(f"Moved. New frames now land in {new_root}; config.json names every folder in full.")
+    log("The originals are untouched, still in their old folders.")
+    log("Next: 1) restart the importer (Restart FITS Importer on the Desktop): a window opened before the move "
+        "still has the old folders in mind and will refuse to import;")
+    log("      2) import something, without clearing the camera, and see it land on the new disk;")
+    log("      3) --move-workbench-hold shows what would go to the holding folder.")
+    res.update(ok=True, applied=True, finish=True)
+    return res
+
+def run_move_finish(state):
+    """The end of a move, in a process started AFTER config.json was written
+    (so every folder is the new one): the mirror, the record on the archive,
+    and the To process list."""
+    state.publish_mirror()
+    snapshot_quietly(state)
+    try:
+        run_projects(state)
+    except Exception as e:
+        warn(f"The To process list was not rebuilt ({e}); the next ship does it.")
+    return True
+
+def run_move_hold(state, apply=False, holding=None):
+    """--move-workbench-hold. After a move: read every new copy a SECOND time,
+    and only for a file that passes, move its original into the holding folder
+    on the original's own disk (a rename). A dry run unless `apply`."""
+    res = {"ok": False, "held": 0, "left": 0}
+    doc = mv_state_read()
+    if not doc or doc.get("stage") != "moved":
+        error("There is no finished move whose originals are waiting. (--move-workbench does the move first.)")
+        return res
+    entries = doc["map"]
+    cur = _mv_current()
+    stale = [e["key"] for e in entries if _mv_key(cur.get(e["key"], "")) != _mv_key(e["new"])]
+    if stale:
+        error("This importer is not using the new folders (" + ", ".join(stale) + "): config.json was changed "
+              "since the move, or a setting in the environment overrides it. Nothing was touched.")
+        return res
+    if sf_pull_running():
+        error("A Starfront pull is running. Let it finish first.")
+        return res
+    stamp = doc.get("movedAt") or _utc_iso()
+    holding = os.path.abspath(os.path.expanduser(holding)) if holding else (
+        doc.get("holding") or _mv_default_holding(entries, stamp))
+    for e in entries:
+        for root in (e["old"], e["new"]):
+            if not e.get("isFile") and (_within(holding, root)):
+                error(f"The holding folder {holding} is inside an import folder ({root}). Choose another with "
+                      f"--holding.")
+                return res
+    journal = _mv_journal_read()
+    by_root = {n: e for n, e in enumerate(entries)}
+    cands, darks, gone = [], 0, 0
+    for old, j in sorted(journal.items()):
+        n = next((i for i, e in by_root.items()
+                  if (e.get("isFile") and _mv_key(old) == _mv_key(e["old"]))
+                  or (not e.get("isFile") and mv_rewrite(old, [(e["old"], e["new"])]) is not None)), None)
+        if n is None:
+            continue
+        e = by_root[n]
+        if not os.path.isfile(_win_long(old)):
+            gone += 1
+            continue
+        rel = "" if e.get("isFile") else os.path.relpath(old, e["old"])
+        if MOVE_DARK_FOLDER in re.split(r"[\\/]+", rel)[:-1]:
+            darks += 1
+            continue
+        name = os.path.basename(e["old"].rstrip("\\/"))
+        cands.append({"old": old, "new": j["new"], "size": j.get("size") or 0, "mtimeNs": j.get("mtimeNs"),
+                      "sha": j.get("sha256"), "hold": os.path.join(holding, name, rel) if rel else os.path.join(holding, name)})
+    total = sum(c["size"] for c in cands)
+    info(f"Originals of the moved workbench → {holding}" + ("" if apply else "  (a dry run: nothing changes)"))
+    log(f"{len(cands):,} file(s), {human_size(total)}, each only after its new copy is read once more and matches.")
+    if darks:
+        log(f"{darks:,} dark-library file(s) stay where they are (they were copied; a dark is never moved out of "
+            f"its folder by the importer).")
+    if gone:
+        log(f"{gone:,} original(s) are no longer in the old folders (already held, or moved by hand).")
+    if not apply:
+        info("[dry-run] Nothing was moved. Add --apply to do it. Nothing is ever deleted: you delete the holding "
+             "folder yourself, when you are ready.")
+        res["ok"] = True
+        return res
+    if not cands:
+        success("Nothing to move to holding.")
+    doc["holding"] = holding
+    _mv_state_write(doc)
+    _confine(holding, "--move-workbench-hold")
+    os.makedirs(holding, exist_ok=True)
+    # second read of the new copies (one read per file on the disk, however many names it has)
+    bar = _MoveBar("Reading the new copies again", len(cands), total)
+    read = {}
+    left = []                                              # (candidate, why)
+    passed = []
+    for c in cands:
+        why, really_read = None, False
+        c["note"] = ""
+        try:
+            so, sn = os.stat(_win_long(c["old"])), os.stat(_win_long(c["new"]))
+            if so.st_size != c["size"] or so.st_mtime_ns != c["mtimeNs"]:
+                why = "the original changed after it was copied"
+            elif sn.st_size != c["size"] or abs(sn.st_mtime_ns - (c["mtimeNs"] or 0)) > 2_000_000_000:
+                # a file the importer (or Brett) has gone on writing at the new place: its records,
+                # .imported_files, a re-saved master. The original is the older version; holding keeps it.
+                c["note"] = "the file at the new place has been changed since the move (in use); this is the older version"
+            else:
+                ident = (sn.st_dev, sn.st_ino) if sn.st_ino else c["new"]
+                if ident not in read:
+                    read[ident] = _hash_dest_uncached(_win_long(c["new"]))
+                    really_read = True
+                if read[ident] != c["sha"]:
+                    why = "the new copy no longer matches its fingerprint"
+        except OSError as e:
+            why = f"the new copy could not be read ({_mv_why(e)})"
+        if why:
+            left.append((c, why))
+        else:
+            passed.append(c)
+        bar.add(c["size"], counted=really_read)
+        bar.file_done()
+    manifest = os.path.join(holding, "manifest.csv")
+    _confine(manifest, "--move-workbench-hold")
+    fresh = not os.path.lexists(manifest)
+    bar = _MoveBar("Moving originals to holding", len(passed), sum(c["size"] for c in passed))
+    held = 0
+    import csv
+    with open(manifest, "a", encoding="utf-8-sig" if fresh else "utf-8", newline="") as mf:
+        w = csv.writer(mf)
+        if fresh:
+            w.writerow(["file in this holding folder", "size", "sha256", "its verified copy",
+                        "read a second time (UTC)", "note"])
+        for c in passed:
+            hold = _win_long(c["hold"])
+            try:
+                _confine(c["hold"], "--move-workbench-hold")
+                os.makedirs(os.path.dirname(hold), exist_ok=True)
+                if os.path.lexists(hold):
+                    raise IOError("a file of that name is already in the holding folder")
+                os.rename(_win_long(c["old"]), hold)       # the same disk: a rename. Another disk fails, and stays.
+            except (OSError, IOError) as e:
+                left.append((c, f"it could not be moved to holding ({_mv_why(e)})"))
+                bar.add(c["size"], counted=False)
+                bar.file_done()
+                continue
+            w.writerow([os.path.relpath(c["hold"], holding), c["size"], c["sha"], c["new"],
+                        "" if c["note"] else _utc_iso(), c["note"]])
+            held += 1
+            bar.add(c["size"], counted=False)
+            bar.file_done()
+        mf.flush()
+        os.fsync(mf.fileno())
+    # the emptied skeleton: folders with nothing left in them (never a folder that still holds a file)
+    removed_dirs = 0
+    for e in entries:
+        if e.get("isFile") or not os.path.isdir(e["old"]) or _mv_key(e["old"]) == _mv_key(e["new"]):
+            continue
+        for dirpath, _dn, _fn in os.walk(_mv_walk_root(e["old"]), topdown=False):
+            try:
+                _confine(dirpath, "--move-workbench-hold")
+                os.rmdir(dirpath)                           # only ever an EMPTY folder: anything in it stops this
+                removed_dirs += 1
+            except OSError:
+                pass
+    note = os.path.join(holding, "READ ME - what this folder is.txt")
+    _confine(note, "--move-workbench-hold")
+    if not os.path.lexists(note):
+        with open(note, "w", encoding="utf-8", newline="\r\n") as f:
+            f.write("THE OLD COPIES OF THE IMPORTER'S WORKBENCH\n\n"
+                    f"On {str(doc.get('movedAt'))[:10]} the FITS Importer's import folders were moved to:\n  {doc.get('newRoot')}\n\n"
+                    "Every file in this folder was copied there and proven (its fingerprint matched), and the new\n"
+                    "copy was read a SECOND time, and matched again, before the original was moved in here.\n"
+                    "manifest.csv lists each file, its fingerprint and where its proven copy is. A few rows carry\n"
+                    "a note instead of a second read: files the importer keeps writing (its own records), whose\n"
+                    "copy at the new place has moved on since; what is in here is the older version.\n\n"
+                    "The importer does not use this folder and will never delete it. It is yours to delete when\n"
+                    "you are ready. If anything in here is the only second copy of something that matters to you,\n"
+                    "make your backup first.\n")
+    state.history_event("workbench-originals-held", holding=holding, files=held, left=len(left))
+    if left:
+        warn(f"{len(left):,} original(s) were left where they are:")
+        for c, why in left[:10]:
+            log(f"  {c['old']}: {why}")
+        if len(left) > 10:
+            log(f"  …and {len(left) - 10} more.")
+    else:
+        # all done: the record of this move is kept, under a dated name, and a new move may be made one day
+        for name in (MOVE_STATE_NAME, MOVE_JOURNAL_NAME):
+            src = os.path.join(STATE_DIR, name)
+            base, ext = os.path.splitext(name)
+            dst = os.path.join(STATE_DIR, f"{base} {now_stamp()}{ext}")
+            _confine(dst, "--move-workbench-hold")
+            try:
+                if name == MOVE_STATE_NAME:
+                    doc.update({"stage": "held", "heldAt": _utc_iso(), "heldFiles": held})
+                    _mv_state_write(doc)
+                os.rename(src, dst)
+            except OSError:
+                pass
+    success(f"{held:,} original(s) are in {holding} (with manifest.csv). {removed_dirs:,} emptied folder(s) were "
+            f"removed from the old places. No file was deleted: the holding folder is yours to delete.")
+    res.update(ok=not left, held=held, left=len(left))
+    return res
+
+def refill_library_plan(state, mount=None):
+    """Calibration frames the ledger places in the Library that are not there
+    now, each with the archive copy that can bring it back. Reads only."""
+    mount = mount or ARCHIVE_MOUNT
+    plan = {"there": 0, "todo": [], "noCopy": [], "noHash": 0, "inTheWay": []}
+    for key, c in sorted(((state.ledger or {}).get("calibration") or {}).items()):
+        if not isinstance(c, dict) or not c.get("libraryPath"):
+            continue
+        lib = os.path.join(LIBRARY_DIR, c["libraryPath"])
+        if not _within(lib, LIBRARY_DIR):
+            continue
+        empty = False
+        try:
+            have = os.path.getsize(lib) if os.path.isfile(lib) else None
+        except OSError:
+            have = None
+        if have is not None and have == c.get("size"):
+            plan["there"] += 1
+            continue
+        if have:
+            plan["inTheWay"].append(c["libraryPath"])       # another file of that name: never written over
+            continue
+        empty = have == 0                                    # an empty placeholder left by a hand tidy-up
+        if not c.get("sha256") or not isinstance(c.get("size"), int):
+            plan["noHash"] += 1
+            continue
+        local = []
+        kind_dir = LIB_SUBDIR.get(c.get("frameType"))
+        if kind_dir and c.get("filename"):
+            for link in c.get("linkedInto") or []:
+                cand = os.path.join(DEST_DIR, link, "calibration", kind_dir, c["filename"]) if isinstance(link, str) else None
+                try:
+                    if cand and os.path.isfile(cand) and os.path.getsize(cand) == c["size"]:
+                        local.append(cand)
+                except OSError:
+                    pass
+        src = None
+        for copy in (c.get("archive") or {}).values():
+            loc = copy.get("location") if isinstance(copy, dict) else None
+            rel = safe_relpath(loc, mount) if loc else None
+            if rel is None:
+                continue
+            found, st = _find_spelling(mount, loc, rel)
+            if st is not None and st.st_size == c["size"]:
+                src = found
+                break
+        if src or local:
+            plan["todo"].append({"key": key, "lib": lib, "src": src, "local": local, "size": c["size"],
+                                 "sha256": str(c["sha256"]).lower(), "empty": empty})
+        else:
+            plan["noCopy"].append(c["libraryPath"])
+    return plan
+
+def run_refill_library(state, apply=False):
+    """--refill-library: bring back, FROM THE ARCHIVE, every calibration frame
+    the ledger says is in this computer's Library and is not (1.12.0; the
+    PC's Library was emptied by a hand tidy-up on 23 Nov 2026). Copy, never
+    move; each file must match the ledger's fingerprint or it does not land.
+    The archive is only read. The ledger is not changed: its rows already
+    say where each frame belongs. A dry run unless `apply`."""
+    res = {"ok": False, "refilled": 0}
+    ok, why = archive_check(ARCHIVE_MOUNT, write_test=False)
+    if not ok:
+        error(f"The archive can't be read ({why}), so there is nothing to refill from.")
+        return res
+    if apply and setup_problems():
+        error(f"Nothing refilled. {setup_problems()[0]}")
+        return res
+    plan = refill_library_plan(state)
+    todo = plan["todo"]
+    total = sum(t["size"] for t in todo)
+    info(f"Calibration Library: {LIBRARY_DIR}" + ("" if apply else "  (a dry run: nothing changes)"))
+    n_local = sum(1 for t in todo if t["local"])
+    log(f"{plan['there']:,} frame(s) are there already. {len(todo):,} are missing and can be brought back "
+        f"({human_size(total)}), each checked against the ledger's fingerprint: {n_local:,} from this computer's own "
+        f"copy in a Day folder (linked, so it takes no more room), {len(todo) - n_local:,} from the archive.")
+    if plan["noCopy"]:
+        warn(f"{len(plan['noCopy']):,} missing frame(s) have no copy on the archive at the place the ledger "
+             f"recorded (for example {plan['noCopy'][0]}). They are left out.")
+    if plan["inTheWay"]:
+        warn(f"{len(plan['inTheWay']):,} frame(s) have ANOTHER file of the same name in the Library (for example "
+             f"{plan['inTheWay'][0]}). It is never written over: left as it is.")
+    if plan["noHash"]:
+        log(f"{plan['noHash']:,} row(s) carry no fingerprint (adopted by size alone) and are left out.")
+    if not apply:
+        info("[dry-run] Nothing was copied. Add --apply to do it.")
+        res["ok"] = True
+        return res
+    why = import_space_problem(LIBRARY_DIR, total, "the refill")
+    if why:
+        error(f"Nothing refilled. {why}")
+        return res
+    bar = _MoveBar("Refilling", len(todo), total)
+    done, bad = 0, []
+    for t in todo:
+        lib = _win_long(t["lib"])
+        tmp = lib + ".refill"
+        try:
+            _confine(t["lib"], "--refill-library")
+            os.makedirs(os.path.dirname(lib), exist_ok=True)
+            linked = False
+            for cand in t["local"]:                        # the same bytes, already on this disk
+                if sha256_of(_win_long(cand)) == t["sha256"]:
+                    try:
+                        os.link(_win_long(cand), tmp)
+                        linked = True
+                        break
+                    except OSError:
+                        pass                               # another volume: copied from the archive instead
+            if not linked:
+                if not t["src"]:
+                    raise IOError("this computer's own copy does not match the ledger, and the archive has none")
+                sha, _size = copy_file_verified(t["src"], tmp, checksum=True)
+                if sha != t["sha256"]:
+                    os.remove(tmp)                         # the copy this run made, never the archive's file
+                    raise IOError("the archive's copy does not match the fingerprint in the ledger")
+            if t["empty"] and os.path.isfile(lib) and os.path.getsize(lib) == 0:
+                os.rename(lib, lib + ".empty-placeholder")  # set beside it, not deleted
+            if os.path.lexists(lib):
+                os.remove(tmp)
+                raise IOError("a file appeared at that place")
+            os.rename(tmp, lib)
+            done += 1
+            bar.add(t["size"])
+        except (OSError, IOError) as e:
+            bad.append((t["lib"], _mv_why(e)))
+            bar.add(t["size"], counted=False)
+        bar.file_done()
+    if done:
+        state.history_event("library-refilled", frames=done, problems=len(bad))
+    for path, why in bad[:10]:
+        warn(f"Not refilled: {path}: {why}")
+    if len(bad) > 10:
+        warn(f"…and {len(bad) - 10} more.")
+    success(f"Calibration Library: {done:,} frame(s) brought back from the archive, each matching the ledger."
+            + (f" {len(bad):,} could not be." if bad else ""))
+    res.update(ok=not bad, refilled=done)
+    return res
 
 def run_tidy_stacks(state, dry_run=False):
     """List archived Seestar stacks outranked by a higher Stacked_N from the
@@ -9968,8 +11326,26 @@ def _sub_meta(path):
         return None, None
 
 
+def rider_folder(sib_dest, dest_root):
+    """Where a JPEG preview goes: beside its sibling FIT while that folder is
+    inside this camera's destination as it is set now; else the same folder
+    under the destination (1.12.0: a sibling row from before the workbench
+    moved must not bring the old disk's folders back). The folder's place
+    under the root is taken from the part after the root's own name
+    ('…/Seestar S50 Pro/M 33/M 33_sub Day 1'), or its last two folders."""
+    if _within(sib_dest, dest_root):
+        return sib_dest
+    parts = [x for x in re.split(r"[\\/]+", str(sib_dest)) if x]
+    base = os.path.basename(os.path.normpath(dest_root))
+    if base in parts[:-1]:
+        tail = parts[len(parts) - parts[::-1].index(base):]
+    else:
+        tail = parts[-2:]
+    return os.path.join(dest_root, *[x for x in tail if x not in ("..", ".")])
+
 def run_seestar_import(state, scan_s, args, only_targets=None):
     get_fits()      # astropy first, before anything is copied (1.5.4, as run_import)
+    _refuse_on_config("Nothing imported")
     dry_run = args.dry_run
     checksum = not args.no_checksum
     vol, camera, model = scan_s["volume"], scan_s["camera"], scan_s["model"]
@@ -9980,6 +11356,13 @@ def run_seestar_import(state, scan_s, args, only_targets=None):
     cleanup = []   # (label, [dirs], all_relpaths_for_safety)
     watch = _UnplugWatch(vol, f"Seestar {model}")   # the camera stopped answering? (1.7.1 review)
 
+    why_space = import_space_problem(dest_root, scan_new_bytes(scan_s), "this import")
+    if why_space and not dry_run:
+        error(f"Nothing imported. {why_space}")
+        emit("config-refused", why=why_space)
+        raise ConfigRefused(why_space)
+    if why_space:
+        warn(why_space)
     if not dry_run:
         os.makedirs(dest_root, exist_ok=True)
     info(f"Seestar: {model} — destination {dest_root}")
@@ -10339,16 +11722,17 @@ def run_seestar_import(state, scan_s, args, only_targets=None):
                        if disp.startswith(mw_common_j + " - ") else "")
                 jname = f"MilkyWay_{dso}_{st}.jpg" if dso else f"MilkyWay_{st}.jpg"
             try:
-                _confine(sib["dest"], "a JPEG preview copy")
-                os.makedirs(sib["dest"], exist_ok=True)
+                jdest = rider_folder(sib["dest"], dest_root)
+                _confine(jdest, "a JPEG preview copy")
+                os.makedirs(jdest, exist_ok=True)
                 sha, _sz = copy_file_verified(jf["path"],
-                                              os.path.join(sib["dest"], jname),
+                                              os.path.join(jdest, jname),
                                               checksum=checksum)
                 _seestar_ledger_add(
                     state, jf, vol, camera,
                     "mw-jpg" if sib.get("sourceType") == "mw" else "sub-jpg",
                     t["name"], sib.get("displayName") or display,
-                    sib["dest"], sha, day=sib.get("dayNumber"),
+                    jdest, sha, day=sib.get("dayNumber"),
                     night=_seestar_file_night(jf["filename"]))
                 jverified += 1
                 watch.ok()
@@ -13727,7 +15111,15 @@ def sf_set_aside(path, root, why_folder="starfront-mismatch"):
     <why_folder>\\ under its own relative path, never over anything already
     there. Returns where it went. (A dark can only be set aside inside its
     own dark library folder: pass that folder as `root`.)"""
-    rel = os.path.relpath(path, root).replace(os.sep, "/")
+    try:
+        rel = os.path.relpath(path, root).replace(os.sep, "/")
+    except ValueError:
+        rel = None                # Windows: another drive from the root (a row from before the workbench moved)
+    if rel is None or rel == ".." or rel.startswith("../"):
+        # not under the root: set aside beside itself, on its own disk (a move between disks is
+        # a copy and a delete, which this never does), never left where a pull would trust it
+        folder = os.path.dirname(os.path.abspath(path))
+        return _sf_local_move(path, _quarantine_dest(folder, os.path.basename(path), folder=why_folder))
     return _sf_local_move(path, _quarantine_dest(root, rel, folder=why_folder))
 
 def _sf_scale():
@@ -15647,18 +17039,7 @@ SF_LOCAL_FREE_MARGIN = 5 * 1024 ** 3          # a pull leaves this much free on 
 def sf_local_free(path):
     """Free bytes on the disk a local folder is (or will be) on, or None
     when it can't be told: asked of the nearest folder that exists."""
-    p = os.path.abspath(path)
-    for _ in range(64):
-        if os.path.isdir(p):
-            try:
-                return int(shutil.disk_usage(p).free)
-            except OSError:
-                return None
-        parent = os.path.dirname(p)
-        if parent == p:
-            return None
-        p = parent
-    return None
+    return local_free(path)
 
 def _sf_pull_refused(why, refused_for=None):
     """refused_for: "roof" when only the roof stood in the way (the panel then
@@ -16937,6 +18318,9 @@ def _starfront_pull_inner(project, dry_run=False, rehash_only=False, now=None, h
     tz = sf_require_zone("--starfront-pull")
     for w in CONFIG_WARNINGS:
         warn(w)
+    probs = setup_problems()
+    if probs:                                 # 1.12.0: unread settings, a missing import drive, the system-drive rule
+        return _sf_pull_refused(probs[0][0].lower() + probs[0][1:])
     ok, why = _starfront_share_ok(STARFRONT_SHARE)
     if not ok:
         return _sf_pull_refused(why)
@@ -18225,6 +19609,29 @@ def main():
                    help="archive PC: file what is home into the archive, read back every copy nobody has "
                         "checked yet, and mark the passes, in one go (the ship, the night check and the ship "
                         "again); the panel's Starfront page has it as a button (1.11.4)")
+    p.add_argument("--refill-library", action="store_true",
+                   help="copy back from the archive every calibration frame the ledger places in this computer's "
+                        "Library that is missing there, each checked against its fingerprint. A dry run unless "
+                        "--apply (1.12.0)")
+    p.add_argument("--move-workbench", metavar="NEW_FOLDER",
+                   help="move this computer's import folders (frames, calibration library, receipts, mirror) "
+                        "under NEW_FOLDER on another disk: copy, prove, respell the ledger, write config.json. "
+                        "The originals stay. A dry run unless --apply (1.12.0)")
+    p.add_argument("--move-workbench-hold", action="store_true",
+                   help="after --move-workbench: read every new copy again, then move the originals into a "
+                        "holding folder on their own disk (never deleted). A dry run unless --apply")
+    p.add_argument("--move-workbench-finish", action="store_true", help=argparse.SUPPRESS)
+    p.add_argument("--processing", metavar="FOLDER",
+                   help="with --move-workbench: the processing folder to write into config.json "
+                        "(default: 'Processing' beside the new import folder)")
+    p.add_argument("--holding", metavar="FOLDER",
+                   help="with --move-workbench-hold: the holding folder (default: _hold on the old disk)")
+    p.add_argument("--exclude-drives", metavar="LETTERS", default="",
+                   help="with --move-workbench: more drives that are never cameras, e.g. D: (the new disk is added "
+                        "by itself)")
+    p.add_argument("--leave-problems", action="store_true",
+                   help="with --move-workbench --apply: go on although some files could not be copied and proven; "
+                        "they stay where they are and their rows are left alone")
     p.add_argument("--rebuild-verify", action="store_true",
                    help="after the archive's _verify folder was lost: queue again, from this computer's own "
                         "ledger, every copy it filed that is in no record on the archive, so the PC's night "
@@ -18518,6 +19925,42 @@ def main():
                 release_lock()
             return True
         sys.exit(0 if run_file_and_check(_one_ship).get("ok") else 1)
+    if args.refill_library:
+        if not acquire_lock("refill-library"):
+            sys.exit(1)
+        try:
+            reload()
+            got = run_refill_library(state, apply=args.apply)
+        finally:
+            release_lock()
+        sys.exit(0 if got.get("ok") else 1)
+    if args.move_workbench or args.move_workbench_hold or args.move_workbench_finish:
+        if not acquire_lock("move-workbench"):
+            sys.exit(1)
+        try:
+            reload()
+            if args.move_workbench_finish:
+                got = {"ok": run_move_finish(state)}
+            elif args.move_workbench:
+                got = run_move_workbench(state, args.move_workbench, apply=args.apply, processing=args.processing,
+                                         exclude_drives=[x.strip() for x in re.split(r"[,; ]+", args.exclude_drives) if x.strip()],
+                                         leave_problems=args.leave_problems)
+            else:
+                got = run_move_hold(state, apply=args.apply, holding=args.holding)
+        finally:
+            release_lock()
+        if got.get("finish"):
+            # the mirror, the archive's record and the To process list, by a
+            # process that starts now and so reads the NEW config.json
+            info("Finishing: the mirror, the archive's record and the To process list, with the new settings")
+            sys.stdout.flush()
+            sys.stderr.flush()
+            try:
+                subprocess.run([sys.executable, "-X", "utf8", os.path.abspath(__file__), "--move-workbench-finish"],
+                               timeout=1800)
+            except (OSError, subprocess.SubprocessError) as e:
+                warn(f"The finishing step did not run ({e}). The next ship does the same work.")
+        sys.exit(0 if got.get("ok") else 1)
     if args.rebuild_verify:
         if not acquire_lock("rebuild-verify"):
             sys.exit(1)
