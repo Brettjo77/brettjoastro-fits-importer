@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.12.3 (2026-12-01): the move's dry run always shows the plan
+
+On the PC, the first `--move-workbench` dry run was refused: "The archive's night check is running (hash)". A dry run only reads, so it has nothing to wait for. It now shows the whole plan whatever else is running, and ends with one line saying what `--apply` must wait for. `--apply` still waits for a Starfront pull or the night check (sweep, inventory, hash) to finish.
+
+- One more check in chain PM3.
+
+Mac / Windows: the same on both.
+
+1179 end-to-end checks (923 engine + 256 panel). On Linux here: engine 917 passed, 4 skipped, the two Mac/PC-only owner lines; panel 256 passed.
+
 ## 1.12.2 (2026-11-30): flats are not turned away for their gain; a closer set passed over is said
 
 The first dry run of `--relink-calibration` on Brett's M 1 was right for last night and showed two things about the October night. Its own flats, shot the same morning at the same camera angle, were at gain 0, so they had been skipped for not matching the lights' gain 200. And the command was about to link an older set at another camera angle, which an import would have asked about first. Brett: "Gain, Date are the priority... with other sanity checks", and for flats: use them, with a note.

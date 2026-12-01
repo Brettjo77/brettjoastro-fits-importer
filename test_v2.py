@@ -11663,6 +11663,21 @@ check("PM3 a dry run (the default) says the whole plan: every setting with its o
       and PM3.ledger() == _pm3_led0 and open(_pm3_cfg, encoding="utf-8").read() == _pm3_cfg0,
       _pm3_dry.stdout[-1800:] + _pm3_dry.stderr[-300:])
 
+# the archive's night check running (1.12.3, the PC on 1 Dec 2026): the dry run still shows the plan; --apply waits
+_pm3_hl = os.path.join(PM3.state, "hash.lock")
+with open(_pm3_hl, "w", encoding="utf-8") as f:
+    json.dump({"pid": os.getpid()}, f)
+_pm3_busy_dry = PM3.run("--move-workbench", _pm3_new)
+_pm3_busy_go = PM3.run("--move-workbench", _pm3_new, "--apply")
+os.remove(_pm3_hl)
+check("PM3 while the archive's night check is running, the dry run still shows the whole plan and says --apply "
+      "must wait for it; --apply is refused and nothing is made",
+      lambda: _pm3_busy_dry.returncode == 0 and "[dry-run] Nothing was copied" in _pm3_busy_dry.stdout
+      and "For --apply, wait: The archive's night check is running (hash)" in _pm3_busy_dry.stdout
+      and "SEESTAR_DEST_S50PRO_STARFRONT" in _pm3_busy_dry.stdout
+      and _pm3_busy_go.returncode == 1 and "Not moved: The archive's night check is running (hash)" in _pm3_busy_go.stderr
+      and not os.path.exists(os.path.join(PM3.root, "P")),
+      _pm3_busy_dry.stdout[-600:] + _pm3_busy_dry.stderr[-300:] + _pm3_busy_go.stderr[-300:])
 # one ledgered frame has rotted on the old disk: same size, other bytes
 _pm3_light = os.path.join(PM3.sdest30, "M 27 - Dumbbell Nebula", "M 27_sub Day 1", "20260910-224402.fit")
 with open(_pm3_light, "rb") as f:

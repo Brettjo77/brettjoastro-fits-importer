@@ -56,7 +56,7 @@ from collections import defaultdict, deque
 from datetime import date, datetime, timedelta, timezone
 
 # One version for every platform (1.5.0: the Windows 11 edition joins the Mac).
-VERSION = "1.12.2"
+VERSION = "1.12.3"
 IS_WINDOWS = os.name == "nt"
 IS_MAC = sys.platform == "darwin"
 PLATFORM = "windows" if IS_WINDOWS else ("mac" if IS_MAC else "linux")
@@ -9638,6 +9638,12 @@ def _mv_refusals(new_root, entries, resumed):
         if over:
             out.append("these settings are set in the environment, which wins over config.json, so writing "
                        f"config.json would change nothing: {', '.join(over)}. Unset them first.")
+    return out
+
+def _mv_busy():
+    """What else is running that a move must wait for (only to APPLY it: a dry
+    run reads and shows the plan whatever else runs, 1.12.3)."""
+    out = []
     if sf_pull_running():
         out.append("A Starfront pull is running. Let it finish (or stop it on the Starfront page) first.")
     busy = [n for n in ("sweep", "inventory", "hash") if job_running(n)]
@@ -9827,6 +9833,9 @@ def run_move_workbench(state, new_root, apply=False, processing=None, exclude_dr
         return res
     entries = saved["map"] if resumed else _mv_map(new_root)
     refusals = _mv_refusals(new_root, entries, resumed)
+    busy = _mv_busy()
+    if apply:
+        refusals += busy
     if refusals:
         for why in refusals:
             error(f"Not moved: {why}")
@@ -9887,6 +9896,8 @@ def run_move_workbench(state, new_root, apply=False, processing=None, exclude_dr
     if free is not None:
         log(f"Room on the new disk: {human_size(free)} free, {human_size(need)} needed.")
     if not apply:
+        for why in busy:
+            warn(f"For --apply, wait: {why}")
         info("[dry-run] Nothing was copied, and nothing changed. Add --apply to do it. The originals stay where "
              "they are until the separate --move-workbench-hold step.")
         res["ok"] = True
