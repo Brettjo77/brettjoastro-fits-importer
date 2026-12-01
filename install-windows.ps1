@@ -297,7 +297,8 @@ if ($archiveSet) {
 # the WireGuard tunnel and counts hours per project; otherwise it exits at once
 # in daytime. It runs as you with limited rights: the tunnel service must start
 # by itself (one admin command, see the install notes), because a limited task
-# may not start a service. A pull is only ever started by you.
+# may not start a service. From 1.13.0 it also starts the pull of everything not
+# home after sunrise at the site, once a night (STARFRONT_AUTO_PULL false stops it).
 # The two-hourly "Astro Starfront scan" task of the first 1.10.0 install is not
 # used any more (the watch runs the scan once a day): it is taken away here
 # when it is there, and nothing is said when it is not.

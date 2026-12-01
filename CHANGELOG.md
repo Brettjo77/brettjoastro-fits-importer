@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.13.0 (2026-12-01): a live terminal on the Starfront page, and the pull at sunrise
+
+Brett, pressing Scan now: "I need to see more detail when I click Scan now... there is no visual representation as to what is going on... Can I have a dynamic terminal, that I can see progress". And: "the autopull should happen at sunrise".
+
+**The live terminal**
+
+- **Under the telescope's card on the Starfront page**, a dark box shows what the Starfront job is doing, line by line, as it happens: a scan, a pull, the sunrise pull, File on the archive and check it. Its head says what it is, "running 1 min 15 s · started 13:30", and a bar when the job knows how far it is ("3 of 12 · 25%"). When it ends: "finished · 13:33 · took 3 min", with a green dot (red when it did not end well). It keeps the last job on show until the next one.
+- It follows the job wherever it was started: this page, the 20-minute watch at sunrise, or PowerShell with `--console-log`. Every Starfront job writes its output into one log in the state folder (`starfront-pull-panel.log`, a section per job with a header and a footer saying how it ended); the page reads the newest section once a second while a job runs. Past 4 MB the log is renamed `.1` when the next job starts.
+- **The scan now says where it is.** It was silent for the minute or two it lists the telescope. Now: "Listing the telescope's files over the tunnel, one folder at a time", then a line per folder ("[3/12] M 1_sub: 219 files (1,204 so far)"), then "[2/5] header of …" for each file header it reads. A pull's listing says the same.
+- **Scan now reads "Scanning…" and is off while a scan runs**, so a second press no longer gets "The importer is busy".
+
+**The pull at sunrise**
+
+- Once the night's scan is done, the 20-minute watch starts a pull of everything not home yet, after sunrise at the site, once a night. It runs as its own process (a pull can take hours; the watch runs for ten minutes) and shows in the live terminal.
+- A pull that did not end well is tried again an hour after it started, up to three times; then the watch gives up for that night and sends a push ("Press Pull everything"). With nothing on the telescope that is not home, nothing is started.
+- `STARFRONT_AUTO_PULL` (true) switches it off when false.
+- Five checks in a new chain CN; two more in the panel suite.
+
+Mac / Windows: the Starfront source is the PC's; the job log, `--console-log` and the terminal work on both.
+
+1186 end-to-end checks (928 engine + 258 panel). On Linux here: engine 922 passed, 4 skipped, the two Mac/PC-only owner lines; panel 258 passed. Not tried here: that a pull started by the scheduled watch on Windows keeps running after the watch task ends (watch the terminal at the first sunrise).
+
 ## 1.12.3 (2026-12-01): the move's dry run always shows the plan
 
 On the PC, the first `--move-workbench` dry run was refused: "The archive's night check is running (hash)". A dry run only reads, so it has nothing to wait for. It now shows the whole plan whatever else is running, and ends with one line saying what `--apply` must wait for. `--apply` still waits for a Starfront pull or the night check (sweep, inventory, hash) to finish.

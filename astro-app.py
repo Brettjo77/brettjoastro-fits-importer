@@ -735,23 +735,30 @@ class App:
             return False
 
         def work():
-            self.logline("▸ Starfront scan: listing the share over the tunnel (read only)")
-            try:
-                params = [p for p in inspect.signature(fn).parameters.values()
-                          if p.default is p.empty
-                          and p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]
-            except (TypeError, ValueError):
-                params = []
-            res = fn(eng.State()) if params else fn()
-            failed = (res is False or (isinstance(res, int) and not isinstance(res, bool) and res != 0)
-                      or (isinstance(res, dict) and res.get("ok") is False))
-            if failed:
-                why = (res.get("reason") if isinstance(res, dict) else "") or "the Activity log says why"
-                self.last_result = (f"Starfront scan did not finish: {why}. "
-                                    "Nothing on the Seestar was touched.")
-            else:
-                self.last_result = ("Starfront scan finished: see the Activity log, and the "
-                                    "Observatory's Starfront view after the next rebuild.")
+            # 1.13.0: the scan's output also goes into the Starfront jobs' log, which the
+            # Starfront page shows live (an engine without it: the Activity log only)
+            job_ctx = (eng.console_job("Scan now (from the panel)") if callable(getattr(eng, "console_job", None))
+                       else contextlib.nullcontext())
+            with job_ctx as job:
+                self.logline("▸ Starfront scan: listing the share over the tunnel (read only)")
+                try:
+                    params = [p for p in inspect.signature(fn).parameters.values()
+                              if p.default is p.empty
+                              and p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]
+                except (TypeError, ValueError):
+                    params = []
+                res = fn(eng.State()) if params else fn()
+                failed = (res is False or (isinstance(res, int) and not isinstance(res, bool) and res != 0)
+                          or (isinstance(res, dict) and res.get("ok") is False))
+                if failed:
+                    why = (res.get("reason") if isinstance(res, dict) else "") or "the Activity log says why"
+                    self.last_result = (f"Starfront scan did not finish: {why}. "
+                                        "Nothing on the Seestar was touched.")
+                    if job is not None and hasattr(job, "outcome"):
+                        job.outcome = f"did not finish: {why}"
+                else:
+                    self.last_result = ("Starfront scan finished: see the Activity log, and the "
+                                        "Observatory's Starfront view after the next rebuild.")
         return self._run("starfront scan", work, need_camera=False)
 
     def do_discard(self, name, night=None, reason=""):
@@ -1126,6 +1133,11 @@ def starfront_start_pull(project, rehash_only=False, ignore_roof=False, even_if_
 
 
 def _starfront_spawn(args, what):
+    # 1.13.0: the engine writes its own section of the jobs' log (header, every line, how it ended),
+    # which the page's live terminal shows; an engine without it gets its output appended as before
+    own_log = STARFRONT_PULL_CMD is None and callable(getattr(eng, "console_job", None))
+    if own_log:
+        args = list(args) + ["--console-log", what[:1].upper() + what[1:] + " (from the panel)"]
     cmd = (list(STARFRONT_PULL_CMD) + args if STARFRONT_PULL_CMD is not None
            else [_python_with_console(), "-X", "utf8", ENGINE_PATH] + args)
     if getattr(eng, "TEST_ROOT", None):
@@ -1134,16 +1146,20 @@ def _starfront_spawn(args, what):
         return {"started": True, "words": f"Started {what} (test mode: recorded, not run)."}
     log_path = os.path.join(eng.STATE_DIR, STARFRONT_PULL_LOG)
     try:
-        logf = open(log_path, "a", encoding="utf-8")
-        logf.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')}  started from the panel: {' '.join(args)} ===\n")
-        logf.flush()
         flags = 0
         if eng.IS_WINDOWS:
             flags = (getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
                      | getattr(subprocess, "DETACHED_PROCESS", 0))
-        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=logf, stderr=subprocess.STDOUT,
-                                close_fds=True, creationflags=flags, start_new_session=not eng.IS_WINDOWS)
-        logf.close()
+        if own_log:
+            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    close_fds=True, creationflags=flags, start_new_session=not eng.IS_WINDOWS)
+        else:
+            logf = open(log_path, "a", encoding="utf-8")
+            logf.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')}  started from the panel: {' '.join(args)} ===\n")
+            logf.flush()
+            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=logf, stderr=subprocess.STDOUT,
+                                    close_fds=True, creationflags=flags, start_new_session=not eng.IS_WINDOWS)
+            logf.close()
     except OSError as e:
         return {"started": False, "error": f"It could not be started: {e}"}
     _SF_CHILD.update({"proc": proc, "at": time.time(), "what": what})
@@ -1159,6 +1175,101 @@ def _python_with_console():
         if os.path.isfile(cand):
             return cand
     return exe
+
+
+# ── the Starfront page's live terminal (1.13.0) ─────────────────────────────
+# Brett, 1 Dec 2026: "I need to see more detail when I click Scan now... Can I
+# have a dynamic terminal". The engine writes every Starfront job into one log
+# in the state folder, a section each (a header with the pid, the lines, a
+# footer saying how it ended). This reads the newest section: whatever started
+# it (this panel, the 20-minute watch's daily scan or sunrise pull, PowerShell).
+SF_CONSOLE_TAIL = 256 * 1024          # only the end of the log is read, each second
+SF_CONSOLE_LINES = 400                # the page shows at most this many of a section's last lines
+_SF_HDR = re.compile(r"^=== (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) · (.*) · pid (\d+) ===$")
+_SF_FTR = re.compile(r"^=== (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) · (.*) ===$")
+_SF_STEP = re.compile(r"^\s*\[(\d+)/(\d+)\]\s+(.*)$")
+_SF_PCT = re.compile(r"\]\s+(\d+)%\s*·\s*([\d,]+) of ([\d,]+) (files|copies)")
+
+
+def _local_epoch_ms(text):
+    try:
+        return int(time.mktime(time.strptime(text, "%Y-%m-%d %H:%M:%S")) * 1000)
+    except (ValueError, OverflowError):
+        return None
+
+
+def starfront_console():
+    """The newest job of the Starfront jobs' log: {"job": {...} or None,
+    "running", "lines", "count", "progress"}. Reads the last 256 KB only."""
+    name = getattr(eng, "SF_CONSOLE_LOG", STARFRONT_PULL_LOG)
+    path = os.path.join(eng.STATE_DIR, name)
+    out = {"job": None, "running": False, "lines": [], "count": 0, "progress": None}
+    try:
+        size = os.path.getsize(path)
+        with open(path, "rb") as f:
+            f.seek(max(0, size - SF_CONSOLE_TAIL))
+            data = f.read(SF_CONSOLE_TAIL)
+    except OSError:
+        return out
+    raw = data.decode("utf-8", "replace").split("\n")
+    if size > SF_CONSOLE_TAIL and raw:
+        raw = raw[1:]                                    # the first line may be cut in half
+    lines = []
+    for ln in raw:
+        ln = ln.rstrip("\r")
+        if "\r" in ln:                                  # a progress line redrawn in place: its last state
+            parts = [x for x in ln.split("\r") if x.strip()]
+            ln = parts[-1] if parts else ""
+        lines.append(ln.rstrip())
+    hi, m = None, None
+    for i in range(len(lines) - 1, -1, -1):
+        m = _SF_HDR.match(lines[i])
+        if m:
+            hi = i
+            break
+    if hi is None:
+        return out
+    body, footer = lines[hi + 1:], None
+    for j, ln in enumerate(body):
+        fm = _SF_FTR.match(ln)
+        if fm and " · pid " not in ln:
+            footer, body = fm, body[:j]
+            break
+    while body and not body[-1].strip():
+        body.pop()
+    pid = int(m.group(3))
+    if footer is not None:
+        running = False
+    elif pid == os.getpid():
+        running = APP.status == "starfront scan"          # this panel's own scan
+    else:
+        running = bool(eng.pid_alive(pid))
+    what = m.group(2)
+    ended = footer.group(2) if footer else (None if running else
+                                            "ended without saying how (its window was closed, or the computer slept)")
+    progress = None
+    for ln in reversed(body):
+        sm = _SF_STEP.match(ln)
+        if sm:
+            done, total = int(sm.group(1)), int(sm.group(2))
+            progress = {"done": done, "total": total, "label": sm.group(3)[:120],
+                        "pct": round(100.0 * done / total, 1) if total else 0.0}
+            break
+        pm = _SF_PCT.search(ln)
+        if pm:
+            done, total = int(pm.group(2).replace(",", "")), int(pm.group(3).replace(",", ""))
+            progress = {"done": done, "total": total, "label": f"{done:,} of {total:,} {pm.group(4)}",
+                        "pct": float(pm.group(1))}
+            break
+    kind = "scan" if re.search(r"\bscan\b", what, re.I) else ("pull" if re.search(r"\bpull", what, re.I)
+                                                              else ("archive" if "archive" in what.lower() else "job"))
+    out.update({"job": {"id": lines[hi], "what": what, "kind": kind, "pid": pid,
+                        "startedAt": _local_epoch_ms(m.group(1)),
+                        "endedAt": _local_epoch_ms(footer.group(1)) if footer else None,
+                        "ended": ended, "ok": (ended == "finished") if ended else None},
+                "running": running, "lines": body[-SF_CONSOLE_LINES:], "count": len(body),
+                "progress": progress if running else None})
+    return out
 
 
 def starfront_stop():
@@ -1740,6 +1851,9 @@ class Handler(BaseHTTPRequestHandler):
             # "Open in Astro Desk" link lands here with ?target=&code=&scope=)
             self._html(PAGE.replace("__ASTRO_TOKEN__", TOKEN).replace("__ASTRO_BOOT__", BOOT)
                        .replace("__STATUS_TIP__", STATUS_TIP))
+        elif self.path == "/api/starfront/console":
+            # 1.13.0: the live terminal (small: the end of one log)
+            self._json(starfront_console())
         elif self.path == "/api/starfront/page":
             # 1.11.0: the Starfront page's document (small files only; never the ledger)
             try:
@@ -2372,6 +2486,20 @@ button.sflink{background:none;border:0;padding:2px 0;color:var(--accent);text-de
 .sfpulse{width:9px;height:9px;border-radius:50%;background:var(--warning);flex:none}
 .sfpulse.fresh{background:var(--good);box-shadow:0 0 0 0 color-mix(in srgb,var(--good) 60%,transparent);animation:sfpulse 2.4s ease-out infinite}
 .sfpulse.busy{background:var(--accent);animation:sfpulse 1s ease-out infinite}
+.sfpulse.bad{background:var(--serious)}
+/* 1.13.0: the live terminal */
+.sfcon{padding-bottom:14px}
+.sfconhead{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-bottom:9px}
+.sfconhead b{font-size:14px}
+.sfconhead .sfmuted{font-size:12.5px;margin-left:auto}
+.sfconbar{margin:0 0 9px}
+.sfconlbl{display:flex;justify-content:space-between;gap:12px;font-size:12px;color:var(--ink2);margin-bottom:4px}
+.sfconlbl span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sfcontext{background:var(--logbg);color:var(--logink);border:1px solid var(--line);border-radius:10px;padding:10px 12px;
+  height:260px;min-height:120px;max-height:80vh;overflow:auto;resize:vertical;font:12px/1.5 ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+.sfcontext .cl{white-space:pre-wrap;overflow-wrap:anywhere}
+.sfcontext .ok{color:#63c76a}.sfcontext .wa{color:#e8b34b}.sfcontext .er{color:#e8756b;font-weight:600}
+.sfcontext .hd{color:#8fb6f2}.sfcontext .st{color:#a9b7cc}
 @keyframes sfpulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,currentColor 0%,rgba(12,163,12,.55))}70%{box-shadow:0 0 0 8px rgba(12,163,12,0)}100%{box-shadow:0 0 0 0 rgba(12,163,12,0)}}
 .sfclock{border-left:1px solid color-mix(in srgb,var(--muted) 30%,transparent);padding-left:18px}
 .sfclockt{font-size:32px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums;font-feature-settings:"tnum";letter-spacing:.01em}
@@ -3655,6 +3783,29 @@ function sfSkyHtml(doc, nowMs, checking){
     +`<span style="margin-left:auto">${sky.waitForRoof?"Pulls wait for a closed roof (your setting).":"Pulls run whatever the roof says."}</span></div>`
     +`</div>`;
 }
+// the live terminal's words (1.13.0): pure, from /api/starfront/console
+function sfConDur(ms){ const s=Math.max(0,Math.round(ms/1000)); if(s<60) return s+" s"; const m=Math.floor(s/60); if(m<60) return m+" min "+(s%60)+" s"; return Math.floor(m/60)+" h "+(m%60)+" min"; }
+function sfConClock(ms){ const d=new Date(ms); return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0"); }
+function sfConCls(line){
+  const t=String(line||"").trimStart(), c=t.charAt(0);
+  if(c==="✓") return "ok"; if(c==="⚠") return "wa"; if(c==="✗") return "er"; if(c==="▸") return "hd";
+  return /^\[\d+\/\d+\]/.test(t)?"st":"";
+}
+function sfConParts(c, now){
+  c=c||{}; const j=c.job;
+  if(!j) return {dot:"", what:"Nothing has run here yet", when:"Press Scan now, Pull everything or File on the archive: what it does shows here, line by line, as it happens.", bar:null, lines:[], key:""};
+  const run=!!c.running, started=j.startedAt||0;
+  let when;
+  if(run) when="running "+sfConDur(now-started)+" · started "+sfConClock(started);
+  else when=(j.ended||"ended")+(j.endedAt?" · "+sfConClock(j.endedAt)+(started?" · took "+sfConDur(j.endedAt-started):""):"");
+  const p=run?c.progress:null;
+  return {dot:run?"busy":(j.ok?"fresh":"bad"), what:(run?"":"Last: ")+j.what, when,
+          bar:p?{pct:Math.max(0,Math.min(100,p.pct||0)), label:p.label||"", nums:p.total?(p.done+" of "+p.total):""}:null,
+          lines:c.lines||[], key:j.id+"|"+(c.count||0)+"|"+run};
+}
+function sfConLinesHtml(lines){
+  return (lines||[]).map(l=>{ const k=sfConCls(l); return `<div class="cl${k?" "+k:""}">${sfpEsc(l)||"&nbsp;"}</div>`; }).join("");
+}
 function sfPageHtml(doc, opts){
   doc=doc||{}; opts=opts||{};
   if(doc.error) return `<div class="card"><p class="sfbad">${sfpEsc(doc.error)}</p></div>`;
@@ -3674,7 +3825,7 @@ function sfPageHtml(doc, opts){
   const waits=doc.waitForRoof!==false;          // (an engine before 1.11.5 always waited)
   let h=sfSkyHtml(doc, opts.now||Date.now(), opts.roofChecking)
     +`<div class="card"><div class="sfhead"><h2>${sfpEsc((doc.camera||"The Seestar").replace("ZWO ","").replace(" (Starfront)",""))} in Texas · building ${sfpEsc(doc.building||"?")}</h2>`
-    +`<span><button type="button" data-sf="scan"${scanPrimary?' class="primary"':""}${running?" disabled":""} title="Look at what is on the Seestar now, over the tunnel. Read only: nothing on the telescope is changed.">Scan now</button></span></div>`;
+    +`<span><button type="button" data-sf="scan"${scanPrimary?' class="primary"':""}${running||opts.scanning?" disabled":""} title="Look at what is on the Seestar now, over the tunnel. Read only: nothing on the telescope is changed.">${opts.scanning?"Scanning…":"Scan now"}</button></span></div>`;
   if(doc.deviceMismatchAt) h+=`<div class="sfbanner bad" role="alert">A different device answered at the telescope's address (${sfpWhen(doc.deviceMismatchAt)}). Nothing is called safe to delete until a scan finds your telescope again.</div>`;
   if(ov&&waits) h+=`<div class="sfbanner" role="status">Pulls are not waiting for the roof, until ${sfpWhen(ov.until)}. <button type="button" data-sf="roof-on">Turn the roof wait back on</button></div>`;
   h+=`<div class="sfrow"><span><span class="sfdot ${tun.lastOk?"ok":""}"></span>Tunnel ${tun.lastOk?"last up "+sfpWhen(tun.lastOk):"not seen up yet"}</span>`
@@ -3686,7 +3837,8 @@ function sfPageHtml(doc, opts){
     +(lostBits.length?`<div class="sfrow sfbad" style="font-weight:650">Deleted from the telescope before they came home: ${lostBits.join(", ")}.</div>`:"")
     +(scan&&scan.at&&!scan.fresh&&!doc.deviceMismatchAt?`<div class="sfrow sfwarnc">The telescope may have taken frames since that look. Scan again before deleting anything.</div>`:"")
     +(doc.sourceCheck==="later"?`<div class="sfrow sfmuted">The second read from the telescope is not done during pulls (your setting). “Read again from the telescope” on a project does it.</div>`:"")
-    +`</div>`;
+    +`</div>`
+    +`<div id="sfConSlot"></div>`;
   const rows=doc.projects||[];
   if(rows.some(r=>r.onSeestar)&&!doc.haveIndex){
     // nothing counted file by file yet (the first hours after the update): no tiles, no "0 not home"
@@ -3762,6 +3914,53 @@ function sfPageHtml(doc, opts){
 // bar and numbers are touched (never its buttons: a redraw under the mouse
 // loses the click, found by review 28 Nov 2026)
 let SFDOC=null, sfSig="", sfFetchedAt=0, sfBusy=false, sfStopping=false, sfScanPending=0, sfToastTimer=null;
+// the live terminal (1.13.0): one box, made once and moved into the page's slot after each redraw,
+// so its text and where it is scrolled to survive the page's own refreshes
+let SFCON=null, sfConAt=0, sfConFast=0, sfConKey="", sfConEl=null, sfConWasRun=false;
+function sfConBox(){
+  if(sfConEl) return sfConEl;
+  if(typeof document==="undefined"||typeof document.createElement!=="function") return null;
+  const d=document.createElement("div");
+  d.className="card sfcon"; d.id="sfCon";
+  d.innerHTML=`<div class="sfconhead"><span class="sfpulse" id="sfConDot"></span><b id="sfConWhat"></b><span class="sfmuted" id="sfConWhen"></span></div>`
+    +`<div class="sfconbar" id="sfConBar" hidden><div class="sfconlbl"><span id="sfConLbl"></span><span id="sfConPct"></span></div><div class="sfmeter"><i style="width:0%"></i></div></div>`
+    +`<div class="sfcontext" id="sfConText" role="log" aria-label="What the Starfront job is doing" tabindex="0"></div>`;
+  sfConEl=d; return d;
+}
+function sfConPlace(){
+  const slot=$("#sfConSlot"); if(!slot||typeof slot.appendChild!=="function") return;
+  const box=sfConBox(); if(!box) return;
+  if(box.parentNode!==slot) slot.appendChild(box);
+  sfConDraw(true);
+}
+function sfConDraw(force){
+  if(!sfConEl) return;
+  const p=sfConParts(SFCON, Date.now()), set=(id,v)=>{ const e=sfConEl.querySelector(id); if(e&&e.textContent!==v) e.textContent=v; };
+  const dot=sfConEl.querySelector("#sfConDot"); if(dot) dot.className="sfpulse "+p.dot;
+  set("#sfConWhat",p.what); set("#sfConWhen",p.when);
+  const bar=sfConEl.querySelector("#sfConBar");
+  if(bar){ bar.hidden=!p.bar; if(p.bar){ set("#sfConLbl",p.bar.label); set("#sfConPct",p.bar.nums?p.bar.nums+" · "+Math.round(p.bar.pct)+"%":Math.round(p.bar.pct)+"%"); const fill=bar.querySelector(".sfmeter i"); if(fill) fill.style.width=p.bar.pct.toFixed(1)+"%"; } }
+  if(force||p.key!==sfConKey){
+    const t=sfConEl.querySelector("#sfConText"); if(!t) return;
+    const atEnd=t.scrollTop+t.clientHeight>=t.scrollHeight-30;
+    t.innerHTML=sfConLinesHtml(p.lines);
+    if(atEnd||p.key.split("|")[0]!==sfConKey.split("|")[0]) t.scrollTop=t.scrollHeight;
+    sfConKey=p.key;
+  }
+}
+async function sfConTick(){
+  if(!sfTabOpen()) return;
+  const now=Date.now(), fast=(SFCON&&SFCON.running)||now<sfConFast;
+  if(sfConEl) sfConDraw(false);                     // the running clock, every second
+  if(now-sfConAt<(fast?1000:8000)) return;
+  sfConAt=now;
+  try{ SFCON=await api("/api/starfront/console"); }catch(e){ return; }
+  const run=!!(SFCON&&SFCON.running);
+  if(sfConWasRun&&!run) loadStarfront(true);         // a job ended: the page's numbers change
+  else if(run!==sfConWasRun) loadStarfront(true);    // one started (the Scan now button says so)
+  sfConWasRun=run;
+  if(sfConEl) sfConDraw(false);
+}
 let sfRoofAsked=0, sfRoofChecking=0, sfRoofSeen=null, sfRoofWas=null;
 const SF_ROOF_EVERY=300000;            // while the page is open the roof is read again when its reading is this old
 // every second: the two clocks, how long the roof has been as it is, how long ago it was read; and the page's own roof check
@@ -3796,7 +3995,9 @@ async function loadStarfront(force){
   if(!(SFDOC&&SFDOC.live&&SFDOC.live.running)) sfStopping=false;
   const roofNow=SFDOC&&SFDOC.sky&&SFDOC.sky.roof?SFDOC.sky.roof.state:null;
   if(sfRoofChecking&&SFDOC&&SFDOC.sky&&SFDOC.sky.roof&&SFDOC.sky.roof.at!==sfRoofSeen) sfRoofChecking=0;
-  $("#sfPage").innerHTML=sfPageHtml(SFDOC,{stopping:sfStopping,roofChecking:!!sfRoofChecking});
+  $("#sfPage").innerHTML=sfPageHtml(SFDOC,{stopping:sfStopping,roofChecking:!!sfRoofChecking,
+    scanning:!!(SFCON&&SFCON.running&&SFCON.job&&SFCON.job.kind==="scan")});
+  sfConPlace();
   // the roof slides when its state has changed since the page last drew it
   const art=$("#sfRoofArt");
   if(art&&art.classList&&sfRoofWas&&roofNow&&sfRoofWas!==roofNow&&(roofNow==="open"||roofNow==="closed")&&typeof requestAnimationFrame==="function"){
@@ -3828,9 +4029,10 @@ async function sfAct(b, act, project){
   if(act==="roof-check"){ sfRoofCheck(false); return; }
   if(sfBusy) return;
   sfBusy=true; b.disabled=true;
+  sfConFast=Date.now()+20000; sfConAt=0;           // the terminal follows at once
   let r=null;
   try{
-    if(act==="scan"){ r=await startOp("/api/starfront/scan",{}); if(r&&r.started) sfScanPending=Date.now(); sfToast(r&&r.started?"Looking at the telescope now. This page updates when the scan ends.":(r&&r.error)||"The scan did not start."); return; }
+    if(act==="scan"){ r=await startOp("/api/starfront/scan",{}); if(r&&r.started) sfScanPending=Date.now(); sfToast(r&&r.started?"Looking at the telescope now: watch it below, line by line.":(r&&r.error)||"The scan did not start."); return; }
     if(act==="pull-all") r=await api("/api/starfront/pull",{project:"all"});
     else if(act==="pull-anyway-roof") r=await api("/api/starfront/pull",{project:"all",ignoreRoof:true,evenIfBusy:true});
     else if(act==="pull-anyway") r=await api("/api/starfront/pull",{project:"all",evenIfBusy:true});
@@ -3879,7 +4081,7 @@ $("#btnImport").onclick=()=>{
   startOp("/api/import",{names,calDecisions:dec});
 };
 
-tick(); setInterval(tick, 1000); setInterval(sfClockTick, 1000);
+tick(); setInterval(tick, 1000); setInterval(sfClockTick, 1000); setInterval(sfConTick, 1000);
 </script></body></html>
 """
 

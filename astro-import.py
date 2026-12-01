@@ -56,7 +56,7 @@ from collections import defaultdict, deque
 from datetime import date, datetime, timedelta, timezone
 
 # One version for every platform (1.5.0: the Windows 11 edition joins the Mac).
-VERSION = "1.12.3"
+VERSION = "1.13.0"
 IS_WINDOWS = os.name == "nt"
 IS_MAC = sys.platform == "darwin"
 PLATFORM = "windows" if IS_WINDOWS else ("mac" if IS_MAC else "linux")
@@ -1188,6 +1188,10 @@ STARFRONT_SAFE_NEEDS_SOURCE_CHECK = _env_flag("STARFRONT_SAFE_NEEDS_SOURCE_CHECK
 STARFRONT_SILENT_MINUTES = _env_rule("STARFRONT_SILENT_MINUTES", 90, 5, 1440)
 STARFRONT_FULL_WARN_NIGHTS = _env_rule("STARFRONT_FULL_WARN_NIGHTS", 5, 1, 365)
 STARFRONT_AUTO_CLEAR = _env_flag("STARFRONT_AUTO_CLEAR", False)                    # Phase 3 only
+# 1.13.0 (Brett, 1 Dec 2026: "the autopull should happen at sunrise"): once the night's scan is done,
+# the watch starts --starfront-pull all after sunrise at the site, once a night (up to three tries)
+STARFRONT_AUTO_PULL = _env_flag("STARFRONT_AUTO_PULL", True)
+SF_AUTO_PULL_TRIES = 3
 STARFRONT_WORKERS = _env_rule("STARFRONT_WORKERS", 8, 1, 32)                        # the pull's copies in parallel
 STARFRONT_BUILDING = _env_rule("STARFRONT_BUILDING", 15, 1, 999)                    # whose roof: roof\building-15
 NOTIFY_PUSH_URL = _env_text("NOTIFY_PUSH_URL", "")                                  # an ntfy topic URL; empty = no push
@@ -1201,6 +1205,7 @@ SF_LAST_SCAN_FILE = "starfront-last-scan.json"
 SF_PULLS_LOG = "starfront-pulls.jsonl"     # one row of statistics per pull or source check (1.10.4)
 SF_LIVE_FILE = "starfront-pull-live.json"  # what a running pull is doing, for the panel's Starfront page (1.11.0)
 SF_STOP_FLAG = "starfront-stop"            # the panel's Stop: a running pull stops cleanly when it sees it (1.11.0)
+SF_CONSOLE_LOG = "starfront-pull-panel.log"  # every Starfront job's output, a section each: the page's live terminal (1.13.0)
 SF_HOME_INDEX = "starfront-home-index.json"  # every Starfront file this computer has home, by its path on the telescope (1.11.0)
 SF_PAUSE_FLAG = "starfront-pause"
 SF_VPN_HOLD_FLAG = "starfront-vpn-hold"
@@ -6221,6 +6226,119 @@ def _ship_one(src, dst, loc, expect_sha, expect_size, rows, log, ship_id, stamp,
 # passes in the ledger (the ship again: it files nothing new, stamps, and
 # counts for the Starfront page). Nothing new is invented here: it is the ship
 # and the sweep, each under its own locks. The page's live box shows it.
+# ── the Starfront jobs' shared log: the panel's live terminal (1.13.0) ────────
+# Brett, 1 Dec 2026: "I need to see more detail when I click Scan now... Can I
+# have a dynamic terminal, that I can see progress". Every Starfront job the
+# panel or the watch starts (a scan, a pull, the sunrise pull, file and check)
+# writes its output into one log in the state folder, as a section that opens
+# with a header line and closes with a footer line. The panel's page shows the
+# newest section, live. A section with no footer whose process is alive is
+# the job running now.
+CONSOLE_MAX_BYTES = 4 * 1024 * 1024           # past this, the log is renamed .1 when the next job starts
+CONSOLE_HEAD = "=== "                         # a header or footer line starts with this
+
+class _ConsoleTee:
+    """A stream that writes to the stream it replaces and to the log."""
+    def __init__(self, inner, f):
+        self.inner, self.f = inner, f
+    def write(self, text):
+        if not isinstance(text, str):
+            text = str(text)
+        try:
+            if self.inner is not None:
+                self.inner.write(text)
+        except (OSError, ValueError):
+            pass
+        try:
+            self.f.write(text)
+            self.f.flush()
+        except (OSError, ValueError):
+            pass
+        return len(text)
+    def flush(self):
+        for x in (self.inner, self.f):
+            try:
+                if x is not None:
+                    x.flush()
+            except (OSError, ValueError):
+                pass
+    def isatty(self):
+        return False                           # a live \r bar never goes into the log
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
+
+def console_log_path():
+    return os.path.join(STATE_DIR, SF_CONSOLE_LOG)
+
+class console_job:
+    """`with console_job("Scan now"):` copies everything the job prints into
+    the shared log, between a header and a footer that says how it ended.
+    `job.outcome = "..."` before the end overrides the footer's words."""
+    def __init__(self, what):
+        self.what = re.sub(r"[\r\n]+", " ", str(what or "a job")).strip()[:160]
+        self.f = None
+        self.outcome = None
+        self._saved = None
+    def __enter__(self):
+        path = console_log_path()
+        try:
+            _confine(path, "the Starfront jobs' log")
+            os.makedirs(STATE_DIR, exist_ok=True)
+            try:
+                if os.path.getsize(path) > CONSOLE_MAX_BYTES:
+                    os.replace(path, path + ".1")
+            except OSError:
+                pass
+            self.f = open(path, "a", encoding="utf-8", errors="replace")
+            self.f.write(f"\n{CONSOLE_HEAD}{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} · {self.what} · "
+                         f"pid {os.getpid()} ===\n")
+            self.f.flush()
+        except OSError as e:
+            debug(f"the Starfront jobs' log could not be opened: {e}")
+            self.f = None
+            return self
+        self._saved = (sys.stdout, sys.stderr)
+        sys.stdout = _ConsoleTee(sys.stdout, self.f)
+        sys.stderr = _ConsoleTee(sys.stderr, self.f)
+        return self
+    def __exit__(self, exc_type, exc, tb):
+        if self.f is None:
+            return False
+        if self._saved:
+            sys.stdout, sys.stderr = self._saved
+        if self.outcome:
+            words = self.outcome
+        elif exc_type is None:
+            words = "finished"
+        elif issubclass(exc_type, SystemExit):
+            code = exc.code if exc is not None else None
+            words = "finished" if code in (None, 0) else f"ended (exit {code})"
+        elif issubclass(exc_type, KeyboardInterrupt):
+            words = "stopped"
+        else:
+            words = f"failed: {exc_type.__name__}: {exc}"
+            try:
+                import traceback
+                self.f.write("".join(traceback.format_exception(exc_type, exc, tb)))
+            except Exception:
+                pass
+        try:
+            self.f.write(f"{CONSOLE_HEAD}{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} · {words} ===\n")
+            self.f.close()
+        except (OSError, ValueError):
+            pass
+        return False
+
+def _pop_console_arg(argv):
+    """--console-log WHAT (the panel's and the watch's children): taken out of
+    argv before argparse sees it. Returns WHAT, or None."""
+    if "--console-log" not in argv:
+        return None
+    i = argv.index("--console-log")
+    what = argv[i + 1] if i + 1 < len(argv) else "a job"
+    del argv[i:i + 2]
+    return what
+
 class _LiveBeat:
     """The sweep's heartbeat, which also tells the Starfront page how far the
     read-back is ("n/total")."""
@@ -16208,7 +16326,7 @@ def sf_separation_deg(ra1, dec1, ra2, dec2):
     c = math.sin(d1) * math.sin(d2) + math.cos(d1) * math.cos(d2) * math.cos(r1 - r2)
     return math.degrees(math.acos(max(-1.0, min(1.0, c))))
 
-def sf_list_share(share):
+def sf_list_share(share, say=None):
     """The limited listing DESIGN.md step 2 asks for: MyWorks' top level,
     then one scandir of each project folder (stacks), *_sub, *_mosaic_sub
     and *_mosaic_pt folder, and darklibrary's top level (count and size
@@ -16223,6 +16341,7 @@ def sf_list_share(share):
     myworks = os.path.join(share, "MyWorks")
     files, skipped, folders = {}, [], {}
     top = _sf_scandir(myworks)
+    todo = []
     for name, is_dir, _size, _m, link in sorted(top):
         if link:
             skipped.append(f"MyWorks/{name} (a link: not followed)")
@@ -16236,7 +16355,10 @@ def sf_list_share(share):
         if not sf_inside(folder, myworks):
             skipped.append(f"MyWorks/{name} (outside MyWorks)")
             continue
+        todo.append((name, project, part, folder))
+    for i, (name, project, part, folder) in enumerate(todo, 1):
         folders.setdefault(project, []).append(part)
+        n0 = len(files)
         for fname, f_is_dir, size, mtime_ns, f_link in _sf_scandir(folder):
             if f_link or f_is_dir or fname.startswith("."):
                 continue
@@ -16245,6 +16367,8 @@ def sf_list_share(share):
                 skipped.append(f"{rel} (outside MyWorks)")
                 continue
             files[rel] = (size, mtime_ns, project, part)
+        if say is not None:
+            say(i, len(todo), name, len(files) - n0, len(files))
     dark = {"files": 0, "bytes": 0, "newestMtime": None}
     dark_dir = os.path.join(share, "darklibrary")
     pairs, dark_listed = [], True
@@ -16885,10 +17009,10 @@ def run_starfront_scan(now=None):
     remembered = sf_device_remembered(status)
     t0 = time.monotonic()
     try:
+        info("Listing the telescope's files over the tunnel, one folder at a time (a minute or two)...")
         if _SF_LIVE_CTX["project"]:
-            info("Listing the telescope's files (a minute or two over the tunnel)...")
             sf_live_file_write(stage="listing", force=True)
-        listing = sf_signed_in(lambda: sf_list_share(STARFRONT_SHARE))
+        listing = sf_signed_in(lambda: sf_list_share(STARFRONT_SHARE, say=sf_say_listed))
         if _SF_LIVE_CTX["project"]:
             _SF_LIVE_CTX["listed"] = len(listing.get("files") or {})
             sf_live_file_write(stage="listing", force=True)
@@ -16941,12 +17065,19 @@ def run_starfront_scan(now=None):
                 if key not in first or cand < first[key]:
                     first[key] = cand
         want |= {rel for _stamp, rel in first.values()}
+        to_read = [rel for rel in sorted(want)
+                   if not (isinstance(hdr_old.get(rel), dict) and hdr_old[rel].get("size") == inv[rel]["size"]
+                           and hdr_old[rel].get("mtimeNs") == inv[rel]["mtimeNs"])]
+        if to_read:
+            info(f"Reading {len(to_read)} file header{'s' if len(to_read) != 1 else ''} over the tunnel "
+                 f"(the first sub of each night, and subs with no exposure in their name)...")
         for rel in sorted(want):
             e = inv[rel]
             old = hdr_old.get(rel) if isinstance(hdr_old.get(rel), dict) else None
             if old and old.get("size") == e["size"] and old.get("mtimeNs") == e["mtimeNs"]:
                 headers[rel] = old
             else:
+                log(f"[{len(reads) + 1}/{len(to_read)}] header of {rel.split('/', 1)[-1]}")
                 h = sf_read_header(os.path.join(STARFRONT_SHARE, *rel.split("/")))
                 facts = sf_header_facts(h)
                 headers[rel] = {"size": e["size"], "mtimeNs": e["mtimeNs"], "readAt": _utc_iso(now_utc), **facts}
@@ -17102,6 +17233,109 @@ def sf_newest_activity(share):
             newest = max(newest, mtime_ns)
     return datetime.fromtimestamp(newest / 1e9, timezone.utc) if newest else None
 
+def sf_say_listed(i, n, name, found, total):
+    """One line per folder while the scan lists the telescope (1.13.0), so the
+    panel's live terminal shows where it is: '[3/12] M 1_sub: 219 files (1,204 so far)'."""
+    log(f"[{i}/{n}] {name}: {found:,} file{'s' if found != 1 else ''} ({total:,} so far)")
+
+def sf_auto_pull_due(night, st):
+    """Is the sunrise pull for this site night still to be started or followed?"""
+    if not STARFRONT_AUTO_PULL:
+        return False
+    ap = st.get("autoPull") if isinstance(st.get("autoPull"), dict) else {}
+    if ap.get("night") != night:
+        return True
+    return not ap.get("done") and not ap.get("gaveUp")
+
+def sf_spawn_pull(args, what):
+    """Start the engine as its own process (a pull runs for hours; the watch
+    task may run for ten minutes), its output in the jobs' log through
+    --console-log. {"started", "pid"} or {"started": False, "why"}. In test
+    mode it is recorded in os-calls, never started."""
+    cmd = [sys.executable, "-X", "utf8", os.path.abspath(__file__)] + list(args) + ["--console-log", what]
+    if TEST_ROOT:
+        _test_record("starfront-auto-pull", argv=cmd)
+        return {"started": True, "pid": None}
+    base = 0
+    if IS_WINDOWS:
+        base = (getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+                | getattr(subprocess, "DETACHED_PROCESS", 0))
+    # first try out of the scheduled task's job, so the end of the task does not end the pull
+    for flags in ((base | 0x01000000, base) if IS_WINDOWS else (0,)):
+        try:
+            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, close_fds=True, creationflags=flags,
+                                    start_new_session=not IS_WINDOWS)
+            return {"started": True, "pid": proc.pid}
+        except OSError as e:
+            why = str(e)
+    return {"started": False, "why": why}
+
+def sf_auto_pull(night, now_utc, st):
+    """The sunrise pull (1.13.0): after sunrise at the site, with the night's
+    scan done, start --starfront-pull all once, for everything not home.
+    Followed on the next watch runs: a pull that ended well marks the night
+    done; one that did not is tried again an hour after it started, up to
+    SF_AUTO_PULL_TRIES times. Never while a pull runs. Returns a dict."""
+    words = _day_words(night)
+    ap = st.get("autoPull") if isinstance(st.get("autoPull"), dict) and st["autoPull"].get("night") == night \
+        else {"night": night, "tries": 0}
+    if ap.get("done") or ap.get("gaveUp"):
+        return {"ran": False, "done": bool(ap.get("done"))}
+    live = sf_live_read()
+    if sf_pull_running(st) or (isinstance(live, dict) and live.get("running")):
+        info(f"A pull is running, so the sunrise pull for the night of {words} waits for the next watch run.")
+        return {"ran": False, "waiting": "pull"}
+    started = _parse_utc(ap.get("startedAt"))
+    if started is not None:
+        last = (live.get("last") if isinstance(live, dict) else None) or {}
+        fin = _parse_utc(last.get("finishedAt"))
+        if fin is not None and fin >= started and last.get("ok"):
+            ap.update(done=True, result=str(last.get("words") or "finished"), doneAt=_utc_iso(now_utc))
+            st["autoPull"] = ap
+            sf_status_write(st)
+            success(f"The sunrise pull for the night of {words} finished: {ap['result']}")
+            return {"ran": False, "done": True}
+        if fin is not None and fin >= started:
+            ap["lastWords"] = str(last.get("words") or "")
+        if now_utc - started < timedelta(hours=1):
+            info(f"The sunrise pull for the night of {words} started at "
+                 f"{started.astimezone(sf_zone() or timezone.utc).strftime('%H:%M')} site time"
+                 + (f" and ended: {ap['lastWords']}" if ap.get("lastWords") else "")
+                 + ". The next try, if one is needed, is an hour after it started.")
+            st["autoPull"] = ap
+            sf_status_write(st)
+            return {"ran": False, "waiting": "hour"}
+        if int(ap.get("tries") or 0) >= SF_AUTO_PULL_TRIES:
+            ap["gaveUp"] = True
+            st["autoPull"] = ap
+            sf_status_write(st)
+            warn(f"The sunrise pull for the night of {words} did not finish in {SF_AUTO_PULL_TRIES} tries"
+                 + (f" (the last said: {ap['lastWords']})" if ap.get("lastWords") else "")
+                 + ". Press Pull everything on the Starfront page.")
+            notify_push("Starfront", f"The sunrise pull did not finish in {SF_AUTO_PULL_TRIES} tries")
+            return {"ran": False, "gaveUp": True}
+    doc = starfront_page_doc(now=now_utc)
+    summ = doc.get("summary") or {}
+    if doc.get("haveIndex") and not summ.get("todo") and not summ.get("uncounted"):
+        ap.update(done=True, result="nothing to pull: everything the scan saw is home", doneAt=_utc_iso(now_utc))
+        st["autoPull"] = ap
+        sf_status_write(st)
+        info(f"Sunrise pull for the night of {words}: nothing to pull, everything the scan saw is home.")
+        return {"ran": False, "done": True, "nothing": True}
+    n = int(ap.get("tries") or 0) + 1
+    r = sf_spawn_pull(["--starfront-pull", "all"],
+                      f"the sunrise pull for the night of {words} (automatic, try {n} of {SF_AUTO_PULL_TRIES})")
+    ap.update(tries=n, startedAt=_utc_iso(now_utc), pid=r.get("pid"))
+    st["autoPull"] = ap
+    sf_status_write(st)
+    if not r.get("started"):
+        warn(f"The sunrise pull could not be started: {r.get('why')}")
+        return {"ran": True, "ok": False, "reason": r.get("why")}
+    info(f"Sunrise pull started for the night of {words} (try {n} of {SF_AUTO_PULL_TRIES}): everything not home "
+         f"yet. Its progress is on the panel's Starfront page.")
+    return {"ran": True, "ok": True, "try": n}
+
 def sf_daily_owed(now_utc, tz, status):
     """The daily scan (Brett, 16 Nov 2026: once a day, not every two hours):
     which site night's scan is in question now, and is it due? In daytime
@@ -17142,7 +17376,10 @@ def sf_daily_scan(owed, now_utc, st):
     st["dailyScanLastTry"] = _utc_iso(now_utc)
     st["dailyScanTryNight"] = night
     sf_status_write(st)
-    r = run_starfront_scan(now=now_utc)
+    with console_job(f"the daily scan for the night of {words} (automatic)") as job:      # the page's terminal (1.13.0)
+        r = run_starfront_scan(now=now_utc)
+        if not r.get("ok"):
+            job.outcome = f"did not finish: {r.get('reason') or 'see above'}"
     if r.get("ok"):
         st2 = sf_status_read()
         if (st2.get("dailyScanNight") or "") < night:       # (the scan marks it itself; belt and braces)
@@ -17172,15 +17409,24 @@ def run_starfront_watch(now=None):
     if alt > 0:
         st = sf_status_read()
         owed = sf_daily_owed(now_utc, tz, st)
-        if not owed["due"]:
+        pull_due = sf_auto_pull_due(owed["night"], st)
+        if not owed["due"] and not pull_due:
             info(f"Daytime at the site (the sun is {alt:.0f} degrees up): nothing to do.")
             return {"ok": True, "daytime": True}
         ok, why = _starfront_share_ok(STARFRONT_SHARE)
         if not ok:
             error(why)
             return {"ok": False, "daytime": True, "reason": why}
-        daily = sf_daily_scan(owed, now_utc, st)
-        return {"ok": not daily.get("ran") or bool(daily.get("ok")), "daytime": True, "dailyScan": daily}
+        out = {"ok": True, "daytime": True}
+        if owed["due"]:
+            daily = sf_daily_scan(owed, now_utc, st)
+            out["dailyScan"] = daily
+            out["ok"] = not daily.get("ran") or bool(daily.get("ok"))
+        st = sf_status_read()
+        if pull_due and (st.get("dailyScanNight") or "") >= owed["night"]:
+            # the sunrise pull (1.13.0): only once the night's scan is done, so it pulls what that scan saw
+            out["autoPull"] = sf_auto_pull(owed["night"], now_utc, st)
+        return out
     ok, why = _starfront_share_ok(STARFRONT_SHARE)
     if not ok:
         error(why)
@@ -18667,10 +18913,10 @@ def _sf_pull_locked(name, dry_run, rehash_only, now_utc, tz, facts):
     dest_root = SEESTAR_DEST_S50PRO_STARFRONT
     sf_guard_write(dest_root)
     try:
+        info("Listing the telescope's files over the tunnel, one folder at a time (a minute or two)...")
         if _SF_LIVE_CTX["project"]:
-            info("Listing the telescope's files (a minute or two over the tunnel)...")
             sf_live_file_write(stage="listing", force=True)
-        listing = sf_signed_in(lambda: sf_list_share(STARFRONT_SHARE))
+        listing = sf_signed_in(lambda: sf_list_share(STARFRONT_SHARE, say=sf_say_listed))
         if _SF_LIVE_CTX["project"]:
             _SF_LIVE_CTX["listed"] = len(listing.get("files") or {})
             sf_live_file_write(stage="listing", force=True)
@@ -20523,4 +20769,9 @@ def _platform_bootstrap(script_path):
 
 if __name__ == "__main__":
     _platform_bootstrap(os.path.abspath(__file__))
-    main()
+    _console_what = _pop_console_arg(sys.argv)
+    if _console_what:
+        with console_job(_console_what):
+            main()
+    else:
+        main()

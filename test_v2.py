@@ -6893,7 +6893,8 @@ def sf_env(name):
     e.env.update({"STARFRONT_SHARE": e.share, "STARFRONT_ROOF_SHARE": e.roof,
                   "ASTRO_CONTRACT_DIR": os.path.join(e.root, "contract"), "ASTRO_SHIP_FOLDER": "pc",
                   "NOTIFY_PUSH_URL": SF_PUSH, "STARFRONT_ROOF_CLOSED_HOURS": "2",
-                  "STARFRONT_WAIT_FOR_ROOF": "1"})       # the chains below were written when a pull waited for the roof
+                  "STARFRONT_WAIT_FOR_ROOF": "1",        # the chains below were written when a pull waited for the roof
+                  "STARFRONT_AUTO_PULL": "0"})           # ...and before the watch pulled at sunrise (1.13.0; chain CN sets it)
     return e
 
 def sf_tree(e):
@@ -10094,7 +10095,7 @@ check("SF6 the first scan has nothing to compare with and says nothing about cha
       "its project lines, that nothing was deleted from the telescope and no new project started",
       lambda: _sc1.returncode == 0 and "Since the last scan" not in _sc1.stdout
       and _sc2.returncode == 0 and "nothing was deleted from the telescope and no new project started" in _sc2.stdout
-      and _sc2.stdout.index("Since the last scan") < _sc2.stdout.index("M 42:"),
+      and _sc2.stdout.index("Since the last scan") < _sc2.stdout.index("▸ M 42:"),
       _sc1.stdout + _sc2.stdout + _sc2.stderr)
 _scd = SFC.run("--starfront-pull", "NGC 1499_mosaic", "--dry-run", extra_env=SFP_DAY_ENV)
 _scp = sfp_pull(SFC, "NGC 1499_mosaic")
@@ -12106,6 +12107,109 @@ check("CG a set shot within three days of the night that a check turned away, wh
               "and were NOT used: gain gain252 != gain200." in _cg3.stdout
       and _cg3.stdout.count("passed over:") == 1 and "gain200_20261024" in (_cg3_dir("M 2", "darks") or [""])[0],
       f"{_cg3_dir('M 2', 'darks')} {_cg3.stdout[-1500:]}")
+
+print("\n── Chain CN: the Starfront jobs' log, the scan's progress, the sunrise pull (1.13.0) ──")
+CN = sfp_env("CN")
+CN.env.pop("STARFRONT_AUTO_PULL", None)                  # Brett's default: on
+for i in range(3):
+    sfp_sub(CN, "M 31", f"20261106-21{i:02d}00")
+for i in range(2):
+    sfp_sub(CN, "M 1", f"20261106-22{i:02d}00")
+sfp_roof(CN, "closed", None)
+_cn_log = os.path.join(CN.state, "starfront-pull-panel.log")
+def cn_log():
+    return open(_cn_log, encoding="utf-8").read() if os.path.exists(_cn_log) else ""
+def cn_last(text):
+    """The newest section of the jobs' log: from its header line (the one with the pid) to the end."""
+    heads = [mm.start() for mm in re.finditer(r"\n=== [^\n]* · pid \d+ ===\n", text)]
+    return text[heads[-1]:] if heads else ""
+def cn_calls():
+    return [c for c in teh.os_calls(CN.root) if c.get("kind") == "starfront-auto-pull"]
+# 1. a scan run as a child with --console-log writes its own section, folder by folder
+_cn1 = CN.run("--starfront-scan", "--console-log", "Scan now (from the panel)", extra_env=SFP_DAY_ENV)
+_cn1_log = cn_log()
+_cn1_sec = cn_last(_cn1_log)
+check("CN a job started with --console-log writes its own section of the jobs' log: a header with what it is and "
+      "its process id, every line it prints (the scan now says where it is, folder by folder: '[1/2] M 1_sub: 2 "
+      "files (2 so far)', and that it is listing over the tunnel), and a footer saying it finished; what it prints "
+      "still reaches its own window too",
+      lambda: _cn1.returncode == 0
+      and re.search(r"\n=== \d{4}-\d\d-\d\d \d\d:\d\d:\d\d · Scan now \(from the panel\) · pid \d+ ===\n", _cn1_sec)
+      and "Listing the telescope's files over the tunnel, one folder at a time" in _cn1_sec
+      and "[1/2] M 1_sub: 2 files (2 so far)" in _cn1_sec and "[2/2] M 31_sub: 3 files (5 so far)" in _cn1_sec
+      and re.search(r"\n=== \d{4}-\d\d-\d\d \d\d:\d\d:\d\d · finished ===\n$", _cn1_sec)
+      and "[2/2] M 31_sub: 3 files (5 so far)" in _cn1.stdout and "--console-log" not in _cn1_sec,
+      _cn1_sec[-1500:] + _cn1.stderr[-300:])
+_cn2 = CN.run("--starfront-pull", "No Such Project", "--console-log", "The pull of No Such Project (from the panel)",
+              extra_env=SFP_DAY_ENV)
+_cn2_sec = cn_last(cn_log())
+_cn3 = probe(CN.env, "with m.console_job('first') as j:\n    print('one line')\n"
+             "try:\n    with m.console_job('second'):\n        print('before the fault')\n        raise ValueError('boom')\n"
+             "except ValueError:\n    pass\n"
+             "m.CONSOLE_MAX_BYTES = 10\n"
+             "with m.console_job('third') as j:\n    j.outcome = 'did not finish: the tunnel was down'\n"
+             "print(json.dumps([open(m.console_log_path() + '.1', encoding='utf-8').read(), open(m.console_log_path(), encoding='utf-8').read()]))\n")
+check("CN a job that ends with an exit code says so in its footer ('ended (exit 1)'); one that raises writes the "
+      "fault and its traceback and 'failed: ValueError: boom'; a caller can name the outcome; a log over its size is "
+      "renamed .1 when the next job starts (an older .1 is replaced: it is only the log)",
+      lambda: _cn2.returncode == 1 and "Pull refused" in _cn2_sec and re.search(r"· ended \(exit 1\) ===\n$", _cn2_sec)
+      and "· first · pid" in _cn3[0] and "one line" in _cn3[0]
+      and "before the fault" in _cn3[0] and "Traceback" in _cn3[0] and "· failed: ValueError: boom ===" in _cn3[0]
+      and "· third · pid" in _cn3[1] and "first" not in _cn3[1]
+      and "· did not finish: the tunnel was down ===" in _cn3[1],
+      _cn2_sec[-600:] + json.dumps(_cn3)[-900:])
+# 2. the sunrise pull
+_cnw1 = sfp_watch(CN, (2026, 11, 8, 14, 0))               # 08:00 in Texas: the sun is up
+_cnw1_calls = cn_calls()
+_cnw1_st = sfp_status(CN)
+_cnw2 = sfp_watch(CN, (2026, 11, 8, 14, 20))              # 20 minutes later
+check("CN at sunrise the watch runs the night's scan (its own section in the jobs' log, 'the daily scan…') and "
+      "then starts the sunrise pull: --starfront-pull all as its own process (a pull runs for hours; the watch task "
+      "for ten minutes), with --console-log so the page shows it; the try is remembered; twenty minutes later "
+      "nothing is started again",
+      lambda: _cnw1["ok"] is True and _cnw1["dailyScan"]["ok"] is True and _cnw1["autoPull"]["ran"] is True
+      and len(_cnw1_calls) == 1 and _cnw1_calls[0]["argv"][-4:-1] == ["--starfront-pull", "all", "--console-log"]
+      and "sunrise pull for the night of Sat 7 Nov" in _cnw1_calls[0]["argv"][-1] and "try 1 of 3" in _cnw1_calls[0]["argv"][-1]
+      and _cnw1_st["autoPull"]["night"] == "2026-11-07" and _cnw1_st["autoPull"]["tries"] == 1
+      and "· the daily scan for the night of Sat 7 Nov (automatic) · pid" in cn_log()
+      and _cnw2["autoPull"] == {"ran": False, "waiting": "hour"} and len(cn_calls()) == 1,
+      json.dumps([_cnw1, _cnw2, _cnw1_calls], default=str)[:1500])
+_cnw3 = sfp_watch(CN, (2026, 11, 8, 15, 5))                # over an hour later, and that try never said it ended well
+_cnw3_n = len(cn_calls())
+with open(os.path.join(CN.state, "starfront-pull-live.json"), "w", encoding="utf-8") as f:
+    json.dump({"running": False, "at": "2026-11-08T15:30:00+00:00",
+               "last": {"project": "M 31", "ok": True, "words": "2 projects pulled and verified", "finishedAt": "2026-11-08T15:30:00+00:00"}}, f)
+_cnw4 = sfp_watch(CN, (2026, 11, 8, 15, 40))
+_cnw5 = sfp_watch(CN, (2026, 11, 8, 16, 0))
+check("CN a sunrise pull that did not end well is tried again an hour after it started (try 2 of 3); one that "
+      "ended well marks the night done ('The sunrise pull for the night of … finished: …'), and then the watch is "
+      "back to doing nothing in daytime",
+      lambda: _cnw3["autoPull"]["ran"] is True and _cnw3["autoPull"]["try"] == 2 and _cnw3_n == 2
+      and _cnw4["autoPull"] == {"ran": False, "done": True} and sfp_status(CN)["autoPull"]["done"] is True
+      and sfp_status(CN)["autoPull"]["result"] == "2 projects pulled and verified"
+      and _cnw5 == {"ok": True, "daytime": True} and len(cn_calls()) == 2,
+      json.dumps([_cnw3, _cnw4, _cnw5])[:900])
+_cn_gu = probe({**CN.env, "STARFRONT_AUTO_PULL": "1"},
+    "st = {'schema': m.SF_STATUS_SCHEMA, 'dailyScanNight': '2026-11-09', 'autoPull': {'night': '2026-11-09', 'tries': 3, 'startedAt': '2026-11-10T16:00:00+00:00'}}\n"
+    "a = m.sf_auto_pull('2026-11-09', m.datetime(2026, 11, 10, 17, 5, tzinfo=m.timezone.utc), st)\n"
+    "c = m.sf_auto_pull_due('2026-11-09', m.sf_status_read())\n"
+    "m.starfront_page_doc = lambda now=None: {'haveIndex': True, 'summary': {'todo': 0, 'uncounted': 0}}\n"
+    "b = m.sf_auto_pull('2026-11-10', m.datetime(2026, 11, 11, 14, 0, tzinfo=m.timezone.utc), {'dailyScanNight': '2026-11-10'})\n"
+    "print(json.dumps([a, b, c]))\n")
+_cn_off = sfp_env("CNoff")
+sfp_sub(_cn_off, "M 31", "20261106-210000")
+_cn_off_w = sfp_watch(_cn_off, (2026, 11, 8, 14, 0))
+check("CN after three tries the sunrise pull gives up for that night and says so (with a push: 'Press Pull "
+      "everything'); with nothing on the telescope that is not home it starts nothing ('nothing to pull'); and with "
+      "STARFRONT_AUTO_PULL off the watch only scans, as before",
+      lambda: _cn_gu[0] == {"ran": False, "gaveUp": True} and _cn_gu[1] == {"ran": False, "done": True, "nothing": True}
+      and _cn_gu[2] is False
+      and any(c.get("kind") == "push" and "did not finish in 3 tries" in c.get("text", "") for c in teh.os_calls(CN.root))
+      and _cn_off_w["dailyScan"]["ok"] is True and "autoPull" not in _cn_off_w
+      and not [c for c in teh.os_calls(_cn_off.root) if c.get("kind") == "starfront-auto-pull"],
+      json.dumps([_cn_gu, _cn_off_w])[:900])
+shutil.rmtree(_cn_off.root, ignore_errors=True)
+shutil.rmtree(CN.root, ignore_errors=True)
 
 print("\n── Chain CS: 'ready to process now', the one hand-set fact, set and undone (1.11.6) ──")
 # Brett, 29 Nov 2026: the To process tab showed one project while everything pulled that week sat folded away

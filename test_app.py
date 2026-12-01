@@ -2878,6 +2878,65 @@ process.stdout.write(JSON.stringify(out));
               "that shows them under the status line, on every tab",
               _su.get("setupProblems") == [] and 'id="setupLine" role="alert" hidden' in _su_html and "s.setupProblems" in _su_html,
               json.dumps(_su.get("setupProblems")))
+        # ── 1.13.0: the Starfront page's live terminal (/api/starfront/console) ──
+        _cn_log = os.path.join(envs.state, "starfront-pull-panel.log")
+        _cn_earlier = open(_cn_log, encoding="utf-8").read() if os.path.exists(_cn_log) else ""
+        if os.path.exists(_cn_log):
+            os.remove(_cn_log)                           # the scans above wrote theirs (checked below)
+        _cn_none = api("/api/starfront/console", url=URLS)
+        _cn_alive = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+        try:
+            with open(_cn_log, "w", encoding="utf-8") as f:
+                f.write("\n=== 2026-11-30 21:00:00 · the pull of M 31 (from the panel) · pid 999999 ===\nold line\n"
+                        "=== 2026-11-30 21:40:00 · finished ===\n"
+                        f"\n=== 2026-12-01 13:30:02 · Scan now (from the panel) · pid {_cn_alive.pid} ===\n"
+                        "▸ Listing the telescope's files over the tunnel, one folder at a time (a minute or two)...\n"
+                        "  [3/12] M 1_sub: 219 files (1,204 so far)\n"
+                        "  Copying 1%\rCopying 40%\r\n")
+            _cn_run = api("/api/starfront/console", url=URLS)
+            with open(_cn_log, "a", encoding="utf-8") as f:
+                f.write("✓ Starfront scan done.\n=== 2026-12-01 13:33:10 · finished ===\n")
+            _cn_done = api("/api/starfront/console", url=URLS)
+            with open(_cn_log, "a", encoding="utf-8") as f:
+                f.write("\n=== 2026-12-01 14:00:00 · the sunrise pull for the night of Sun 30 Nov (automatic, try 1 of 3) · pid 999999 ===\n"
+                        "▸ Pulling M 31\n")
+            _cn_dead = api("/api/starfront/console", url=URLS)
+        finally:
+            _cn_alive.kill()
+            _cn_alive.wait()
+            try:
+                os.remove(_cn_log)
+            except OSError:
+                pass
+        _cn_page = load_token(URLS)
+        check("CN the Starfront page's live terminal: /api/starfront/console reads the newest job of the jobs' log. "
+              "None yet: no job. A job whose process is alive and has no footer is running, with what it is, the kind "
+              "(a scan), when it started, its lines (a line redrawn in place shows its last state) and its progress "
+              "('[3/12] M 1_sub'); with the footer it has finished (no progress shown); a job with no footer whose "
+              "process is gone 'ended without saying how'. The page polls it every second and has the box's slot. "
+              "And the panel's own Scan now, earlier in this run, wrote its section: header, folder lines, footer",
+              re.search(r"=== \d{4}-\d\d-\d\d \d\d:\d\d:\d\d · Scan now \(from the panel\) · pid \d+ ===", _cn_earlier)
+              and re.search(r"\[1/\d+\] [^\n]*: \d+ files? \(\d+ so far\)", _cn_earlier)
+              and re.search(r"=== \d{4}-\d\d-\d\d \d\d:\d\d:\d\d · finished ===", _cn_earlier)
+              and _cn_none.get("job") is None and _cn_none.get("running") is False
+              and _cn_run.get("running") is True and _cn_run["job"]["what"] == "Scan now (from the panel)"
+              and _cn_run["job"]["kind"] == "scan" and isinstance(_cn_run["job"]["startedAt"], int)
+              and _cn_run["lines"][-1].strip() == "Copying 40%" and "old line" not in _cn_run["lines"]
+              and _cn_run["progress"] == {"done": 3, "total": 12, "label": "M 1_sub: 219 files (1,204 so far)", "pct": 25.0}
+              and _cn_done.get("running") is False and _cn_done["job"]["ended"] == "finished" and _cn_done["job"]["ok"] is True
+              and _cn_done["lines"][-1] == "✓ Starfront scan done." and _cn_done.get("progress") is None
+              and _cn_dead.get("running") is False and _cn_dead["job"]["kind"] == "pull"
+              and "ended without saying how" in _cn_dead["job"]["ended"] and _cn_dead["job"]["ok"] is False
+              and 'setInterval(sfConTick, 1000)' in _cn_page and '"/api/starfront/console"' in _cn_page
+              and 'id="sfConSlot"' in _cn_page and ".sfcontext{" in _cn_page,
+              json.dumps([_cn_none, _cn_run, _cn_done, _cn_dead])[:1500])
+        def _sfargv(a):
+            """A started job's command line without its --console-log NAME (1.13.0)."""
+            a = list(a)
+            if "--console-log" in a:
+                i = a.index("--console-log")
+                del a[i:i + 2]
+            return a
         # ── 1.11.0: the Starfront page (the sixth tab), its document and its buttons ──
         _sfp_html = load_token(URLS)
         check("SF page: the panel has a sixth tab, Starfront (shown when Starfront is set up), its page and the script that draws it "
@@ -2937,9 +2996,10 @@ process.stdout.write(JSON.stringify(out));
         check("SF page: Pull everything starts the engine's --starfront-pull all as its own process (recorded in test mode, never run); "
               "a project the last scan doesn't know is refused in words; 'Check against the telescope' starts the same with "
               "--rehash-only",
-              _sfpa.get("started") is True and len(_sfpc) == 1 and _sfpc[0]["argv"][-2:] == ["--starfront-pull", "all"]
+              _sfpa.get("started") is True and len(_sfpc) == 1 and _sfargv(_sfpc[0]["argv"])[-2:] == ["--starfront-pull", "all"]
+              and _sfpc[0]["argv"][-2:] == ["--console-log", "The pull of every project (from the panel)"]
               and _sfpb.get("started") is False and "doesn't know a project called No Such Thing" in str(_sfpb.get("error"))
-              and _sfpr.get("started") is True and len(_sfpc2) == 2 and _sfpc2[1]["argv"][-3:] == ["--starfront-pull", "M 45", "--rehash-only"],
+              and _sfpr.get("started") is True and len(_sfpc2) == 2 and _sfargv(_sfpc2[1]["argv"])[-3:] == ["--starfront-pull", "M 45", "--rehash-only"],
               json.dumps([_sfpa, _sfpb, _sfpr, _sfpc2])[:900])
         _sf_live = os.path.join(envs.state, "starfront-pull-live.json")
         _sf_stop0 = api("/api/starfront/stop", {}, url=URLS)
@@ -3016,8 +3076,8 @@ process.stdout.write(JSON.stringify(out));
               and _sfa1.get("started") is True and _sfa_ov.get("until") and "roof wait off until midnight" in str(_sfa1.get("words"))
               and _sfa2.get("started") is True and _sfa_ov2.get("until") is None
               and _sfa3.get("started") is True and "filing and checking on the archive" in str(_sfa3.get("words"))
-              and [c_["argv"][-3:] for c_ in _sfa_calls[:2]] == [["--starfront-pull", "all", "--even-if-busy"]] * 2
-              and _sfa_calls[2]["argv"][-1] == "--file-and-check"
+              and [_sfargv(c_["argv"])[-3:] for c_ in _sfa_calls[:2]] == [["--starfront-pull", "all", "--even-if-busy"]] * 2
+              and _sfargv(_sfa_calls[2]["argv"])[-1] == "--file-and-check"
               and all(b_.get("started") is False and "The archive is being filed and checked" in str(b_.get("error")) for b_ in _sfa_busy),
               json.dumps([_sfa_bad, _sfa1, _sfa2, _sfa3, _sfa_ov, _sfa_calls, _sfa_busy])[:1500])
         _sfo1 = api("/api/starfront/ignore-roof", {"on": True}, url=URLS)
@@ -3033,6 +3093,39 @@ process.stdout.write(JSON.stringify(out));
               and _sfo_f2.get("until") is None,
               json.dumps([_sfo1, _sfo2, _sfo_f1, _sfo_f2])[:700])
         if _node:
+            _cnm = re.search(r"// <sfpage>(.*?)// </sfpage>", _sfp_html, re.S)
+            _cn_js = (_cnm.group(1) if _cnm else "") + r"""
+const now=Date.parse("2026-12-01T12:00:00");
+const run={job:{id:"=== a",what:"Scan now (from the panel)",kind:"scan",startedAt:now-75000,endedAt:null,ended:null,ok:null},running:true,
+  lines:["▸ Listing","  [3/12] M 1_sub: 219 files (1,204 so far)","<img src=x onerror=alert(1)>"],count:3,
+  progress:{done:3,total:12,label:"M 1_sub: 219 files (1,204 so far)",pct:25}};
+const done={job:{id:"=== b",what:"The pull of M 1 (from the panel)",kind:"pull",startedAt:now-600000,endedAt:now-60000,ended:"finished",ok:true},running:false,lines:["✓ done"],count:1};
+const bad={job:{id:"=== c",what:"the sunrise pull",kind:"pull",startedAt:now-600000,endedAt:null,ended:"ended without saying how",ok:false},running:false,lines:["✗ x"],count:1};
+const doc={camera:"ZWO Seestar S50 Pro (Starfront)",building:15,scan:{at:"2026-11-28T14:05:00+00:00",fresh:true,storage:{}},projects:[],summary:{}};
+console.log(JSON.stringify({run:sfConParts(run,now), done:sfConParts(done,now), bad:sfConParts(bad,now), none:sfConParts(null,now),
+  html:sfConLinesHtml(run.lines), page:sfPageHtml(doc,{scanning:true}), page2:sfPageHtml(doc,{})}));
+"""
+            _cn_r = subprocess.run([_node, "-e", _cn_js], capture_output=True, text=True, timeout=30)
+            try:
+                _cn_o = json.loads(_cn_r.stdout.strip().splitlines()[-1])
+            except (ValueError, IndexError):
+                _cn_o = {}
+            check("CN the terminal's words, rendered in node: a running job shows a busy dot, 'running 1 min 15 s · "
+                  "started …', a bar at 25% with '3 of 12' and its step; a finished one 'Last: …', 'finished · … · took "
+                  "9 min 0 s' and a green dot; one that ended without a word a red dot; none yet says what will show "
+                  "there; each line is escaped and coloured by its mark; the page has the slot, and Scan now says "
+                  "'Scanning…' and is off while a scan runs",
+                  _cn_o.get("run", {}).get("dot") == "busy" and _cn_o["run"]["when"].startswith("running 1 min 15 s · started ")
+                  and _cn_o["run"]["bar"] == {"pct": 25, "label": "M 1_sub: 219 files (1,204 so far)", "nums": "3 of 12"}
+                  and _cn_o["done"]["what"] == "Last: The pull of M 1 (from the panel)" and _cn_o["done"]["dot"] == "fresh"
+                  and _cn_o["done"]["when"].startswith("finished · ") and _cn_o["done"]["when"].endswith(" · took 9 min 0 s")
+                  and _cn_o["done"]["bar"] is None and _cn_o["bad"]["dot"] == "bad"
+                  and _cn_o["none"]["what"] == "Nothing has run here yet"
+                  and '<div class="cl hd">▸ Listing</div>' in _cn_o["html"] and '<div class="cl st">' in _cn_o["html"]
+                  and "<img" not in _cn_o["html"] and "&lt;img" in _cn_o["html"]
+                  and 'id="sfConSlot"' in _cn_o["page"] and "Scanning…</button>" in _cn_o["page"]
+                  and 'data-sf="scan" class="primary" disabled' not in _cn_o["page2"] and ">Scan now</button>" in _cn_o["page2"],
+                  (_cn_r.stderr[-500:] + json.dumps(_cn_o)[:1500]))
             _sfm = re.search(r"// <sfpage>(.*?)// </sfpage>", _sfp_html, re.S)
             _sfg = re.search(r"// <sfglue>(.*?)// </sfglue>", _sfp_html, re.S)
             _sf_fix = {"schema": "starfront-page/2", "camera": "ZWO Seestar S50 Pro (Starfront)", "building": 15, "canPull": True, "haveIndex": True,
