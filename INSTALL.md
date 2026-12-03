@@ -208,6 +208,15 @@ Paste each line into **Terminal** (PowerShell), one at a time.
    in there lists each file and where its proven copy is. The Starfront dark
    library's originals stay where they are.
 
+The Starfront pulls land in `P:\Astro\Import\Starfront Inbox` (1.13.1). Process
+from it, and empty it yourself when you are done: a project's folder there can go
+once the Starfront page shows every copy of that project **read back on the
+archive (E:)**. The archive keeps its own copy in `E:\Astro Image Data\S50P-Starfront`.
+Emptying the inbox never makes the importer pull those frames again, and the next
+night still gets the next Day number. Keep anything you made while processing
+(stacks, masters, finals) somewhere else first: only the frames the importer
+brought home are on the archive.
+
 What the move writes into config.json: every folder in full (the Starfront
 one too), the processing folder (`P:\Astro\Processing` unless you give
 `--processing`), and three guards. From then on an import or a Starfront pull

@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.13.1 (2026-12-03): the Starfront pulls land in a Starfront Inbox on P:
+
+Brett: "I want the copy from Rockwood to go to a Starfront Inbox on P: which I can process... and then when done DEL, knowing there is a copy on E:".
+
+- `--move-workbench` now puts the Starfront landing folder at `<new folder>\Starfront Inbox` (on the PC, `P:\Astro\Import\Starfront Inbox`) in place of `Seestar S50 Pro (Starfront)`. The archive is unchanged: Starfront frames are still filed into `E:\Astro Image Data\S50P-Starfront`.
+- Emptying the inbox is safe once a project's copies are read back on the archive: a pull decides what is home from the importer's records, not from the files on disk, so nothing is pulled again, and the Day numbers carry on from the records. INSTALL.md says when a folder there may go.
+- One check in chain PM3 now expects the new name; a new check in chain CN proves the rest: a project's Day folders deleted from the inbox are not pulled again, and the next night lands in the next Day number.
+
+Mac / Windows: the same on both (the Starfront source is the PC's).
+
+1187 end-to-end checks (929 engine + 258 panel). On Linux here: engine 923 passed, 4 skipped, the two Mac/PC-only owner lines; panel 258 passed.
+
 ## 1.13.0 (2026-12-01): a live terminal on the Starfront page, and the pull at sunrise
 
 Brett, pressing Scan now: "I need to see more detail when I click Scan now... there is no visual representation as to what is going on... Can I have a dynamic terminal, that I can see progress". And: "the autopull should happen at sunrise".

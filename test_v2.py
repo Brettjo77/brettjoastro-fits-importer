@@ -11709,7 +11709,7 @@ _pm3_other = PM3.run("--move-workbench", os.path.join(PM3.root, "Q", "Import"), 
 _pm3_go = PM3.run("--move-workbench", _pm3_new, "--apply", "--exclude-drives", "d:")
 _pm3_after_old = _pm3_tree(_pm3_old)
 _pm3_names = {"ZWO ASI AIR": PM3.dest, "ASIAir Calibration Library": PM3.lib, "Seestar S30 Pro": PM3.sdest30,
-              "Seestar S50 Pro (Starfront)": _pm3_sf_old}
+              "Starfront Inbox": _pm3_sf_old}
 def _pm3_same(name, old):
     a, b = _pm3_tree(old), _pm3_tree(os.path.join(_pm3_new, name))
     return a and {k: v for k, v in b.items()} == a
@@ -11748,7 +11748,7 @@ check("PM3 config.json names EVERY folder in full (the Starfront one too), the p
                   [("ASIAIR_DEST", "ZWO ASI AIR", 0), ("ASIAIR_CAL_LIBRARY", "ASIAir Calibration Library", 0),
                    ("SEESTAR_DEST_S30", "Seestar S30 Pro", 0), ("SEESTAR_DEST_S30_ORIG", "Seestar S30", 0),
                    ("SEESTAR_DEST_S50", "Seestar S50", 0), ("SEESTAR_DEST_S50PRO", "Seestar S50 Pro", 0),
-                   ("SEESTAR_DEST_S50PRO_STARFRONT", "Seestar S50 Pro (Starfront)", 0),
+                   ("SEESTAR_DEST_S50PRO_STARFRONT", "Starfront Inbox", 0),
                    ("ASIAIR_MIRROR", "Import Status", 0), ("ASIAIR_RECEIPTS", "astrolog-receipts", 0),
                    ("ASIAIR_EQUIPMENT", "equipment.json", 1)])
       and _pm3_cfg1["ASTRO_PROCESSING_DIR"] == os.path.join(PM3.root, "P", "Astro", "Processing")
@@ -12210,6 +12210,38 @@ check("CN after three tries the sunrise pull gives up for that night and says so
       json.dumps([_cn_gu, _cn_off_w])[:900])
 shutil.rmtree(_cn_off.root, ignore_errors=True)
 shutil.rmtree(CN.root, ignore_errors=True)
+# the Starfront Inbox emptied by hand (1.13.1): nothing is pulled again, and Day numbers carry on
+CNi = sfp_env("CNi")
+sfp_roof(CNi)
+for i in range(2):
+    sfp_sub(CNi, "M 31", f"20261105-21{i:02d}00")
+sfp_scan(CNi)                                              # the importer meets the telescope first
+def cni_days():
+    """Every Day folder under the inbox, relative, and the files in each."""
+    out = {}
+    for dp, dns, fns in os.walk(CNi.sfdest):
+        if " Day " in os.path.basename(dp):
+            out[os.path.relpath(dp, CNi.sfdest).replace(os.sep, "/")] = len([f for f in fns if f.endswith(".fit")])
+    return out
+_cni1 = sfp_pull(CNi, "M 31")
+_cni_days1 = cni_days()
+for _d in list(_cni_days1):                                # Brett empties the inbox after processing
+    shutil.rmtree(os.path.join(CNi.sfdest, *_d.split("/")))
+_cni2 = sfp_pull(CNi, "M 31")
+_cni_days2 = cni_days()
+sfp_sub(CNi, "M 31", "20261106-213000")                   # the next night
+sfp_scan(CNi)
+_cni3 = sfp_pull(CNi, "M 31")
+_cni_days3 = cni_days()
+check("CN a project's Day folders deleted from the Starfront Inbox after processing are not pulled again (the "
+      "importer knows from its records what came home, not from the files on disk), and the next night's frames "
+      "land in the next Day number, not in a new Day 1",
+      lambda: _cni1["ok"] is True and _cni1["copied"] == 2 and list(_cni_days1.values()) == [2]
+      and list(_cni_days1)[0].endswith("_sub Day 1")
+      and _cni2["copied"] == 0 and _cni_days2 == {}
+      and _cni3["copied"] == 1 and list(_cni_days3.values()) == [1] and list(_cni_days3)[0].endswith("_sub Day 2"),
+      json.dumps([{k: r.get(k) for k in ("ok", "copied", "reason")} for r in (_cni1, _cni2, _cni3)]) + f" {_cni_days1} {_cni_days2} {_cni_days3}")
+shutil.rmtree(CNi.root, ignore_errors=True)
 
 print("\n── Chain CS: 'ready to process now', the one hand-set fact, set and undone (1.11.6) ──")
 # Brett, 29 Nov 2026: the To process tab showed one project while everything pulled that week sat folded away

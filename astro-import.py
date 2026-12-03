@@ -56,7 +56,7 @@ from collections import defaultdict, deque
 from datetime import date, datetime, timedelta, timezone
 
 # One version for every platform (1.5.0: the Windows 11 edition joins the Mac).
-VERSION = "1.13.0"
+VERSION = "1.13.1"
 IS_WINDOWS = os.name == "nt"
 IS_MAC = sys.platform == "darwin"
 PLATFORM = "windows" if IS_WINDOWS else ("mac" if IS_MAC else "linux")
@@ -9526,7 +9526,9 @@ MOVE_LAYOUT = (        # (setting, its name under the new import folder, a singl
     ("SEESTAR_DEST_S30_ORIG", "Seestar S30", False),
     ("SEESTAR_DEST_S50", "Seestar S50", False),
     ("SEESTAR_DEST_S50PRO", "Seestar S50 Pro", False),
-    ("SEESTAR_DEST_S50PRO_STARFRONT", "Seestar S50 Pro (Starfront)", False),
+    # Brett, 3 Dec 2026: the Starfront pulls land in an inbox he processes from and empties
+    # himself once the archive copies are read back (the archive keeps S50P-Starfront)
+    ("SEESTAR_DEST_S50PRO_STARFRONT", "Starfront Inbox", False),
     ("ASIAIR_MIRROR", "Import Status", False),
     ("ASIAIR_RECEIPTS", "astrolog-receipts", False),
     ("ASIAIR_EQUIPMENT", "equipment.json", True),
