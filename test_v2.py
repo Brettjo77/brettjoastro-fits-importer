@@ -12346,6 +12346,8 @@ for i in range(4):
     wf_fits(os.path.join(WF.mw, "MilkyWay_sub", f"20261105-2101{i}0.fit"), "M 33", stamp=f"20261105-2101{i}0")
 for i in range(3):
     wf_fits(os.path.join(WF.mw, "MilkyWay_sub", f"20261106-0300{i}0.fit"), "NGC 2182", stamp=f"20261106-0300{i}0")
+# taken a minute after M 33's main frames, yet its header says NGC 2182: the header wins (1.14.1)
+wf_fits(os.path.join(WF.mw, "MilkyWay_sub", "20261105-210140.fit"), "NGC 2182", stamp="20261105-210140")
 wf_fits(os.path.join(WF.mw, "MilkyWay_sub", "20261105-220000.fit"), "MilkyWay", stamp="20261105-220000")   # a real Milky Way frame
 wf_fits(os.path.join(WF.mw, "MilkyWay", "20261105-235959.fit"), "M 33", stamp="20261105-235959")             # the wide-field stack
 with open(os.path.join(WF.mw, "MilkyWay", "20261105-235959.jpg"), "w") as f:
@@ -12353,25 +12355,31 @@ with open(os.path.join(WF.mw, "MilkyWay", "20261105-235959.jpg"), "w") as f:
 _wf_disp = probe(WF.env, "st = m.State()\nprint(json.dumps({k: m.seestar_display(st, k, ask=False, dry_run=True) for k in ('M 33', 'NGC 2182', 'MilkyWay')}))\n")
 _wf_scan = WF.run("--starfront-scan", extra_env=SFP_DAY_ENV)
 _wf_hdr = json.load(open(os.path.join(WF.state, "starfront-headers.json"), encoding="utf-8"))["entries"]
-check("WF the scan reads the header of every .fit in the wide-field folders (their names carry no target) and "
-      "keeps what each was shot beside: OBJECT and WIDECAM",
-      lambda: _wf_scan.returncode == 0 and "the wide-field camera's frames" in _wf_scan.stdout
+check("WF the scan reads the wide-field folder's stacks' headers (OBJECT, WIDECAM) and, as for every project, "
+      "only the first sub of each night, never every wide-field frame (1,257 reads took 98 minutes on Brett's "
+      "link, and the watch that runs the daily scan has 10); the night's other subs take its exposure",
+      lambda: _wf_scan.returncode == 0 and "the wide-field camera's stacks" in _wf_scan.stdout
+      and _wf_hdr["MyWorks/MilkyWay/20261105-235959.fit"]["object"] == "M 33"
+      and _wf_hdr["MyWorks/MilkyWay/20261105-235959.fit"]["wideCam"] is True
       and _wf_hdr["MyWorks/MilkyWay_sub/20261105-210100.fit"]["object"] == "M 33"
-      and _wf_hdr["MyWorks/MilkyWay_sub/20261105-210100.fit"]["wideCam"] is True
-      and _wf_hdr["MyWorks/MilkyWay_sub/20261106-030000.fit"]["object"] == "NGC 2182"
-      and _wf_hdr["MyWorks/MilkyWay/20261105-235959.fit"]["object"] == "M 33",
-      _wf_scan.stdout[-900:] + _wf_scan.stderr[-300:])
+      and "MyWorks/MilkyWay_sub/20261106-030010.fit" not in _wf_hdr and "MyWorks/MilkyWay_sub/20261105-210110.fit" not in _wf_hdr
+      and json.load(open(os.path.join(WF.state, "starfront-inventory.json"), encoding="utf-8"))["entries"]
+          ["MyWorks/MilkyWay_sub/20261106-030010.fit"].get("exp") == 30.0,
+      _wf_scan.stdout[-900:] + _wf_scan.stderr[-300:] + str(sorted(_wf_hdr)))
 _wf1 = sfp_pull(WF, "MilkyWay")
 _wf_m33 = os.path.join(WF.sfdest, _wf_disp["M 33"], "Wide-field")
 _wf_ngc = os.path.join(WF.sfdest, _wf_disp["NGC 2182"], "Wide-field")
 _wf_local = sfp_files(WF.sfdest)
 _wf_rows = {k.split("|cam=")[0]: v for k, v in WF.ledger()["files"].items()}
 check("WF a pull of MilkyWay files each wide-field frame inside the target it was shot beside, in a Wide-field "
-      "folder with its own Day numbers ('M 33 wide-field Day 1'), names kept; the wide-field stack and its JPG sit "
-      "in that Wide-field folder; a real Milky Way frame (OBJECT 'MilkyWay') is filed as before",
+      "folder with its own Day numbers ('M 33 wide-field Day 1'), names kept: guessed from the main camera's frame "
+      "nearest in time, then settled by the copy's own header (a frame a minute after M 33's frames whose header "
+      "says NGC 2182 goes to NGC 2182; NGC 2182's, with no main frames near, too); the wide-field stack and its JPG "
+      "sit in that Wide-field folder; a real Milky Way frame (OBJECT 'MilkyWay') is filed as before",
       lambda: _wf1["ok"] is True
       and sorted(os.listdir(os.path.join(_wf_m33, "M 33 wide-field Day 1"))) == [f"20261105-2101{i}0.fit" for i in range(4)]
-      and sorted(os.listdir(os.path.join(_wf_ngc, "NGC 2182 wide-field Day 1"))) == [f"20261106-0300{i}0.fit" for i in range(3)]
+      and sorted(os.listdir(os.path.join(_wf_ngc, "NGC 2182 wide-field Day 1"))) == ["20261105-210140.fit"] + [f"20261106-0300{i}0.fit" for i in range(3)]
+      and _wf_rows["MyWorks/MilkyWay_sub/20261105-210140.fit"]["pairedBy"] == "header"
       and os.path.isfile(os.path.join(_wf_m33, "20261105-235959.fit")) and os.path.isfile(os.path.join(_wf_m33, "20261105-235959.jpg"))
       and os.listdir(os.path.join(WF.sfdest, _wf_disp["MilkyWay"], "MilkyWay_sub Day 1")) == ["20261105-220000.fit"]
       and not [f for f in _wf_local if "/Wide-field/" not in f and f.split("/")[0] in (_wf_disp["M 33"], _wf_disp["NGC 2182"])],
@@ -12386,7 +12394,8 @@ check("WF ...their ledger rows say so (wideField, pairedDso, the target's displa
       and _wf_rows["MyWorks/MilkyWay/20261105-235959.fit"]["pairedDso"] == "M 33"
       and _wf_rows["MyWorks/MilkyWay/20261105-235959.jpg"]["pairedDso"] == "M 33"
       and "wideField" not in _wf_rows["MyWorks/MilkyWay_sub/20261105-220000.fit"]
-      and sfp_status(WF)["projects"]["MilkyWay"]["archive"]["home"] == 10,
+      and sfp_status(WF)["projects"]["MilkyWay"]["archive"]["home"] == 11
+      and _wf_rows["MyWorks/MilkyWay_sub/20261105-210120.fit"]["exposureSeconds"] == 30.0,
       json.dumps(_wf_rows, default=str)[:1500])
 _wf_arch = sfp_files(WF.archive)
 _wf_am33 = next((f.split("/")[1] for f in _wf_arch if "/Wide-field/M 33 wide-field Day 1/" in f), None)
@@ -12394,7 +12403,7 @@ check("WF the ship files them on the archive the same way: S50P-Starfront/<targe
       "<target> wide-field Day N, with the wide-field stack loose in Wide-field; the real Milky Way frame as before",
       lambda: _wf1["shipped"] is True and _wf_am33 == "Triangulum Galaxy (M 33)"
       and len([f for f in _wf_arch if f.startswith(f"S50P-Starfront/{_wf_am33}/Wide-field/M 33 wide-field Day 1/")]) == 4
-      and len([f for f in _wf_arch if re.match(r"S50P-Starfront/[^/]+/Wide-field/NGC 2182 wide-field Day 1/", f)]) == 3
+      and len([f for f in _wf_arch if re.match(r"S50P-Starfront/[^/]+/Wide-field/NGC 2182 wide-field Day 1/", f)]) == 4
       and f"S50P-Starfront/{_wf_am33}/Wide-field/20261105-235959.fit" in _wf_arch
       and len([f for f in _wf_arch if "/MilkyWay_sub Day 1/" in f and "/Wide-field/" not in f]) == 1,
       str(_wf_arch))
@@ -12415,21 +12424,28 @@ _wf_wide_s = [x for x in _wf_rc if x.get("isWideField")]
 _wf_pl = probe(WF.env, "print(json.dumps([m._project_light({'sourceType': 'sub', 'wideField': True}), m._project_light({'sourceType': 'sub'})]))\n")
 check("WF the AstroLog receipt names each wide-field session apart ('… (wide-field)', isWideField, pairedDso), "
       "and the project list never counts a wide-field frame as a light of its target (its hours are kept apart)",
-      lambda: sorted((x["pairedDso"], x["framesCopied"], x["dayNumber"]) for x in _wf_wide_s) == [("M 33", 4, 1), ("NGC 2182", 3, 1)]
+      lambda: sorted((x["pairedDso"], x["framesCopied"], x["dayNumber"]) for x in _wf_wide_s) == [("M 33", 4, 1), ("NGC 2182", 4, 1)]
       and all(x["targetDisplayName"].endswith(" (wide-field)") for x in _wf_wide_s)
       and _wf_pl == [False, True],
       json.dumps(_wf_rc)[:1200] + str(_wf_pl))
-# the next night: two more M 33 wide-field frames, pulled without a scan in between (their headers are read by the pull)
+# the next night: two more M 33 wide-field frames with no main frames near them, and a new wide-field stack;
+# a scan whose header time is spent leaves the stack's for later, and the pull reads that one itself
 for i in range(2):
     wf_fits(os.path.join(WF.mw, "MilkyWay_sub", f"20261106-2105{i}0.fit"), "M 33", stamp=f"20261106-2105{i}0")
+wf_fits(os.path.join(WF.mw, "MilkyWay", "20261106-235959.fit"), "M 33", stamp="20261106-235959")
+_wf_scan2 = sfp_scan(WF, before="m.SF_SCAN_HEADER_BUDGET = -1\n")
+_wf_hdr2 = json.load(open(os.path.join(WF.state, "starfront-headers.json"), encoding="utf-8"))["entries"]
 _wf3 = probe({**WF.env, **SFP_DAY_ENV, "STARFRONT_WAIT_FOR_ROOF": "0"},
              f"r = m.run_starfront_pull('MilkyWay', now=m.datetime(2026, 11, 8, 18, 0, tzinfo=m.timezone.utc))\n"
              "print('\\n' + json.dumps(r, default=str))\n", )
-check("WF the next night's wide-field frames, new since the scan, have their headers read by the pull and go into "
-      "'M 33 wide-field Day 2'",
-      lambda: _wf3["ok"] is True and _wf3["copied"] == 2
-      and sorted(os.listdir(os.path.join(_wf_m33, "M 33 wide-field Day 2"))) == [f"20261106-2105{i}0.fit" for i in range(2)],
-      json.dumps(_wf3, default=str)[:700])
+check("WF a scan past its header time leaves the rest for the next scan and still finishes; the next night's "
+      "wide-field frames (no main frames near: their headers decide) go into 'M 33 wide-field Day 2', and the new "
+      "stack, its header read by the pull, into M 33's Wide-field folder",
+      lambda: _wf_scan2["ok"] is True and "MyWorks/MilkyWay/20261106-235959.fit" not in _wf_hdr2
+      and _wf3["ok"] is True and _wf3["copied"] == 3
+      and sorted(os.listdir(os.path.join(_wf_m33, "M 33 wide-field Day 2"))) == [f"20261106-2105{i}0.fit" for i in range(2)]
+      and os.path.isfile(os.path.join(_wf_m33, "20261106-235959.fit")),
+      json.dumps([_wf_scan2, _wf3], default=str)[:900])
 shutil.rmtree(WF.root, ignore_errors=True)
 # the home Seestar, by USB: the same rule
 WH = teh.Env("WH", asiair=False, seestar=True)

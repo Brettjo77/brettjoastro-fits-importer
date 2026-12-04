@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.14.1 (2026-12-04): the nightly scan no longer reads every wide-field frame
+
+The first scan on 1.14.0, on the PC on 4 Dec, read the header of all 1,257 wide-field frames over the tunnel: 98 minutes, almost 5 seconds each over the Seestar's Wi-Fi. The automatic scan runs inside the 20-minute watch, which Windows stops after 10 minutes, and each night with the wide-field camera on adds about 1,250 frames. So the daily scan would have been cut off every such night, and the sunrise pull would never have started.
+
+- **The scan reads only what it needs** in the wide-field folder: the first frame of each night (its exposure then counts for that night's other wide-field frames, whose names carry none), and the stacks (a handful, for their target). Other projects are read as before. It never reads every wide-field frame. Header reads in one scan stop after 5 minutes; the rest wait for the next scan.
+- **The pull pairs each wide-field frame in two steps.** First a guess: the main camera's frame nearest in time (within 15 minutes) names the target. Then the copy's own header, read on this computer as it comes home (no network, no wait), settles it. A wrong guess is moved, on this computer and never over a file, to the folder its header names before the ledger records it. A header the earlier scan already read is used straight away. A wide-field stack missing from the scan's record has its header read by the pull.
+- The ledger row of a wide-field frame says how it was paired (`pairedBy`). The pull says how many frames went where their header said rather than where the time suggested.
+- Chain WF now covers the guess, a frame a minute after M 33's frames whose header says NGC 2182, frames with no main frames near, a scan out of header time, and a stack read by the pull.
+
+Mac / Windows: the same on both (the Starfront source is the PC's).
+
+1195 end-to-end checks (937 engine + 258 panel). On Linux here: engine 931 passed, 4 skipped, the two Mac/PC-only owner lines; panel 258 passed.
+
 ## 1.14.0 (2026-12-04): the wide-field camera's frames filed inside their target
 
 Brett, after a night at Starfront with M 33 and NGC 2182 and the wide-field camera on as well: "those objects from the wide field camera are being displayed as Milky Way, but in reality they're actually looking at 2 different parts of the sky... when we copy them down, I also need to make sure that that's differentiated somehow".
@@ -9,7 +22,7 @@ What the telescope does: the S50 Pro's second, wide-field camera saves every fra
 - **Each wide-field frame goes inside the target it was shot beside**, in a `Wide-field` folder next to the main camera's Day folders, with its own Day numbers: `M 33 - Triangulum Galaxy\Wide-field\M 33 wide-field Day 1\`. The file names are kept. The wide-field stack and its JPG sit loose in `Wide-field`. On the archive the same: `S50P-Starfront\Triangulum Galaxy (M 33)\Wide-field\M 33 wide-field Day 1\`. (Brett's choice: "Inside the target".)
 - **Never mixed with the main camera's frames,** and their hours are kept apart: the project list and the Observatory do not count a wide-field frame as a light of its target, and the wide-field Days never push the main camera's Day numbers on.
 - **The same on both Seestars** (Brett: "Yes, the same everywhere"): the home Seestar's USB import reads each wide-field frame's header and files it the same way. A frame with no target in its header (a real Milky Way frame) is filed as before. Frames already imported stay where they are: nothing filed is ever moved.
-- **Starfront:** the daily scan now reads the header of every `.fit` in the wide-field folders, once (cached; the first scan after the install reads them all, about a second each over the tunnel). A pull of `MilkyWay` reads any header the scan has not seen yet; a frame whose header can't be read stays on the telescope, said as a problem, rather than be filed in the wrong place.
+- **Starfront:** the daily scan now reads the header of every `.fit` in the wide-field folders, once (cached). A pull of `MilkyWay` reads any header the scan has not seen yet; a frame whose header can't be read stays on the telescope, said as a problem, rather than be filed in the wrong place. (1.14.1 replaced this: it took 98 minutes on the real link.)
 - The AstroLog receipt names each wide-field session apart: `"M 33 - Triangulum Galaxy (wide-field)"`, with `isWideField: true` and `pairedDso`.
 - Ledger rows of these frames carry `wideField: true` and `pairedDso`; their `target` stays the telescope's folder (`MilkyWay`), so the Starfront page counts what is home exactly as before.
 - New chain WF (8 checks): the scan, the pull (both targets, the stack, a real Milky Way frame, a second night read by the pull), the ledger, the archive, the receipt, the project list and the home import.

@@ -52,11 +52,12 @@ import threading
 import unicodedata
 import uuid
 import time
+import bisect
 from collections import defaultdict, deque
 from datetime import date, datetime, timedelta, timezone
 
 # One version for every platform (1.5.0: the Windows 11 edition joins the Mac).
-VERSION = "1.14.0"
+VERSION = "1.14.1"
 IS_WINDOWS = os.name == "nt"
 IS_MAC = sys.platform == "darwin"
 PLATFORM = "windows" if IS_WINDOWS else ("mac" if IS_MAC else "linux")
@@ -11690,8 +11691,21 @@ def wide_field_days(state, camera, obj, wide_dir, nights, night_of=None):
     """{night: Day number} for a wide-field set, continuing what the ledger
     (this camera's wide-field rows paired with `obj`) and the Day folders
     already in `wide_dir` number. A night already known keeps its Day; each
-    new night gets the next number, in order. `night_of(filename)` tells a
-    file's night inside an existing Day folder."""
+    new night gets the next number, in order."""
+    known, top = wide_field_known(state, camera, obj, wide_dir, night_of)
+    out = {}
+    for night in sorted({n or "" for n in nights}):
+        if night not in known:
+            top += 1
+            known[night] = top
+        out[night] = known[night]
+    return out
+
+def wide_field_known(state, camera, obj, wide_dir, night_of=None):
+    """({night: Day number} already given, the highest Day number) for a
+    wide-field set: the ledger's rows of this camera paired with `obj`, and
+    the Day folders in `wide_dir`. `night_of(filename)` tells a file's night
+    inside an existing Day folder."""
     label = wide_field_label(obj)
     night_of = night_of or _seestar_file_night
     known, top = {}, 0
@@ -11719,14 +11733,7 @@ def wide_field_days(state, camera, obj, wide_dir, nights, night_of=None):
                     known.setdefault(nt, n)
         except OSError:
             pass
-    out = {}
-    for night in sorted({n or "" for n in nights}):
-        if night in known:
-            out[night] = known[night]
-        else:
-            top += 1
-            out[night] = known[night] = top
-    return out
+    return known, top
 
 
 _STACK_N_RE = re.compile(r"^Stacked_(\d+)_")
@@ -15664,6 +15671,8 @@ SF_SCAN_SCHEMA = "starfront-scan/1"
 SF_STATUS_SCHEMA = "starfront-status/1"
 SF_INVENTORY_SCHEMA = "starfront-inventory/1"
 SF_HEADERS_SCHEMA = "starfront-headers/1"
+SF_SCAN_HEADER_BUDGET = 300      # seconds of header reads in one scan; the rest wait for the next (1.14.1)
+SF_WIDE_PAIR_MINUTES = 15        # a wide-field frame is first guessed to go with the main camera's sub nearest in time
 SF_TARGETS_SCHEMA = "starfront-targets/1"
 SF_CLOCK_NOTE = "filename, unconfirmed"      # until rollout step 1 says which clock the stamp uses
 SF_UNIT_ID = "S50P-STARFRONT"
@@ -17275,18 +17284,24 @@ def run_starfront_scan(now=None):
                 e.update({"exp": p["exp"], "filter": p["filter"], "stamp": p["stamp"], "n": p["n"],
                           "night": sf_night_from_stamp(p["stamp"], tz) if p["stamp"] else None})
             inv[rel] = e
-        # the header reads: a sub with no exposure in its name (once, cached),
-        # and the first sub of every project per night for the sanity fields
+        # the header reads (each one takes seconds over the Seestar's Wi-Fi: 1,257
+        # took 98 minutes on 4 Dec 2026, and the watch that runs the daily scan
+        # has 10): the first sub of every project per night, for the sanity
+        # fields; a sub with no exposure in its name, except in the wide-field
+        # folder (1.14.1: there the night's first sub's exposure counts for the
+        # rest of that night: a thousand frames a night); the wide-field folder's stacks
+        # (a handful, for their target). The wide-field subs are paired by the
+        # pull, from the copy on this computer.
         headers, reads = {}, []
         want = set()
         first = {}
         for rel, e in inv.items():
-            if e.get("kind") == "fit" and sf_wide_project(e.get("project")):
-                want.add(rel)            # 1.14.0: every wide-field .fit, its target is only in the header
+            if e.get("kind") == "fit" and e.get("part") == "stacks" and sf_wide_project(e.get("project")):
+                want.add(rel)
             if e.get("kind") != "fit" or e.get("part") != "subs":
                 continue
-            if e.get("exp") is None:
-                want.add(rel)
+            if e.get("exp") is None and (not e.get("night") or not sf_wide_project(e.get("project"))):
+                want.add(rel)        # the wide-field folder's subs take their night's first sub's exposure
             if e.get("night"):
                 key = (e["project"], e["night"])
                 cand = (e.get("stamp") or "", rel)
@@ -17298,13 +17313,16 @@ def run_starfront_scan(now=None):
                                             inv[rel].get("project"))]
         if to_read:
             info(f"Reading {len(to_read)} file header{'s' if len(to_read) != 1 else ''} over the tunnel "
-                 f"(the first sub of each night, subs with no exposure in their name, and the wide-field "
-                 f"camera's frames)...")
+                 f"(the first sub of each night, and the wide-field camera's stacks)...")
+        t_hdr, left = time.monotonic(), 0
         for rel in sorted(want):
             e = inv[rel]
             old = hdr_old.get(rel) if isinstance(hdr_old.get(rel), dict) else None
             if sf_header_current(old, e["size"], e["mtimeNs"], e.get("project")):
                 headers[rel] = old
+            elif time.monotonic() - t_hdr > SF_SCAN_HEADER_BUDGET:
+                left += 1            # the rest wait for the next scan: a scan must fit in the watch's 10 minutes
+                continue
             else:
                 log(f"[{len(reads) + 1}/{len(to_read)}] header of {rel.split('/', 1)[-1]}")
                 h = sf_read_header(os.path.join(STARFRONT_SHARE, *rel.split("/")))
@@ -17321,6 +17339,17 @@ def run_starfront_scan(now=None):
                 if d:
                     e["night"] = sf_night_of(d, tz)
                     e["nightFrom"] = "DATE-OBS"
+        if left:
+            info(f"{left} header{'s' if left != 1 else ''} left for the next scan (this one spent "
+                 f"{SF_SCAN_HEADER_BUDGET // 60} minutes reading headers).")
+        # a sub with no exposure in its name takes its night's first sub's
+        for rel, e in inv.items():
+            if e.get("kind") == "fit" and e.get("part") == "subs" and e.get("exp") is None and e.get("night"):
+                f1 = first.get((e["project"], e["night"]))
+                h1 = headers.get(f1[1]) if f1 else None
+                if h1 and _sf_num(h1.get("exptime")):
+                    e["exp"] = float(h1["exptime"])
+                    e["expFrom"] = "the night's first frame"
     except OSError as e:
         error(f"The listing stopped ({e}): the scan is incomplete and the caches were left as they were."
               + (" The link dropped." if sf_is_link_drop(e) else "")
@@ -18015,11 +18044,13 @@ def sf_row_home(e, size, mtime_ns):
     return "changed"
 
 def sf_wide_headers(project, rows, dry_run=False):
-    """{relpath: header facts} for every .fit of the wide-field folder
-    (1.14.0): the scan's cache where it is current, else one read of the
-    header over the tunnel (a new frame since the scan). A file whose header
-    can't be read is left out, and the plan leaves it on the telescope. The
-    reads are kept in the cache (not on a dry run)."""
+    """{relpath: header facts} for the wide-field folder's .fit files: the
+    scan's cache where it is current; a stack missing from it is read over
+    the tunnel (a handful). A sub missing from it is left out: the plan
+    guesses it by time and the copy's own header settles it (1.14.1; one
+    read over the tunnel takes seconds). A stack whose header can't be read
+    is left out, and the plan leaves it on the telescope. The reads are kept
+    in the cache (not on a dry run)."""
     hdr_path = sf_state_path(SF_HEADERS_FILE)
     doc = _read_json_file(hdr_path)
     cache = doc.get("entries") if doc.get("schema") == SF_HEADERS_SCHEMA and isinstance(doc.get("entries"), dict) \
@@ -18030,11 +18061,11 @@ def sf_wide_headers(project, rows, dry_run=False):
             continue
         if sf_header_current(cache.get(rel), size, mtime_ns, project):
             out[rel] = cache[rel]
-        else:
+        elif _part == "stacks":
             missing.append((rel, size, mtime_ns))
     if missing:
-        info(f"Reading {len(missing)} wide-field header{'' if len(missing) == 1 else 's'} over the tunnel, to "
-             f"see which target each frame was shot beside...")
+        info(f"Reading {len(missing)} wide-field stack header{'' if len(missing) == 1 else 's'} over the tunnel, "
+             f"to see which target each was shot beside...")
     for i, (rel, size, mtime_ns) in enumerate(missing, 1):
         log(f"[{i}/{len(missing)}] header of {rel.split('/', 1)[-1]}")
         try:
@@ -18048,7 +18079,72 @@ def sf_wide_headers(project, rows, dry_run=False):
                                     "entries": cache})
     return out
 
-def sf_pull_plan(state, project, rows, inv, tz, dest_root, folders, headers=None):
+def sf_wide_near(files):
+    """[(stamp time, project)] of every main-camera sub in a listing, in time
+    order: what a wide-field frame's time is matched against (1.14.1)."""
+    out = []
+    for rel, (_size, _m, proj, part) in files.items():
+        if part != "subs" or sf_wide_project(proj) or sf_file_kind(rel) != "fit":
+            continue
+        st = sf_parse_sub_name(rel.rsplit("/", 1)[-1])["stamp"]
+        try:
+            out.append((datetime.strptime(st, "%Y%m%d-%H%M%S"), proj.split("_mosaic")[0]))
+        except (TypeError, ValueError):
+            continue
+    return sorted(out)
+
+def sf_wide_guess(stamp, near, minutes=None):
+    """The project whose main-camera sub is nearest in time to a wide-field
+    frame's stamp, within SF_WIDE_PAIR_MINUTES; '' when none is that near."""
+    minutes = SF_WIDE_PAIR_MINUTES if minutes is None else minutes
+    try:
+        t = datetime.strptime(stamp or "", "%Y%m%d-%H%M%S")
+    except ValueError:
+        return ""
+    i = bisect.bisect_left(near, (t, ""))
+    best = None
+    for j in (i - 1, i):
+        if 0 <= j < len(near):
+            d = abs((near[j][0] - t).total_seconds())
+            if d <= minutes * 60 and (best is None or d < best[0]):
+                best = (d, near[j][1])
+    return best[1] if best else ""
+
+def sf_wide_confirm(it, plan):
+    """After a wide-field sub guessed by time is copied: its header, read
+    from the copy on this computer, settles where it goes. A wrong guess is
+    moved (on this computer, never over a file) into its right place, before
+    the ledger hears of it. The exposure is taken from the header too."""
+    try:
+        h = sf_read_header(it["dst"])
+    except OSError as e:
+        it["pairedBy"] = "time (its header could not be read)"
+        warn(f"{it['filename']}: its header could not be read on this computer ({e}); filed by its time.")
+        return
+    exp = h.get("EXPTIME")
+    if isinstance(exp, float) and exp > 0:
+        it["exp"] = exp
+    obj = wide_field_pair(h) or ""
+    if obj == (it.get("pairedDso") or ""):
+        it["pairedBy"] = "header"
+        return
+    trial = dict(it)
+    plan["place"](trial, obj)
+    try:
+        _sf_local_move(it["dst"], trial["dst"])
+    except (OSError, StarfrontRefused) as e:
+        it["pairedBy"] = "time (the header said otherwise; the move failed)"
+        warn(f"{it['filename']}: its header says {obj or 'no target'}, but it could not be moved ({e}); "
+             f"left in {it['destDir']}.")
+        return
+    debug(f"{it['filename']}: its header says {obj or 'no target'}, not {it.get('pairedDso') or 'no target'}: "
+          f"moved to {trial['destDir']}")
+    trial["pairedBy"] = "header"
+    trial["movedByHeader"] = True
+    it.clear()
+    it.update(trial)
+
+def sf_pull_plan(state, project, rows, inv, tz, dest_root, folders, headers=None, near=None):
     """What a pull of `project` would do, from one listing (`rows`: the
     project's (relpath, size, mtimeNs, part) entries) and the ledger: every
     .fit with where it goes, and whether it is already home. Nothing is
@@ -18090,21 +18186,32 @@ def sf_pull_plan(state, project, rows, inv, tz, dest_root, folders, headers=None
                       "night": night, "exp": exp if kind == "sub" else None,
                       "filter": facts["filter"] or cached.get("filter"), "home": home, "drops": 0,
                       "relpath": rel})
-    # the wide-field folder (1.14.0): which target each frame was shot beside
+    # the wide-field folder (1.14.0): which target each frame was shot beside.
+    # A stack: its header (read over the tunnel, a handful). A sub (1.14.1):
+    # its header when the cache has it, else the main camera's sub nearest in
+    # time is the guess, and the copy's own header settles it once it is on
+    # this computer (sf_wide_confirm), where reading it costs nothing.
     wide = headers is not None and sf_wide_project(project)
     if wide:
         pair_of = {}
         for it in items:
-            if it["kind"] != "stack-jpg":
-                h = headers.get(it["rel"])
-                pair_of[it["rel"].rsplit(".", 1)[0]] = None if h is None else (wide_field_pair(h) or "")
+            if it["kind"] == "stack-jpg":
+                continue
+            h = headers.get(it["rel"])
+            stem = it["rel"].rsplit(".", 1)[0]
+            if h is not None:
+                pair_of[stem] = (wide_field_pair(h) or "", "header")
+            elif it["kind"] == "sub":
+                st = sf_parse_sub_name(it["filename"])["stamp"]
+                pair_of[stem] = (sf_wide_guess(st, near or []), "time")
         for it in items:
-            p = pair_of.get(it["rel"].rsplit(".", 1)[0])
-            if p is None:
+            v = pair_of.get(it["rel"].rsplit(".", 1)[0])
+            if v is None:
                 it["pairUnknown"] = True
-            elif p:
-                it["pairedDso"] = p
-                it["display"] = seestar_display(state, p, ask=False, dry_run=True)
+                continue
+            it["pairedBy"] = v[1]
+            if v[0]:
+                it["pairedDso"] = v[0]
     # a sub or a panel whose file changed on the telescope after it was pulled
     # is never copied over the copy that is home: it is said, and left
     todo = []
@@ -18121,7 +18228,7 @@ def sf_pull_plan(state, project, rows, inv, tz, dest_root, folders, headers=None
             continue
         todo.append(it)
     # Day folders by the site's night, continuing what the ledger and the
-    # folders on this computer already number
+    # folders on this computer already number; a wide-field set numbers its own
     known, top = sf_local_days(project_dir, sub_label, tz)
     top = max(top, state.max_day_number(project, device="seestar", camera=STARFRONT_CAMERA) if state.ledger else 0)
     if state.ledger:
@@ -18129,52 +18236,72 @@ def sf_pull_plan(state, project, rows, inv, tz, dest_root, folders, headers=None
             if e.get("camera") == STARFRONT_CAMERA and e.get("target") == project and e.get("sourceType") == "sub" \
                     and isinstance(e.get("dayNumber"), int) and not e.get("wideField"):
                 known[e.get("night") or ""] = e["dayNumber"]
-    days, day_lines = {}, []
-    for night in sorted({it["night"] or "" for it in todo if it["kind"] == "sub" and not it.get("pairedDso")}):
-        if night in known:
-            days[night] = known[night]
-        else:
-            top += 1
-            days[night] = top
-        day_lines.append((sub_label, night, days[night]))
-    wide_dirs = {}
-    for obj in sorted({it["pairedDso"] for it in todo if it.get("pairedDso")}):
-        group = [it for it in todo if it.get("pairedDso") == obj]
-        wdir = wide_field_dir(dest_root, group[0]["display"])
-        label = wide_field_label(obj)
+    seq = {"": {"known": known, "top": top}}
+    wide_seq = {}
 
-        def night_of(fn):
-            st = sf_parse_sub_name(fn)["stamp"]
-            return sf_night_from_stamp(st, tz) if st else None
-        wdays = wide_field_days(state, STARFRONT_CAMERA, obj, wdir,
-                                {it["night"] or "" for it in group if it["kind"] == "sub"}, night_of=night_of)
-        wide_dirs[obj] = wdir
-        for night in sorted(wdays):
-            day_lines.append((label, night, wdays[night]))
-            days[f"{night} ({label})"] = wdays[night]
-        for it in group:
-            it["target"] = project
+    def night_of(fn):
+        st = sf_parse_sub_name(fn)["stamp"]
+        return sf_night_from_stamp(st, tz) if st else None
+
+    def wide_set(obj):
+        if obj not in wide_seq:
+            disp = seestar_display(state, obj, ask=False, dry_run=True)
+            wdir = wide_field_dir(dest_root, disp)
+            k, t = wide_field_known(state, STARFRONT_CAMERA, obj, wdir, night_of=night_of)
+            wide_seq[obj] = {"display": disp, "dir": wdir, "label": wide_field_label(obj)}
+            seq[obj] = {"known": k, "top": t}
+        return wide_seq[obj]
+
+    def day_for(obj, night):
+        q = seq[obj]
+        if night not in q["known"]:
+            q["top"] += 1
+            q["known"][night] = q["top"]
+        return q["known"][night]
+
+    def place(it, obj):
+        """Where an item goes: its paired target's Wide-field folder, or the
+        project's own folders (obj None or '')."""
+        it["target"] = project
+        if obj:
+            w = wide_set(obj)
+            it["pairedDso"], it["display"] = obj, w["display"]
             if it["kind"] == "sub":
-                it["day"] = wdays[it["night"] or ""]
-                it["destDir"] = os.path.join(wdir, f"{label} Day {it['day']}")
+                it["day"] = day_for(obj, it["night"] or "")
+                it["destDir"] = os.path.join(w["dir"], f"{w['label']} Day {it['day']}")
             else:
-                it["day"], it["destDir"] = None, wdir
-            it["dst"] = os.path.join(it["destDir"], it["filename"])
-    for it in todo:
-        if it.get("pairedDso"):
-            continue
-        if it["kind"] == "sub":
-            it["day"] = days[it["night"] or ""]
-            it["destDir"] = os.path.join(project_dir, f"{sub_label} Day {it['day']}")
-            it["target"] = project
-        elif it["kind"] == "panel":
-            it["day"], it["destDir"] = None, os.path.join(project_dir, "panels")
-            it["target"] = project.split("_mosaic")[0]
+                it["day"], it["destDir"] = None, w["dir"]
         else:
-            it["day"], it["destDir"], it["target"] = None, project_dir, project
+            it.pop("pairedDso", None)
+            it.pop("display", None)
+            if it["kind"] == "sub":
+                it["day"] = day_for("", it["night"] or "")
+                it["destDir"] = os.path.join(project_dir, f"{sub_label} Day {it['day']}")
+            elif it["kind"] == "panel":
+                it["day"], it["destDir"] = None, os.path.join(project_dir, "panels")
+                it["target"] = project.split("_mosaic")[0]
+            else:
+                it["day"], it["destDir"] = None, project_dir
         it["dst"] = os.path.join(it["destDir"], it["filename"])
+
+    # numbers are given night by night in order, as before; then every item is placed
+    for obj, night in sorted({(it.get("pairedDso") or "", it["night"] or "") for it in todo if it["kind"] == "sub"}):
+        if obj:
+            wide_set(obj)
+        day_for(obj, night)
+    for it in todo:
+        place(it, it.get("pairedDso"))
+    days, day_lines, wide_dirs = {}, [], {}
+    for obj, night, day in sorted({(it.get("pairedDso") or "", it["night"] or "", it["day"]) for it in todo
+                                   if it["kind"] == "sub"}):
+        label = wide_field_label(obj) if obj else sub_label
+        day_lines.append((label, night, day))
+        days[f"{night} ({label})" if obj else night] = day
+    for obj, w in wide_seq.items():
+        wide_dirs[obj] = w["dir"]
     return {"project": project, "display": display, "projectDir": project_dir, "subLabel": sub_label,
             "items": items, "todo": todo, "days": days, "dayLines": day_lines, "wideDirs": wide_dirs,
+            "place": place,
             "problems": problems,
             "signature": sf_fit_signature(rows),
             "stacksOnly": not any(i["kind"] == "sub" for i in items) and "subs" not in (folders.get(project) or ())}
@@ -18859,7 +18986,8 @@ def sf_ledger_row(state, it, plan, res):
                         it.get("display") or plan["display"],
                         it["destDir"], res["sha"], day=it["day"], exposure=it["exp"], night=it["night"],
                         sub_count=_stack_n(it["filename"]) if it["kind"] in ("stack", "stack-jpg") else None,
-                        extra=wide_field_extra(it["pairedDso"]) if it.get("pairedDso") else None)
+                        extra={**wide_field_extra(it["pairedDso"]), "pairedBy": it.get("pairedBy") or "header"}
+                        if it.get("pairedDso") else None)
     row = state.file_entry(it["rel"], STARFRONT_CAMERA)
     row.update({"site": STARFRONT_SITE, "cameraMtimeNs": it["mtimeNs"], "localRehash": res["localRead"],
                 "localRehashedAt": _utc_iso(), "sourceRehashed": False})
@@ -19288,7 +19416,8 @@ def _sf_pull_locked(name, dry_run, rehash_only, now_utc, tz, facts):
     except OSError as e:
         return _sf_pull_refused(f"the wide-field frames' headers could not be read ({e})."
                                 + (" The link dropped." if sf_is_link_drop(e) else ""))
-    plan = sf_pull_plan(state, proj, by_project[proj], inv, tz, dest_root, folders, headers=headers)
+    plan = sf_pull_plan(state, proj, by_project[proj], inv, tz, dest_root, folders, headers=headers,
+                        near=sf_wide_near(files) if headers is not None else None)
     if clean_target_name(plan["display"]) != plan["display"] or not sf_inside(plan["projectDir"], dest_root) \
             or os.path.normpath(plan["projectDir"]) == os.path.normpath(dest_root) \
             or any(not sf_inside(i["destDir"], dest_root) for i in plan["todo"]):
@@ -19313,6 +19442,11 @@ def _sf_pull_locked(name, dry_run, rehash_only, now_utc, tz, facts):
         info(f"{proj} → {plan['projectDir']}")
     for obj, wdir in sorted(plan["wideDirs"].items()):
         info(f"{proj}, the wide-field camera's frames shot beside {obj} → {wdir}")
+    n_guess = sum(1 for i in todo if i.get("pairedBy") == "time")
+    if n_guess:
+        info(f"{n_guess} wide-field frame{'' if n_guess == 1 else 's'} placed by the time {'it was' if n_guess == 1 else 'they were'} "
+             f"taken, beside the main camera's frames; each one's own header is read on this computer as it "
+             f"comes home, and decides.")
     info(f"{len(todo)} file{'' if len(todo) == 1 else 's'} to bring home ({sf_size(total_bytes)}, "
          f"{len(nights)} night{'' if len(nights) == 1 else 's'}); {n_home} already home and checked.")
     for label, night, day in plan["dayLines"]:
@@ -19385,6 +19519,8 @@ def _sf_pull_locked(name, dry_run, rehash_only, now_utc, tz, facts):
                      f"telescope. Pull again to fetch it afresh.")
                 state.history_event("starfront-pull-problem", file=it["rel"], why=why_, setAside=aside)
                 return
+            if it.get("pairedBy") == "time":
+                sf_wide_confirm(it, plan)                    # 1.14.1: the copy's header settles the guess
             sf_ledger_row(state, it, plan, res)
             copied.append(it)
             sf_stats_done(cstats, it["size"])
@@ -19415,6 +19551,10 @@ def _sf_pull_locked(name, dry_run, rehash_only, now_utc, tz, facts):
             success(f"{len(copied)} file{'' if len(copied) == 1 else 's'} came home and "
                     f"{'was' if len(copied) == 1 else 'were'} checked twice on this computer "
                     f"({sf_size(sum(i['size'] for i in copied))}).")
+        n_moved = sum(1 for i in copied if i.get("movedByHeader"))
+        if n_moved:
+            info(f"{n_moved} wide-field frame{'' if n_moved == 1 else 's'} went where {'its' if n_moved == 1 else 'their'} "
+                 f"header said, not where the time suggested.")
         if run["stopped"]:
             warn(f"The pull stopped: {run['stopped']}.")
         else:
