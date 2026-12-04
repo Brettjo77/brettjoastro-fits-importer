@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.14.0 (2026-12-04): the wide-field camera's frames filed inside their target
+
+Brett, after a night at Starfront with M 33 and NGC 2182 and the wide-field camera on as well: "those objects from the wide field camera are being displayed as Milky Way, but in reality they're actually looking at 2 different parts of the sky... when we copy them down, I also need to make sure that that's differentiated somehow".
+
+What the telescope does: the S50 Pro's second, wide-field camera saves every frame in `MyWorks/MilkyWay_sub` (stacks in `MyWorks/MilkyWay`), named by time only (`20261203-183657.fit`), whatever the target. Its header says what it was shot beside: `WIDECAM = 1`, `OBJECT = M 33`, focal length 6 mm (the main camera: 260 mm, `WIDECAM = 0`). The report from Brett's telescope on 4 Dec: 610 wide-field frames with M 33, 643 with NGC 2182, 2 stacks, one per target.
+
+- **Each wide-field frame goes inside the target it was shot beside**, in a `Wide-field` folder next to the main camera's Day folders, with its own Day numbers: `M 33 - Triangulum Galaxy\Wide-field\M 33 wide-field Day 1\`. The file names are kept. The wide-field stack and its JPG sit loose in `Wide-field`. On the archive the same: `S50P-Starfront\Triangulum Galaxy (M 33)\Wide-field\M 33 wide-field Day 1\`. (Brett's choice: "Inside the target".)
+- **Never mixed with the main camera's frames,** and their hours are kept apart: the project list and the Observatory do not count a wide-field frame as a light of its target, and the wide-field Days never push the main camera's Day numbers on.
+- **The same on both Seestars** (Brett: "Yes, the same everywhere"): the home Seestar's USB import reads each wide-field frame's header and files it the same way. A frame with no target in its header (a real Milky Way frame) is filed as before. Frames already imported stay where they are: nothing filed is ever moved.
+- **Starfront:** the daily scan now reads the header of every `.fit` in the wide-field folders, once (cached; the first scan after the install reads them all, about a second each over the tunnel). A pull of `MilkyWay` reads any header the scan has not seen yet; a frame whose header can't be read stays on the telescope, said as a problem, rather than be filed in the wrong place.
+- The AstroLog receipt names each wide-field session apart: `"M 33 - Triangulum Galaxy (wide-field)"`, with `isWideField: true` and `pairedDso`.
+- Ledger rows of these frames carry `wideField: true` and `pairedDso`; their `target` stays the telescope's folder (`MilkyWay`), so the Starfront page counts what is home exactly as before.
+- New chain WF (8 checks): the scan, the pull (both targets, the stack, a real Milky Way frame, a second night read by the pull), the ledger, the archive, the receipt, the project list and the home import.
+
+Mac / Windows: the same on both.
+
+1195 end-to-end checks (937 engine + 258 panel). On Linux here: engine 931 passed, 4 skipped, the two Mac/PC-only owner lines; panel 258 passed.
+
 ## 1.13.1 (2026-12-03): the Starfront pulls land in a Starfront Inbox on P:
 
 Brett: "I want the copy from Rockwood to go to a Starfront Inbox on P: which I can process... and then when done DEL, knowing there is a copy on E:".
