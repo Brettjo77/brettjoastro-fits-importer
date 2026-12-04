@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.14.2 (2026-12-04): the live terminal shows the newest line at the top
+
+Brett, watching the sunrise pull on the Starfront page: "can I have this logging the other way... so newest at the top..?"
+
+- **The newest line is at the top** of the live terminal. While the top is in view it stays there as lines come in; when you scroll down to read something, your place is kept.
+- **The bar follows the copy.** It used to stay on the folder listing's "6 of 6 · 100%" for the whole pull, because the copy's progress reached the log only as the once-a-minute line, which the panel did not read. It now reads that line: "NGC 2182 · Copying 170 of 503 files", 34%. Until the first such line (a minute into the copy) it still shows the listing.
+- Two panel checks in chain CN: the bar from the copy's line, and the order of the lines.
+
+Mac / Windows: the same on both.
+
+1196 end-to-end checks (937 engine + 259 panel). On Linux here: engine 931 passed, 4 skipped, the two Mac/PC-only owner lines; panel 259 passed.
+
 ## 1.14.1 (2026-12-04): the nightly scan no longer reads every wide-field frame
 
 The first scan on 1.14.0, on the PC on 4 Dec, read the header of all 1,257 wide-field frames over the tunnel: 98 minutes, almost 5 seconds each over the Seestar's Wi-Fi. The automatic scan runs inside the 20-minute watch, which Windows stops after 10 minutes, and each night with the wide-field camera on adds about 1,250 frames. So the daily scan would have been cut off every such night, and the sunrise pull would never have started.

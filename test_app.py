@@ -2901,6 +2901,12 @@ process.stdout.write(JSON.stringify(out));
                 f.write("\n=== 2026-12-01 14:00:00 · the sunrise pull for the night of Sun 30 Nov (automatic, try 1 of 3) · pid 999999 ===\n"
                         "▸ Pulling M 31\n")
             _cn_dead = api("/api/starfront/console", url=URLS)
+            with open(_cn_log, "a", encoding="utf-8") as f:
+                f.write(f"\n=== 2026-12-04 15:20:00 · the sunrise pull for the night of Thu 3 Dec (automatic, try 1 of 3) · pid {_cn_alive.pid} ===\n"
+                        "▸ Project 1 of 3: NGC 2182\n  [6/6] NGC 2182_sub: 1,503 files (6,846 so far)\n"
+                        "  NGC 2182_sub Day 2 (night of 2026-12-03): 501 subs, 8.31 GB\n"
+                        "  Copying: 170 of 503 files · 2.83 GB of 8.37 GB (34%) · 1.1 MB/s now, 1.0 MB/s average · about 1 h 20 min left · 0 link drops\n")
+            _cn_copy = api("/api/starfront/console", url=URLS)
         finally:
             _cn_alive.kill()
             _cn_alive.wait()
@@ -2930,6 +2936,11 @@ process.stdout.write(JSON.stringify(out));
               and 'setInterval(sfConTick, 1000)' in _cn_page and '"/api/starfront/console"' in _cn_page
               and 'id="sfConSlot"' in _cn_page and ".sfcontext{" in _cn_page,
               json.dumps([_cn_none, _cn_run, _cn_done, _cn_dead])[:1500])
+        check("CN (1.14.2) while a pull copies, the bar follows the copy, from the engine's once-a-minute line: 'NGC 2182 · "
+              "Copying 170 of 503 files' at 34% (4 Dec 2026: it stayed on the listing's '6 of 6 · 100%' for the whole copy)",
+              _cn_copy.get("running") is True
+              and _cn_copy.get("progress") == {"done": 170, "total": 503, "label": "NGC 2182 · Copying 170 of 503 files", "pct": 34.0},
+              json.dumps(_cn_copy)[:900])
         def _sfargv(a):
             """A started job's command line without its --console-log NAME (1.13.0)."""
             a = list(a)
@@ -3103,7 +3114,7 @@ const done={job:{id:"=== b",what:"The pull of M 1 (from the panel)",kind:"pull",
 const bad={job:{id:"=== c",what:"the sunrise pull",kind:"pull",startedAt:now-600000,endedAt:null,ended:"ended without saying how",ok:false},running:false,lines:["✗ x"],count:1};
 const doc={camera:"ZWO Seestar S50 Pro (Starfront)",building:15,scan:{at:"2026-11-28T14:05:00+00:00",fresh:true,storage:{}},projects:[],summary:{}};
 console.log(JSON.stringify({run:sfConParts(run,now), done:sfConParts(done,now), bad:sfConParts(bad,now), none:sfConParts(null,now),
-  html:sfConLinesHtml(run.lines), page:sfPageHtml(doc,{scanning:true}), page2:sfPageHtml(doc,{})}));
+  html:sfConLinesHtml(run.lines), order:sfConLinesHtml(["first line","newest line"]), page:sfPageHtml(doc,{scanning:true}), page2:sfPageHtml(doc,{})}));
 """
             _cn_r = subprocess.run([_node, "-e", _cn_js], capture_output=True, text=True, timeout=30)
             try:
@@ -3113,7 +3124,7 @@ console.log(JSON.stringify({run:sfConParts(run,now), done:sfConParts(done,now), 
             check("CN the terminal's words, rendered in node: a running job shows a busy dot, 'running 1 min 15 s · "
                   "started …', a bar at 25% with '3 of 12' and its step; a finished one 'Last: …', 'finished · … · took "
                   "9 min 0 s' and a green dot; one that ended without a word a red dot; none yet says what will show "
-                  "there; each line is escaped and coloured by its mark; the page has the slot, and Scan now says "
+                  "there; each line is escaped and coloured by its mark, the newest first (1.14.2); the page has the slot, and Scan now says "
                   "'Scanning…' and is off while a scan runs",
                   _cn_o.get("run", {}).get("dot") == "busy" and _cn_o["run"]["when"].startswith("running 1 min 15 s · started ")
                   and _cn_o["run"]["bar"] == {"pct": 25, "label": "M 1_sub: 219 files (1,204 so far)", "nums": "3 of 12"}
@@ -3123,6 +3134,7 @@ console.log(JSON.stringify({run:sfConParts(run,now), done:sfConParts(done,now), 
                   and _cn_o["none"]["what"] == "Nothing has run here yet"
                   and '<div class="cl hd">▸ Listing</div>' in _cn_o["html"] and '<div class="cl st">' in _cn_o["html"]
                   and "<img" not in _cn_o["html"] and "&lt;img" in _cn_o["html"]
+                  and 0 <= _cn_o.get("order", "").find("newest line") < _cn_o.get("order", "").find("first line")
                   and 'id="sfConSlot"' in _cn_o["page"] and "Scanning…</button>" in _cn_o["page"]
                   and 'data-sf="scan" class="primary" disabled' not in _cn_o["page2"] and ">Scan now</button>" in _cn_o["page2"],
                   (_cn_r.stderr[-500:] + json.dumps(_cn_o)[:1500]))

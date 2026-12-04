@@ -1189,6 +1189,10 @@ _SF_HDR = re.compile(r"^=== (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) · (.*) · pid (\d+
 _SF_FTR = re.compile(r"^=== (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) · (.*) ===$")
 _SF_STEP = re.compile(r"^\s*\[(\d+)/(\d+)\]\s+(.*)$")
 _SF_PCT = re.compile(r"\]\s+(\d+)%\s*·\s*([\d,]+) of ([\d,]+) (files|copies)")
+# the engine's once-a-minute line while a pull copies or checks (sf_stats_text), as it reaches the log:
+# "Copying: 170 of 503 files · 2.83 GB of 8.37 GB (34%) · …" (1.14.2: the bar used to stay on the listing's 100%)
+_SF_STATS = re.compile(r"^\s*([A-Z][^:·]{0,40}): ([\d,]+) of ([\d,]+) (files|copies) · .*?\((\d+)%\)")
+_SF_PROJ = re.compile(r"Project (\d+) of (\d+): (.+?)\s*$")
 
 
 def _local_epoch_ms(text):
@@ -1248,7 +1252,15 @@ def starfront_console():
     ended = footer.group(2) if footer else (None if running else
                                             "ended without saying how (its window was closed, or the computer slept)")
     progress = None
+    proj = next((pm_.group(3) for pm_ in (_SF_PROJ.search(ln) for ln in reversed(body)) if pm_), None)
     for ln in reversed(body):
+        tm = _SF_STATS.match(ln)
+        if tm:
+            done, total = int(tm.group(2).replace(",", "")), int(tm.group(3).replace(",", ""))
+            progress = {"done": done, "total": total,
+                        "label": (f"{proj} · " if proj else "") + f"{tm.group(1)} {done:,} of {total:,} {tm.group(4)}",
+                        "pct": float(tm.group(5))}
+            break
         sm = _SF_STEP.match(ln)
         if sm:
             done, total = int(sm.group(1)), int(sm.group(2))
@@ -3803,8 +3815,9 @@ function sfConParts(c, now){
           bar:p?{pct:Math.max(0,Math.min(100,p.pct||0)), label:p.label||"", nums:p.total?(p.done+" of "+p.total):""}:null,
           lines:c.lines||[], key:j.id+"|"+(c.count||0)+"|"+run};
 }
+// newest line first (Brett, 4 Dec 2026: "can I have this logging the other way... so newest at the top")
 function sfConLinesHtml(lines){
-  return (lines||[]).map(l=>{ const k=sfConCls(l); return `<div class="cl${k?" "+k:""}">${sfpEsc(l)||"&nbsp;"}</div>`; }).join("");
+  return (lines||[]).slice().reverse().map(l=>{ const k=sfConCls(l); return `<div class="cl${k?" "+k:""}">${sfpEsc(l)||"&nbsp;"}</div>`; }).join("");
 }
 function sfPageHtml(doc, opts){
   doc=doc||{}; opts=opts||{};
@@ -3942,9 +3955,12 @@ function sfConDraw(force){
   if(bar){ bar.hidden=!p.bar; if(p.bar){ set("#sfConLbl",p.bar.label); set("#sfConPct",p.bar.nums?p.bar.nums+" · "+Math.round(p.bar.pct)+"%":Math.round(p.bar.pct)+"%"); const fill=bar.querySelector(".sfmeter i"); if(fill) fill.style.width=p.bar.pct.toFixed(1)+"%"; } }
   if(force||p.key!==sfConKey){
     const t=sfConEl.querySelector("#sfConText"); if(!t) return;
-    const atEnd=t.scrollTop+t.clientHeight>=t.scrollHeight-30;
+    // the newest line is at the top: stay there while it was in view; someone reading further
+    // down keeps their place as new lines come in above
+    const atTop=t.scrollTop<=30, h0=t.scrollHeight, s0=t.scrollTop;
     t.innerHTML=sfConLinesHtml(p.lines);
-    if(atEnd||p.key.split("|")[0]!==sfConKey.split("|")[0]) t.scrollTop=t.scrollHeight;
+    if(atTop||p.key.split("|")[0]!==sfConKey.split("|")[0]) t.scrollTop=0;
+    else t.scrollTop=s0+(t.scrollHeight-h0);
     sfConKey=p.key;
   }
 }
