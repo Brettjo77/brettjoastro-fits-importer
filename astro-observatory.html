@@ -1142,7 +1142,7 @@ D=normalise(D);
 const ST={
   capturing:        {word:"Still capturing",  verb:"Keep capturing", icon:"cap",    cls:"st-live",   state:"captured"},
   ready_to_process: {word:"Ready to process", verb:"Process it",     icon:"play",   cls:"st-action", state:"stacked"},
-  in_progress:      {word:"Finish it",        verb:"Finish it",      icon:"half",   cls:"st-work",   state:"processing"},
+  in_progress:      {word:"In progress",        verb:"Finish it",      icon:"half",   cls:"st-work",   state:"processing"},
   done:             {word:"Done",             verb:"Done",           icon:"check",  cls:"st-done",   state:"complete"},
   sample:           {word:"Sample",           verb:"Set aside",      icon:"sample", cls:"st-sample", state:"sample"},
 };
@@ -1283,7 +1283,7 @@ function finalsChecks(){
 const keptNotice=()=>(D.notices||[]).find(n=>n&&n.text&&(n.kind==="states_kept"||n.kind==="states-kept"));
 function statesKeptText(){ const k=finalsChecks().keptFrom; const n=keptNotice(); if(!k&&!n) return "";
   const when=k&&/^\d{4}-\d{2}-\d{2}/.test(k)?fmtDate(k.slice(0,10)):(k||"the last build");
-  return (n?n.text+". ":"Final Astro Images or the archive inventory couldn't be read when this record was built, so the datasets that were Done or Finish it kept the state they had on "+when+". ")+"Nothing slipped back; the next rebuild that can read them moves on."; }
+  return (n?n.text+". ":"Final Astro Images or the archive inventory couldn't be read when this record was built, so the datasets that were Done or In progress kept the state they had on "+when+". ")+"Nothing slipped back; the next rebuild that can read them moves on."; }
 /* ==== end of the phase 1 pure layer ==== */
 
 /* ============================================================================
@@ -1309,7 +1309,7 @@ function nextActionTxt(p){
   if(miss.length&&k!=="done"&&k!=="sample") return "Darks or flats missing: "+(miss.length===1&&miss[0]!=="darks or flats"?"no "+miss[0]+" filed with these lights":miss.join(" and ")+" not filed with these lights");
   if(k==="capturing"){ if(p.captureState==="open") return "Still capturing · kept open by hand"; const from=p.readyOn||(p.lastNight?nightAdd(p.lastNight,RULES().quietDays+1):null); return "Still capturing"+(from?" · ready from "+fmtDate(from):""); }
   if(k==="ready_to_process") return "Next step: collect the lights ("+nts(p.nights||0)+", "+plural(p.lights||p.frames||0,"frame")+")";
-  if(k==="in_progress") return "Finish it · master in the folder";
+  if(k==="in_progress") return "In progress · master in the folder";
   if(k==="done") return "Done"+(p.finalDate?" · final of "+fmtDate(p.finalDate):"");
   if(k==="sample") return "Sample · "+hoursTxt(p.hours,p.lights||p.frames);
   return "";
@@ -1382,7 +1382,7 @@ function statusLine(){
     unchecked="Couldn't check data safety: this record doesn't carry the safety facts";
   }
   /* 1.10.2: frames in the ledger that are no longer on this computer and were never verified on the archive are said apart, quietly */
-  const nf=st&&+st.notFound>0?fmtI(st.notFound)+" in the ledger not found here or on the archive":"";
+  const nf=st&&+st.notFound>0?fmtI(st.notFound)+" not on this computer and not yet verified on the archive"+(st.notFoundSent!=null?" ("+fmtI(+st.notFoundSent)+" sent there and waiting for its check, "+fmtI(Math.max(0,st.notFound-st.notFoundSent))+" never sent)":""):"";
   if(st&&st.checked!==false&&!facts.length) return {level:"quiet",text:"Everything's safe",more:(nf?nf+" · ":"")+upToTxt,upTo,facts:[]};
   if(nf) facts.push(nf);
   const all=facts.slice(); if(unchecked) all.push(unchecked);
@@ -1405,7 +1405,7 @@ function thisMonthLine(){
 function exploreItems(){
   const t=stateTotals(); const n=WARN_N;
   return [
-    {id:"ready",label:"Ready to process",holds:"What to do next: Ready to process · Finish it · Still capturing, all scopes",count:t.counts.ready_to_process},
+    {id:"ready",label:"Ready to process",holds:"What to do next: Ready to process · In progress · Still capturing, all scopes",count:t.counts.ready_to_process},
     {id:"nights",label:"Imaging nights",holds:"Nights: the calendar heatmap, one cell per night"},
     {id:"scopes",label:"What each scope captured",holds:"the scope chart with the moon row · What each scope shot · Projects that moved lately"},
     ...(SF()?[{id:"starfront",label:"Starfront",holds:"the remote Seestar in Texas: hours against target per project, cumulative hours, nights, storage, the tunnel and the roof"}]:[]),
@@ -1694,8 +1694,8 @@ function renderStatus(){
   const box=$("status"); if(!box) return; const s=statusLine(); box.replaceChildren(); box.classList.toggle("amber",s.level==="amber");
   if(s.level==="amber") box.append(glyph("warn")); else box.append(el("i","led"));
   const f=el("span","fact"); f.append(el("b",null,s.text)); if(s.more) f.append(el("span","more"," · "+s.more)); box.append(f);
-  box.title=s.level==="amber"?"Data at risk, or not checked: "+s.facts.join("; ")+". The panel's Panel tab imports and ships; Data checks explains the record.":"Nothing is only on one computer, no camera holds files the record doesn't know, and the record is fresh.";
-  if(s.level==="amber"&&SAME&&window.parent!==window&&location.protocol!=="file:"&&/waiting on the|only on/.test(s.text)){ const a=el("button","act","Open the Panel"); a.type="button"; a.addEventListener("click",()=>ask({kind:"open-panel"})); box.append(a); }
+  box.title=s.level==="amber"?"Data at risk, or not checked: "+s.facts.join("; ")+". The importer's Import tab imports and ships; Data checks explains the record.":"Nothing is only on one computer, no camera holds files the record doesn't know, and the record is fresh.";
+  if(s.level==="amber"&&SAME&&window.parent!==window&&location.protocol!=="file:"&&/waiting on the|only on/.test(s.text)){ const a=el("button","act","Open Import"); a.type="button"; a.addEventListener("click",()=>ask({kind:"open-panel"})); box.append(a); }
 }
 /* the share strip: 10 px, 2 px gaps, no labels inside; the key line under it IS the scope legend (click a scope for its timeline) */
 function renderShare(changed){
@@ -2215,7 +2215,7 @@ function pendingLine(){
   const p=D.pendingImport; if(!(p&&typeof p==="object")) return null;
   const line=el("div","pendline"+(p.files>0?"":" soft")); line.id="pendLine";
   if(p.files>0){ line.append(glyph("warn")); const w=el("div","w"); const b=el("b",null,fmtI(p.files)+" files still on "+(p.camera?"the "+p.camera:"a camera")+", not yet imported"); w.append(b,document.createTextNode(pendingSentence(p).slice(b.textContent.length))); line.append(w);
-    if(SAME&&window.parent!==window&&location.protocol!=="file:"){ const bt=el("button","btn ink","Open the Panel to import"); bt.title="The Panel tab is where the import runs"; bt.addEventListener("click",()=>ask({kind:"open-panel"})); line.append(bt); } }
+    if(SAME&&window.parent!==window&&location.protocol!=="file:"){ const bt=el("button","btn ink","Open Import"); bt.title="The Import tab is where the import runs"; bt.addEventListener("click",()=>ask({kind:"open-panel"})); line.append(bt); } }
   else { line.append(glyph("check")); const seen=p.seenAt?" · seen "+ageText(Date.parse(p.seenAt)):""; line.append(el("div","w","nothing left to import on "+(p.camera?"the "+p.camera:"a camera")+" at the last scan"+seen+(p.machine?" · the "+p.machine+" looked":""))); }
   return line;
 }
@@ -2584,7 +2584,7 @@ function renderQueue(card){
     const paint=()=>{ box.replaceChildren(); const shown=open?list:list.slice(0,N()); shown.forEach((p,i)=>{ const j=job(p); if(open&&i>=N()){ j.classList.add("reveal"); j.style.setProperty("--block-delay",Math.min(i-N(),8)*40+"ms"); } box.append(j); }); if(!list.length) box.append(el("p","sub","nothing here")); if(list.length>N()){ const mb=el("button","btn more",open?"show the top "+N():"+ "+(list.length-N())+" more · show all "+list.length); mb.addEventListener("click",()=>{ open=!open; paint(); }); box.append(mb); } };
     paint(); return c; }
   cols.append(column("Ready to process","nothing new for "+QUIET()+" nights, or closed by you, and nothing started yet · "+ORDER_WORDS.ready_to_process,ready));
-  cols.append(column("Finish it","a master of yours is saved, no final picture yet · "+ORDER_WORDS.in_progress,finish));
+  cols.append(column("In progress","a master of yours is saved, no final picture yet · "+ORDER_WORDS.in_progress,finish));
   cols.append(column("Still capturing","new frames in the last "+QUIET()+" nights, or kept open by you · "+ORDER_WORDS.capturing,cap));
   card.append(cols);
   const soon=cap.filter(p=>p.readyOn).map(p=>p.readyOn).sort()[0];
@@ -2703,7 +2703,7 @@ RENDER.overview=function(root){
   rs.append(strip,plusGlyph()); rd.append(rs); const rbody=el("div","fbody"); rd.append(rbody); let ledger=null; rd.addEventListener("toggle",()=>{ if(rd.open&&!ledger){ ledger=el("div","card recent"); rbody.append(ledger); renderRecent(ledger,false); fitAll(true); } }); wrap.append(rd);
   const tm=thisMonthLine(); const tl=el("div","uline quiet"); tl.append(el("span","k","This month:"),el("b",null,plural(tm.movedForward,"project")+" moved forward"),el("span","k","·"),el("b",null,fmtI(tm.finished)+" finished")); tl.title="Projects that became ready this month, and finished pictures that arrived"+(tm.fromEngine?"":" (added up by this page)"); wrap.append(tl);
   /* §7.6 partly unavailable: the record kept its states because an input couldn't be read */
-  const kept=statesKeptText(); if(kept){ const n=el("div","notefold"); n.append(glyph("warn")); const w=el("span",null,"An input couldn't be read when this record was built, so Done and Finish it kept their states. "); const b=el("button","disc"); b.append(document.createTextNode("Data checks"),glyph("right")); b.addEventListener("click",()=>go("health")); w.append(b); n.append(w); wrap.append(n); }
+  const kept=statesKeptText(); if(kept){ const n=el("div","notefold"); n.append(glyph("warn")); const w=el("span",null,"An input couldn't be read when this record was built, so Done and In progress kept their states. "); const b=el("button","disc"); b.append(document.createTextNode("Data checks"),glyph("right")); b.addEventListener("click",()=>go("health")); w.append(b); n.append(w); wrap.append(n); }
 };
 /* ---------- layer 2: a unit's projects (§7.2) ---------- */
 function rowFor(p,showScope){ const b=el("button","srow3"); b.type="button"; b.style.setProperty("--sc",col(p.camera)); b.append(nameEl(p.target,"t","span")); b.append(el("span","h",hoursTxt(p.hours,p.lights))); const m=el("div","m"); if(showScope){ const s=el("span","scn"); s.append(camDot(p.camera),document.createTextNode(short(p.camera))); m.append(s); } m.append(el("span",null,nts(p.nights||0)+(p.lastNight?" · last "+fmtDate(p.lastNight):""))); const r=reasonTxt(p); if(r) m.append(el("span",null,"· "+r)); b.append(m); b.title="Open the project"; b.addEventListener("click",()=>openProjectLayer(p.tid,p.camera,{from:"unit"})); return b; }
@@ -2725,7 +2725,7 @@ RENDER.unit=function(root){
       const also=t?alsoOnDisk(t,u.cams):""; if(also) c.append(el("div","also",also));
       c.addEventListener("click",()=>openProjectLayer(p.tid,p.camera,{from:"unit"})); g.append(c); } root.append(g); }
   else root.append(el("div","emptyline",m.empty));
-  /* the other datasets, in short rows: Ready to process · Finish it · Still capturing · Done (3 each, then Show all) */
+  /* the other datasets, in short rows: Ready to process · In progress · Still capturing · Done (3 each, then Show all) */
   if(sfu) root.append(sfProjectsBlock(u));
   const rows=unitRows(u,FILTER); const box=el("div"); root.append(box);
   groupRows(box,"ready_to_process",rows.ready,askar); groupRows(box,"in_progress",rows.finish,askar); groupRows(box,"capturing",rows.capturing,askar); groupRows(box,"done",rows.done,askar);
@@ -2753,7 +2753,7 @@ RENDER.project=function(root){
   root.append(crumb(u?u.label:"Observatory",()=>backFrom("project"),commonName(pm.target)));
   const head=el("div","layerhead"); const h2=el("h2"); h2.append(camDot(pm.camera),document.createTextNode(sw+" › ")); h2.append(nameEl(pm.target,"","span")); head.append(h2);
   const tools=el("div","tools"); const said=el("span","said"); OPEN_SAID.clear();
-  if(pm.rel){ const of=el("button","btn ink","Open files"); of.title="The panel's Archive view for this target and scope: Open folder, Start Siril here, Copy path"; of.addEventListener("click",()=>{ said.textContent=SAME&&window.parent!==window?"Switching to the panel's Archive view…":""; ask({kind:"archive-show",rel:pm.rel}); }); tools.append(of); const opener=(D.inputs&&D.inputs.machine==="PC")?"Explorer":"Finder"; const ob=el("button","btn","Open in "+opener); ob.addEventListener("click",()=>{ said.textContent="Opening…"; ask({kind:"archive-open",rel:pm.rel}); }); tools.append(ob); OPEN_SAID.set(pm.rel,said); }
+  if(pm.rel){ const of=el("button","btn ink","Open files"); of.title="The To process tab's view of this target and scope: Open folder, Start Siril here, Copy path"; of.addEventListener("click",()=>{ said.textContent=SAME&&window.parent!==window?"Switching to the To process tab…":""; ask({kind:"archive-show",rel:pm.rel}); }); tools.append(of); const opener=(D.inputs&&D.inputs.machine==="PC")?"Explorer":"Finder"; const ob=el("button","btn","Open in "+opener); ob.addEventListener("click",()=>{ said.textContent="Opening…"; ask({kind:"archive-open",rel:pm.rel}); }); tools.append(ob); OPEN_SAID.set(pm.rel,said); }
   const ff=el("button","btn","Folder and files"); ff.title="Every scope's folder for this object, with what is in it"; ff.addEventListener("click",()=>openTarget(pm.target)); tools.append(ff); tools.append(said); head.append(tools);
   head.append(el("div","sub",describe(t))); root.append(head);
   /* the other scopes as chips: the layer anchors to the scope with the most recent capture when opened from Find */
@@ -3049,7 +3049,7 @@ RENDER.pipeline=function(root){
     else { const L=el("div","plist"); for(const g of groups){ const gr=el("div","grp"); const h=el("h3"); h.append(pill(g.k),el("span","count",String(g.list.length)),el("span","sub",sub(g.k)+" · "+ORDER_WORDS[g.k])); gr.append(h); for(const p of g.list) gr.append(item(p,true)); L.append(gr); } holder.append(L); }
     if(samples.length) holder.append(samplesGroup(samples.length,samples.map(p=>item(p,true)),sub("sample"))); }
   paint(); const fitter=()=>{ if(!holder.isConnected){ FITTERS.delete(fitter); return; } if((form==="board"&&wide())!==!!holder.querySelector(".board")) paint(); }; FITTERS.add(fitter);
-  root.append(el("div","sub prose","Still capturing: a night within the quiet period ("+QUIET()+" observing nights) or kept open by you. Ready to process: the quiet period has passed and nothing is started. Finish it: a master of yours is saved in the target's folder on the archive. Done: a finished picture names the target and the scope (with nights newer than the picture it stays Done, with a 'new frames since' note). Sample: under "+RULES().sampleMinutes+" minutes of integration, or your flag in capture-state.json; set aside from every count and queue. "+ruleLine()));
+  root.append(el("div","sub prose","Still capturing: a night within the quiet period ("+QUIET()+" observing nights) or kept open by you. Ready to process: the quiet period has passed and nothing is started. In progress: a master of yours is saved in the target's folder on the archive. Done: a finished picture names the target and the scope (with nights newer than the picture it stays Done, with a 'new frames since' note). Sample: under "+RULES().sampleMinutes+" minutes of integration, or your flag in capture-state.json; set aside from every count and queue. "+ruleLine()));
 };
 
 /* ================= NIGHTS: a heatmap of calendar nights ================= */

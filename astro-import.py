@@ -57,7 +57,7 @@ from collections import defaultdict, deque
 from datetime import date, datetime, timedelta, timezone
 
 # One version for every platform (1.5.0: the Windows 11 edition joins the Mac).
-VERSION = "1.15.0"
+VERSION = "1.16.0"
 IS_WINDOWS = os.name == "nt"
 IS_MAC = sys.platform == "darwin"
 PLATFORM = "windows" if IS_WINDOWS else ("mac" if IS_MAC else "linux")
@@ -5128,16 +5128,28 @@ def copies_here(state):
     many are in the ledger but no longer on this computer."""
     if not state.ledger:
         return 0, 0
+    here, gone, _sent = copies_here_parts(state)
+    return here, gone
+
+def copies_here_parts(state):
+    """(only here, not found, of those not found: sent to the archive). The
+    third number (1.16.0) tells the two kinds of 'not found' apart: a frame
+    with an archive place on record was SENT and waits for the archive's own
+    check to read it; one with none was never sent from this computer."""
+    if not state.ledger:
+        return 0, 0, 0
     cache, roots = {}, _live_workbench_roots()
-    here = gone = 0
+    here = gone = sent = 0
     for e in state.ledger["files"].values():
         if e.get("clearedFromCamera") and e.get("verifiedAtImport") \
                 and not e.get("archiveVerifiedAt") and not _is_unshipped_rider(e):
             if _copy_state(e, cache, roots) == "gone":
                 gone += 1
+                if e.get("archiveLocation"):
+                    sent += 1
             else:
                 here += 1
-    return here, gone
+    return here, gone, sent
 
 def status_unknown(why="the ledger can't be read"):
     """The status line when it can't be worked out: never "safe" (1.5.3).
@@ -5157,7 +5169,7 @@ def status_summary(state):
     if not state.ledger:
         return _status_with_alarms({"safe": True, "onlyHere": 0, "text": "Nothing imported yet",
                                     "machine": machine}, quiet=True)
-    n, gone = copies_here(state)
+    n, gone, gone_sent = copies_here_parts(state)
     where = "this PC" if IS_WINDOWS else "the Mac"
     text = "Everything is safe" if n == 0 else \
         f"{n:,} frame{'' if n == 1 else 's'} only on {where}"
@@ -5165,9 +5177,12 @@ def status_summary(state):
     if gone:
         # in the ledger, cleared from a camera, no longer on this computer and
         # never verified on the archive: said apart, and only when there are any
+        # 1.16.0: the words say what was looked at (this computer; the archive's check is only
+        # on record, the archive itself is never read here), and how many were sent there
         s["notFound"] = gone
+        s["notFoundSent"] = gone_sent
         s["text"] = (f"Everything on {where} is safe" if n == 0 else text) + \
-            f" · {gone:,} frame{'' if gone == 1 else 's'} in the ledger not found here or on the archive"
+            f" · {gone:,} frame{'' if gone == 1 else 's'} not on {where} and not yet verified on the archive"
     return _status_with_alarms(s, quiet=n == 0)
 
 def _status_with_alarms(s, quiet):
@@ -10934,7 +10949,7 @@ def build_report(state):
             rows.append(f"      {label:<12} {date:<11} {scope:<14} {len(es)} frames {tag}   {human_hours(integ)}")
         return rows
 
-    out("BrettjoAstro FITS Importer — BACKUP REPORT — " + now_stamp())
+    out("BrettjoAstro FITS Importer — BACKUP REPORT — " + _stamp_words(now_stamp()))
     out("═" * 63)
     out()
     # This first block is the ASIAIR's (the Seestar has its own section
@@ -12902,7 +12917,7 @@ svg text{font:11px system-ui,-apple-system,"Segoe UI",sans-serif;fill:var(--mute
   <div class="note" id="catNote"></div>
   <table id="targets"><thead><tr>
     <th>Target</th><th>Rig</th><th class="num">Days</th><th class="num">Frames</th>
-    <th class="num">Hours</th><th class="num">Size</th><th>Backup status</th>
+    <th class="num">Hours</th><th class="num">Size</th><th>Camera and backup status</th>
   </tr></thead><tbody></tbody></table></div>
 <div class="card"><h2>Recent activity</h2><ul class="events" id="events"></ul></div>
 <div class="foot">Regenerated automatically after every import, report, or reconcile ·
@@ -12918,13 +12933,18 @@ const fmtGB = (b)=> b>=1073741824? (b/1073741824).toFixed(1)+" GB" : Math.round(
 const CHIP = {safe:["--good","✓","Safe to clear"], unverified:["--warning","◐","Backed up, unverified"],
               notsafe:["--serious","!","Not safe"], skipped:["--muted","–","Never-import"],
               cleared:["--muted","∅","Cleared from camera"], unknown:["--muted","·","No verdict yet"]};
-$("#sub").textContent = "Generated " + DATA.generatedAt +
-  (DATA.lastScanAt ? " · camera last seen " + DATA.lastScanAt : "");
+// 1.16.0: one way of writing a time on this page ("16 Nov 2026, 09:25"), from the engine's compact stamp or an ISO time
+const MON_ = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const whenWords = (st)=>{const m=/^(\d{4})-(\d\d)-(\d\d)[T ](\d\d):?(\d\d)/.exec(st||"");
+  return m?`${+m[3]} ${MON_[+m[2]-1]} ${m[1]}, ${m[4]}:${m[5]}`:String(st||"");};
+$("#sub").textContent = "Worked out " + whenWords(DATA.generatedAt) +
+  (DATA.lastScanAt ? " · camera last seen " + whenWords(DATA.lastScanAt) : "");
 // tiles
 const tiles=[["Frames imported",DATA.totals.frames.toLocaleString(),DATA.totals.baselineFrames?("+ "+DATA.totals.baselineFrames.toLocaleString()+" baseline-era"):""],
  ["Integration",DATA.totals.hours.toFixed(1)+" h",""],
  ["Targets",DATA.totals.targets,""],
- ["Verified",DATA.totals.verifiedPct+"%","of ledgered frames"],
+ ["Checked at import",DATA.totals.verifiedPct+"%","of the frames this importer copied: each copy read back byte for byte"],
+ ["Verified on the archive",DATA.totals.archivePct+"%","of those frames: read again on the archive by the night check"],
  ["Calibration library",DATA.totals.calFrames+" frames",""]];
 $("#tiles").innerHTML = tiles.map(t=>`<div class="tile"><div class="k">${esc(t[0])}</div><div class="v">${esc(t[1])}</div><div class="s">${esc(t[2])}</div></div>`).join("");
 // space on this computer (1.5.5): what can go, what must stay. Read-only.
@@ -12933,7 +12953,7 @@ $("#tiles").innerHTML = tiles.map(t=>`<div class="tile"><div class="k">${esc(t[0
   const here=sp.machine==="PC"?"this PC":"this Mac";
   const MON=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
   const when=(st)=>{const m=/^(\d{4})-(\d\d)-(\d\d)T(\d\d)(\d\d)/.exec(st||"");
-    return m?`${+m[3]} ${MON[+m[2]-1]} ${m[1]} at ${m[4]}:${m[5]}`:String(st);};
+    return m?`${+m[3]} ${MON[+m[2]-1]} ${m[1]}, ${m[4]}:${m[5]}`:String(st);};
   const files=(n)=>n.toLocaleString()+(n===1?" file":" files");
   $("#spaceTitle").textContent="Space on "+here;
   if(sp.unknown){$("#spaceNote").textContent="Can't tell what is safe to delete: "+sp.unknown+
@@ -13011,8 +13031,9 @@ if (DATA.camera){$("#storageCard").style.display="block";
       <td><span class="chip"><span class="dot" style="background:var(${c[0]})"></span>${c[1]} ${esc(c[2])}</span></td></tr>`;
   }).join("");
   $("#catNote").textContent = DATA.lastReportAt ?
-    ("Backup verdicts as of last report: "+DATA.lastReportAt) :
-    "Run --report with the camera attached to get backup verdicts.";
+    ("These verdicts are as of the last report run with the camera attached: "+whenWords(DATA.lastReportAt)+
+     ". “Cleared from camera” means the frames are no longer on the camera; it is not a backup verdict.") :
+    "Press Refresh report with the camera attached to get these verdicts.";
 })();
 // events
 $("#events").innerHTML = DATA.events.map(e=>
@@ -13061,7 +13082,7 @@ def generate_dashboard(state, files=None, banner=None, calibration=None):
     per_target = {}
     monthly = defaultdict(lambda: {"frames": 0, "hours": 0.0})
     rigs = defaultdict(lambda: {"frames": 0, "hours": 0.0})
-    n_verified = n_import = n_baseline = 0
+    n_verified = n_import = n_baseline = n_arch_verified = 0
     for e in led["files"].values():
         dev = e.get("device", "asiair")
         t = per_target.setdefault(f"{dev}:{e.get('target', '?')}", {
@@ -13078,10 +13099,14 @@ def generate_dashboard(state, files=None, banner=None, calibration=None):
             t["days"].add(e["dayNumber"])
         if e.get("clearedFromCamera"):
             t["cleared"] += 1
-        if e.get("verifiedAtImport"):
-            n_verified += 1
         if e.get("origin") == "import":
             n_import += 1
+            # 1.16.0: both percentages are of the frames this importer copied (old
+            # baseline and back-catalogue rows were never checked and pulled the figure down)
+            if e.get("verifiedAtImport"):
+                n_verified += 1
+            if e.get("archiveVerifiedAt"):
+                n_arch_verified += 1
             key = (e.get("night") or e.get("importedAt", ""))[:7]
             if key:
                 monthly[key]["frames"] += 1
@@ -13126,11 +13151,12 @@ def generate_dashboard(state, files=None, banner=None, calibration=None):
             "frames": n_import, "baselineFrames": n_baseline,
             "hours": round(sum(t["hours"] for t in per_target.values()), 1),
             "targets": len(per_target),
-            "verifiedPct": round(100 * n_verified / total) if total else 0,
+            "verifiedPct": round(100 * n_verified / n_import) if n_import else 0,
+            "archivePct": round(100 * n_arch_verified / n_import) if n_import else 0,
             "calFrames": len(led["calibration"]),
         },
         "monthly": monthly_rows, "rigs": rig_rows, "targets": targets,
-        "events": [{"ts": ev.get("ts", "")[:16].replace("T", " "),
+        "events": [{"ts": _stamp_words(ev.get("ts", "")),
                     "text": _humanize_event(ev)}
                    for ev in reversed(state.history_tail(8))],
         "space": _space_or_unknown(state),
@@ -14140,6 +14166,19 @@ def finals_recent(limit=40):
     rows.sort(key=lambda r: (-r[0], r[1]["rel"]))
     return {"ok": True, "folder": FINALS_DIR, "files": [r for _m, r in rows[:max(1, int(limit))]]}
 
+def _stamp_words(stamp):
+    """'16 Nov 2026, 09:25' from the engine's compact stamp (2026-11-16T092555)
+    or an ISO time; the text as it is when it is neither (1.16.0: one way of
+    writing a time for the user)."""
+    m = re.match(r"^(\d{4})-(\d\d)-(\d\d)[T ](\d\d):?(\d\d)", str(stamp or ""))
+    if not m:
+        return str(stamp or "")
+    mon = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+    try:
+        return f"{int(m.group(3))} {mon[int(m.group(2)) - 1]} {m.group(1)}, {m.group(4)}:{m.group(5)}"
+    except IndexError:
+        return str(stamp)
+
 def _latest_inventory_path():
     """The archive inventory the sweep/nightly last finished: the generation
     inventory-E.status.json names (a plain stamp, nothing else is trusted),
@@ -14656,8 +14695,8 @@ def build_projects(state, extra_ledgers=(), today=None, custom_names=None, colle
             n["calDetail"] = _calibration_detail_for(cal_idx, n["days"]) if not d.get("seestar") else None
             n["days"] = sorted(n["days"])
     if unresolved:
-        _warn("unknown_names", f"{len(unresolved)} target name(s) the contract doesn't know "
-              f"(run --targets-draft to list them); their {n_unresolved:,} frames are not counted",
+        _warn("unknown_names", f"{len(unresolved)} unrecognised target{'' if len(unresolved) == 1 else 's'} · "
+              f"{n_unresolved:,} frame{'' if n_unresolved == 1 else 's'} not counted (run --targets-draft to list them)",
               count=len(unresolved), frames=n_unresolved)
     if no_scope:
         _warn("no_scope", f"{no_scope} frame(s) have no scope recorded (older ASIAir rows) "
@@ -15084,7 +15123,7 @@ def _obs_inventory_at(name):
 # nothing is removed or renamed. The field names are the agreement in
 # docs/ux-observatory-25oct/PHASE2-CONTRACT.md.
 OBS_STATE_WORDS = {"capturing": "Still capturing", "ready_to_process": "Ready to process",
-                   "in_progress": "Finish it", "done": "Done", "sample": "Sample"}
+                   "in_progress": "In progress", "done": "Done", "sample": "Sample"}
 
 def _obs_next_action(e, year):
     """One dataset's first unfinished step, in plain words (the contract's
@@ -15106,7 +15145,7 @@ def _obs_next_action(e, year):
         return (f"Next step: collect the lights ({n} night{'' if n == 1 else 's'}, "
                 f"{fr:,} frame{'' if fr == 1 else 's'})"), False
     if status == "in_progress":
-        return "Finish it · master in the folder", False
+        return "In progress · master in the folder", False
     if status == "done":
         return (("Done · final of " + _day_words(e["final_date"], year)) if e.get("final_date") else "Done"), False
     if status == "sample":
@@ -20744,7 +20783,7 @@ def run_projects(state, extra_ledgers=(), dry_run=False):
     sc = doc.get("state_counts") or {}
     info("States: " + " · ".join([f"{sc.get('capturing', 0)} still capturing",
                                   f"{sc.get('ready_to_process', 0)} ready to process",
-                                  f"{sc.get('in_progress', 0)} finish it", f"{sc.get('done', 0)} done",
+                                  f"{sc.get('in_progress', 0)} in progress", f"{sc.get('done', 0)} done",
                                   f"{sc.get('sample', 0)} sample" + ("" if sc.get("sample", 0) == 1 else "s")]))
     for w in doc["warnings"]:
         warn(w)

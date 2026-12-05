@@ -1619,7 +1619,7 @@ try:
                                                           "rows": 5, "age_hours": 240.0}]}
         fixture["projects"]["projects"][0]["datasets"][1]["masters"] = ["masterLight_HOO.xisf"]
         fixture["projects"]["projects"][0]["datasets"][0]["calibration"] = {"applies": True, "darks": 20, "flats": 0, "biases": 50, "shipped": 20, "nights_with": 2, "nights": 3, "missing": ["flats"]}
-        fixture["projects"]["warnings"].append("43 target name(s) the contract doesn't know")
+        fixture["projects"]["warnings"].append("43 unrecognised targets · 624 frames not counted (run --targets-draft to list them)")
         harness = ("let deskSel=null;\n" + "\n".join(pieces) +
                    f"\nprocess.stdout.write(projectsHtml({json.dumps(fixture)}));\n"
                    f"process.stdout.write('\\n---\\n'+projectsHtml({{ok:false,why:'missing',command:'py -3 x'}}));\n"
@@ -1669,7 +1669,7 @@ try:
         m_nomark, _, m_none = rest2.partition("\n---\n")
         check("PL (1.11.6) where each project's frames are is a badge on its row ('on this PC' in green, 'on the archive', "
               "or 'not found' when nowhere); 'Only what's on this PC (2)' keeps just those rows; Still capturing is open, "
-              "not folded away; a still-capturing row has 'Ready to process now', one marked by hand says so with Undo, "
+              "not folded away; a still-capturing row has 'Mark ready to process', one marked by hand says so with Undo, "
               "one kept open likewise; on a computer showing the other's published list there are no such buttons; "
               "and with nothing on this PC for a scope the page says so",
               r2.returncode == 0 and m_all.count('<span class="chip where here">on this PC</span>') == 2
@@ -1678,11 +1678,11 @@ try:
               and "Only what's on this PC (2)</label>" in m_all and 'id="deskHere">' in m_all and 'id="deskHere" checked>' in m_here
               and '<details class="ad-sec" open><summary class="eyebrow">Still capturing · 2' in m_all
               and m_all.count('data-cstate="complete"') == 1 and 'data-ckey="NGC7380|S30P|Shinfield" data-cstate="complete"' in m_all
-              and ">Ready to process now</button>" in m_all
+              and ">Mark ready to process</button>" in m_all
               and 'Marked ready by you.<button type="button" data-ckey="NGC7380|FRA400|Shinfield" data-cstate="auto"' in m_all
               and 'Kept open by you.<button type="button" data-ckey="NGC7380|S30|Shinfield" data-cstate="auto"' in m_all
               and "To process · 1" not in m_here and "In progress · 1" in m_here and "Still capturing · 1" in m_here
-              and m_here.count('class="ad-row') == 2 and "data-ckey" not in m_nomark and "Ready to process now" not in m_nomark
+              and m_here.count('class="ad-row') == 2 and "data-ckey" not in m_nomark and "Mark ready to process" not in m_nomark
               and "Nothing of Askar FRA400 is on this PC now." in m_none and "undefined" not in m_all + m_here + m_none,
               (r2.stderr or m_all)[-1500:])
         check("FM (1.15.0) a Done row shows its finished picture as a preview that opens it (the name and path escaped), "
@@ -1700,6 +1700,35 @@ try:
               and 'class="ad-thumb" data-fopen=' in m_nomark and "✓ Printed 9 Aug 2026" in m_nomark
               and "data-mkey" not in m_nomark and "data-mpick" not in m_nomark,
               (r2.stderr or m_all)[-2500:])
+        # 1.16.0 (the 5 Dec review): with the archive out of reach, 'on the archive' is the record's word and Open is off
+        h_down = ("let deskSel=null;\n" + "\n".join(pieces) +
+                  f"\nprocess.stdout.write(projectsHtml({json.dumps(fx2)}, {{archiveUp:false}}));\n"
+                  f"process.stdout.write('\\n---\\n'+projectsHtml({json.dumps(fx2)}, {{archiveUp:true}}));\n")
+        r_down = node_script(node, h_down, timeout=30)
+        m_down, _, m_up = r_down.stdout.partition("\n---\n")
+        check("RV (1.16.0) with the archive out of reach a row's badge says 'on the archive (per the record)', its button "
+              "is off and says 'Archive unavailable' with the reason, and the row can't be opened (no failing click); with "
+              "the archive there it is as before",
+              r_down.returncode == 0 and m_down.count(">on the archive (per the record)</span>") == 3
+              and "data-xopen=" not in m_down and "data-xsel=" not in m_down
+              and m_down.count(">Archive unavailable</button>") == m_up.count("data-xopen=") > 0
+              and "isn't reachable from this PC now" in m_down
+              and "(per the record)" not in m_up and "Archive unavailable" not in m_up and "data-xsel=" in m_up,
+              (r_down.stderr or m_down)[-1500:])
+        _rv_page = page
+        check("RV (1.16.0) the page's words: the first tab is Import; the folder list never says '0' or 'Nothing waiting' "
+              "for an archive it can't reach ('Not known…'); times are written '16 Nov 2026, 09:25', from the engine's "
+              "compact stamp too; the Starfront page has no 'Tunnel not seen up yet'; the Report tab has its own "
+              "Generate report button",
+              '>Import</button>' in _rv_page and 'data-tab="panel"' in _rv_page and ">Panel</button>" not in _rv_page
+              and "Not known: the archive isn't reachable from this" in _rv_page and 'const cut=desk.reachable===false;' in _rv_page
+              and "not seen up yet" not in _rv_page and "Connection to Starfront not confirmed yet" in _rv_page
+              and 'id="btnReport2"' in _rv_page and "Generate report</button>" in _rv_page,
+              "")
+        r_when = node_script(node, re.search(r"const MONTHS=[^\n]*", js).group(0) + "\n" + re.search(r"const fmtWhen=[^\n]*", js).group(0)
+                             + "\nconsole.log(JSON.stringify([fmtWhen('2026-11-16T092555'), fmtWhen('2026-11-16T09:25:55'), fmtWhen('nonsense')]));\n", timeout=30)
+        check("RV (1.16.0) fmtWhen reads the engine's compact stamp (it used to show nothing for it)",
+              json.loads(r_when.stdout.strip() or "[]") == ["16 Nov 2026, 09:25", "16 Nov 2026, 09:25", ""], r_when.stdout + r_when.stderr[-300:])
         check("PL without projects.json the section says plainly what to run, and where",
               "hasn't been worked out on this computer yet" in missing and "py -3 x" in missing
               and 'id="deskRefresh"' in missing, missing[-300:])
@@ -1714,7 +1743,7 @@ try:
               and "Still capturing · 1" in html and 'class="ad-legend"' in html
               and '<select id="deskScope"' in html and "All scopes (3)" in html and "Askar FRA400 (1)" in html
               and 'id="deskRefresh"' in html and "from Mac's record as of 1 Oct 2026 (10 days old)" in html
-              and '<p class="ad-warn">⚠ 43 target name(s)' in html
+              and '<p class="ad-warn">⚠ 43 unrecognised targets' in html
               and "on this Mac (per its ledger)" in html,      # rendered as the Mac (the page's default sides, 1.7.1)
               html[-1200:])
         check("PL the scope filter keeps only that scope's rows, and an unreadable list says so without a crash",
@@ -1785,7 +1814,7 @@ try:
         os.remove(_csf)
     with open(_pjf, "w", encoding="utf-8") as f:
         f.write(_pj_was)
-    check("PL (1.11.6) /api/projects says this list may be marked (it is this computer's own); 'Ready to process now' "
+    check("PL (1.11.6) /api/projects says this list may be marked (it is this computer's own); 'Mark ready to process' "
           "needs the panel's token; a key that is not text, a dataset the list does not hold and a word that is not a "
           "state are refused in words and write nothing; a good one writes the mark into this computer's "
           "capture-state.json and works the list out again",
@@ -1991,7 +2020,7 @@ try:
           "Previous / Next, resting scopes folded), What each scope shot, cards with one row per scope and one lane "
           "per scope, one freshness line, Refresh and Key in the bar; no 'Data health', no stamp in the bar",
           lambda: "function renderRecent(card,changed)" in body and 'id="pendLine"' in body
-          and "Open the Panel to import" in body and "no frames on any scope" in body
+          and "Open Import" in body and "no frames on any scope" in body
           and "nights after it are not in this list" in body and "function chartData(N)" in body
           and "function moonAt(night)" in body and "29.530588853" in body
           and "Nights with the moon under half lit" in body and "Biggest night" in body
@@ -2365,12 +2394,13 @@ process.stdout.write(JSON.stringify(out));
               lambda: _gd_a.get("alarm") == _gd_line["alarm"] and _gd_a["checked"] is True and _gd_a["onlyHere"] == 652
               and "alarm" not in _p2c and "alarm" not in _p2a, json.dumps([_gd_a, _p2c]))
         _gd_nf = _p2_pan.observatory_status({}, None, {"safe": True, "onlyHere": 0, "machine": "Mac", "notFound": 421,
-                                                       "text": "Everything on the Mac is safe · 421 frames in the ledger not found here or on the archive"})
+                                                       "notFoundSent": 45,
+                                                       "text": "Everything on the Mac is safe · 421 frames not on the Mac and not yet verified on the archive"})
         check("GD panel (1.10.2): the status line's notFound count reaches the page's `status` (no such key when the line has none), "
               "and the panel page explains it in a tooltip of its own",
-              lambda: _gd_nf["notFound"] == 421 and _gd_nf["onlyHere"] == 0 and _gd_nf["checked"] is True
+              lambda: _gd_nf["notFound"] == 421 and _gd_nf.get("notFoundSent") == 45 and _gd_nf["onlyHere"] == 0 and _gd_nf["checked"] is True
               and "notFound" not in _p2c and "notFound" not in _p2a
-              and "sum.onlyHere?STATUS_TIP:(sum.notFound?NOTFOUND_TIP:\"\")" in open(os.path.join(BUILD, "astro-app.py"), encoding="utf-8").read(),
+              and "sum.onlyHere?STATUS_TIP:(sum.notFound?notFoundTip(sum):\"\")" in open(os.path.join(BUILD, "astro-app.py"), encoding="utf-8").read(),
               json.dumps([_gd_nf, _p2c]))
     else:
         skip("P2 panel: the status derivation in-process (the U10 panel module isn't loaded)")
@@ -2472,7 +2502,7 @@ process.stdout.write(JSON.stringify(out));
     _P2_UNITS = [   # the engine's units[] (contract): the ZWO unit says "last on the 107PHQ" and the S50 rests, whatever the sessions say
         {"id": "ZWO", "label": "ZWO", "name": "ZWO ASI585MC Air", "kind": "askar", "scopeIds": ["FRA400", "107PHQ"], "scopes": ["Askar FRA400", "Askar 107PHQ"], "colour": "#009E73", "short": "ZWO",
          "onScope": "Askar 107PHQ", "onScopeId": "107PHQ", "onScopeCurrent": False, "active": True, "lastOut": "2026-10-19",
-         "current": [_p2_sum("hel", "Helix Nebula (NGC 7293)", "Askar 107PHQ", "in_progress", 6.0, 500, 3, "2026-10-18", nextAction="Finish it · master in the folder")],
+         "current": [_p2_sum("hel", "Helix Nebula (NGC 7293)", "Askar 107PHQ", "in_progress", 6.0, 500, 3, "2026-10-18", nextAction="In progress · master in the folder")],
          "moreReady": 2, "moreReadyHours": 15.7, "strip": [{"night": "2026-10-18", "hours": 6.0}, {"night": "2026-10-19", "hours": 3.2}],
          "latestDone": {"tid": "bee", "target": "Beehive Cluster (M 44)", "camera": "Askar FRA400", "finalDate": "2026-10-16"}},
         {"id": "S30P", "label": "S30 Pro", "name": "Seestar S30 Pro", "kind": "seestar", "scopeIds": ["S30P"], "scopes": ["Seestar S30 Pro"], "colour": "#E69F00", "short": "S30P",
@@ -2568,7 +2598,7 @@ process.stdout.write(JSON.stringify(out));
               "'This month' and 'records up to' come from the record",
               lambda: "error" not in _d2 and [c["id"] for c in _d2["cards"]] == ["ZWO", "S30P", "S50"] and all(u[5] for u in _d2["units"])
               and _c2["ZWO"]["title"] == "ZWO · last on the 107PHQ" and _c2["ZWO"]["colour"] == "#009E73"
-              and [p[0] for p in _c2["ZWO"]["current"]] == ["Helix Nebula (NGC 7293)"] and _c2["ZWO"]["next"] == "Finish it · master in the folder"
+              and [p[0] for p in _c2["ZWO"]["current"]] == ["Helix Nebula (NGC 7293)"] and _c2["ZWO"]["next"] == "In progress · master in the folder"
               and _c2["ZWO"]["more"] == "2 more ready to process · 15.7 h" and _c2["ZWO"]["done"] == "Done · Beehive Cluster · final of " + _hn_date("Fri 16 Oct", 2026)
               and _c2["S30P"]["next"] == "Darks or flats missing: no flats filed with these lights" and _c2["S30P"]["nextCal"] is True
               and _c2["S50"]["active"] is False and _c2["S50"]["empty"] == "Nothing captured in 30 nights. Last out: " + _hn_date("Thu 1 Oct", 2026) and _c2["S50"]["more"] == "1 more ready to process · 29.4 h"
@@ -2604,9 +2634,9 @@ process.stdout.write(JSON.stringify(out));
               "nothing only here the line stays quiet ('Everything's safe') and names them beside the date; with frames "
               "only here it is amber for those, and the not-found count follows",
               lambda: _s_nf["level"] == "quiet" and _s_nf["text"] == "Everything's safe"
-              and _s_nf["more"].startswith("421 in the ledger not found here or on the archive · records up to ")
+              and _s_nf["more"].startswith("421 not on this computer and not yet verified on the archive · records up to ")
               and _s_nf2["level"] == "amber" and _s_nf2["text"] == "5 frames only on the Mac"
-              and "421 in the ledger not found here or on the archive" in _s_nf2["more"],
+              and "421 not on this computer and not yet verified on the archive" in _s_nf2["more"],
               json.dumps([_s_nf, _s_nf2])[:900])
         _ex = {x[1]: x for x in _d1.get("explore", [])}
         _holds = " ".join(x[2] for x in _d1.get("explore", []))
@@ -2632,7 +2662,7 @@ process.stdout.write(JSON.stringify(out));
               and _d1["also"] == "Also on disk: 45 min on the S30 Pro"
               and _d1["ready"]["text"] == "Ready to process: 3 datasets · 45.9 h" and _d1["month"]["text"] == "This month: 3 projects moved forward · 1 finished"
               and _d1["recent"][0] == _hn_date("Thu 22 Oct", 2026) + " · 1.5 h · S30 Pro: Tadpoles Nebula" and len(_d1["recent"]) == 3
-              and _d1["next"]["Helix Nebula (NGC 7293)|Askar 107PHQ"] == "Finish it · master in the folder" and _d1["next"]["Beehive Cluster (M 44)|Askar FRA400"] == "Done · final of " + _hn_date("Fri 16 Oct", 2026)
+              and _d1["next"]["Helix Nebula (NGC 7293)|Askar 107PHQ"] == "In progress · master in the folder" and _d1["next"]["Beehive Cluster (M 44)|Askar FRA400"] == "Done · final of " + _hn_date("Fri 16 Oct", 2026)
               and _d1["next"]["NGC 6229|Seestar S30 Pro"] == "Sample · 3 min",
               json.dumps([_d1.get("rows"), _d1.get("proj"), _d1.get("also"), _d1.get("ready"), _d1.get("month"), _d1.get("recent"), _d1.get("next")])[:1500])
         _d3 = _p2_run(_hn_obs(_old_rows))                      # 1.7.6 rows, no scopes, no sessions: nothing to derive from

@@ -5231,7 +5231,7 @@ check("PL a row with the home S50 Pro's camera name is the home S50P at Shinfiel
       d_sf.get("site") == "Shinfield" and d_sf.get("status") == "done" and not d_sf2
       and d_sf.get("finals") == ["NGC6888_Crescent_Nebula.jpg"], json.dumps([d_sf, d_sf2]))
 check("PL two unknown names become one warning, not a crash, and neither is counted",
-      any("2 target name" in w for w in doc.get("warnings", []))
+      any("2 unrecognised targets" in w for w in doc.get("warnings", []))
       and not pl_ds(doc, "NGC3628", "S30P")[1], json.dumps(doc.get("warnings")))
 check("PL build_projects wrote nothing: the state folder is untouched and no OS call was made",
       {f: os.path.getsize(os.path.join(PL.state, f)) for f in os.listdir(PL.state)} == pl_state0
@@ -5690,7 +5690,7 @@ check("OB Data health says what was read and what was not, the unknown names are
       "'how the numbers add up' explains every row not counted (never a MATCH over different numbers)",
       lambda: _oj["health"][0]["severity"] == "info" and "'s record" in _oj["health"][0]["detail"]
       and "not checked here" in _oj["health"][0]["detail"]
-      and any(h["severity"] == "warn" and "contract doesn't know" in h["detail"] for h in _oj["health"])
+      and any(h["severity"] == "warn" and "unrecognised targets" in h["detail"] for h in _oj["health"])
       and sum(1 for h in _oj["health"] if "snapshot is old" in h.get("title", "")) == 0
       and _oj["reconciliation"][0]["expected"] == 10 and _oj["reconciliation"][0]["computed"] == 8
       and "2 not counted: 2 names the contract doesn't know" in _oj["reconciliation"][0]["note"]
@@ -6513,7 +6513,7 @@ check("HN --projects itself keeps a Done dataset when the finals folder has gone
       lambda: r1.returncode == 0 and r2.returncode == 0 and r3.returncode == 0
       and pl_ds(_hk1, "M31", "S30P")[1]["status"] == "done"
       and pl_ds(_hk2, "M31", "S30P")[1]["status"] == "done" and _hk2["states_kept_from"] == _hk1["generated_at"]
-      and "states kept from" in r2.stdout and "States: 0 still capturing · 0 ready to process · 0 finish it · 1 done · 0 samples" in r2.stdout
+      and "states kept from" in r2.stdout and "States: 0 still capturing · 0 ready to process · 0 in progress · 1 done · 0 samples" in r2.stdout
       and pl_ds(_hk3, "M31", "S30P")[1]["status"] == "ready_to_process" and _hk3["states_kept_from"] is None,
       f"rc={r1.returncode}/{r2.returncode}/{r3.returncode} {(r2.stdout + r2.stderr)[-500:]!r} "
       f"{pl_ds(_hk2, 'M31', 'S30P')[1].get('status')} {pl_ds(_hk3, 'M31', 'S30P')[1].get('status')}")
@@ -6715,11 +6715,11 @@ check("P2 programmes carry nextAction in the contract's words for every state: c
       and _p2p[("NGC7380", "FRA400")]["calMissing"] is False
       and _p2p[("M31", "S30P")]["nextAction"] == "Still capturing · kept open by hand"
       and _p2p[("M42", "S30P")]["nextAction"] == "Next step: collect the lights (1 night, 40 frames)"
-      and _p2p[("M27", "S30P")]["nextAction"] == "Finish it · master in the folder"
+      and _p2p[("M27", "S30P")]["nextAction"] == "In progress · master in the folder"
       and _p2p[("M64", "S50P")]["nextAction"] == "Done · final of Tue 6 Oct"
       and _p2p[("M45", "S30P")]["nextAction"] == "Sample · 5 min" and _p2p[("M45", "S30P")]["status"] == "sample"
       and _p2p[("NGC7023", "S50P")]["nextAction"] == "Still capturing · ready from Mon 19 Oct"
-      and _p2p[("M42", "S30P")]["stateWord"] == "Ready to process" and _p2p[("M27", "S30P")]["stateWord"] == "Finish it"
+      and _p2p[("M42", "S30P")]["stateWord"] == "Ready to process" and _p2p[("M27", "S30P")]["stateWord"] == "In progress"
       and _p2p[("M64", "S50P")]["stateWord"] == "Done" and _p2p[("M45", "S30P")]["stateWord"] == "Sample"
       and _p2p[("M42", "S30P")]["scopeId"] == "S30P" and _p2p[("M42", "S30P")]["codes"] == ["M 42", "NGC 1976"],
       json.dumps({f"{k[0]}|{k[1]}": (p.get("status"), p.get("nextAction"), p.get("calMissing")) for k, p in _p2p.items()})[:1200])
@@ -10991,12 +10991,13 @@ check("GD the status line counts a frame as 'only on the Mac' when its copy is t
       "whose folder has gone from an import folder that is there, is counted apart as not found; riders and "
       "archive-verified rows count as neither; the ship's own figure is unchanged",
       lambda: _gds["all"]["onlyHere"] == 3 and _gds["all"]["notFound"] == 2 and _gds["all"]["safe"] is False
-      and _gds["all"]["text"] == "3 frames only on the Mac · 2 frames in the ledger not found here or on the archive"
+      and _gds["all"]["text"] == "3 frames only on the Mac · 2 frames not on the Mac and not yet verified on the archive"
       and _gds["old"] == 5, json.dumps(_gds)[:900])
 check("GD with nothing only here the line says this computer is safe and names the not-found frames apart "
       "(safe true, onlyHere 0, notFound 2); with none not found the line and its keys are exactly as before",
-      lambda: _gds["gone"] == {"safe": True, "onlyHere": 0, "machine": "Mac", "notFound": 2,
-                               "text": "Everything on the Mac is safe · 2 frames in the ledger not found here or on the archive"}
+      lambda: _gds["gone"] == {"safe": True, "onlyHere": 0, "machine": "Mac", "notFound": 2, "notFoundSent": _gds["gone"].get("notFoundSent"),
+                               "text": "Everything on the Mac is safe · 2 frames not on the Mac and not yet verified on the archive"}
+      and _gds["gone"]["notFoundSent"] in (0, 1, 2)
       and _gds["plain"] == {"safe": False, "onlyHere": 3, "machine": "Mac", "text": "3 frames only on the Mac"}
       and _gds["none"] == {"safe": True, "onlyHere": 0, "machine": "Mac", "text": "Everything is safe"},
       json.dumps(_gds)[:900])
@@ -12588,6 +12589,49 @@ check("FM the one gate for a finished picture (finals_resolve) passes only a pic
       and _fm5.returncode == 1 and "could not be read" in _fm5.stderr and _fm5_text == '{"datasets": {broken',
       json.dumps(_fm_res) + "".join(r.stderr[-150:] for r in _fm4) + _fm5.stderr[-200:])
 shutil.rmtree(FM.root, ignore_errors=True)
+
+print("\n── Chain RV: what the app says is true (1.16.0, after the review of 5 Dec 2026) ──")
+RVX = teh.Env("RVX", asiair=False, seestar=False)
+os.makedirs(RVX.state, exist_ok=True)
+def rvx_row(n, **kw):
+    fn = f"Light_M 27_10.0s_20260902-22{n:02d}00.fit"
+    return {"filename": fn, "target": "M 27", "displayName": "M 27 - Dumbbell Nebula", "night": "2026-09-02", "sourceType": "sub",
+            "exposureSeconds": 10.0, "size": 4, "sha256": hashlib.sha256(fn.encode()).hexdigest(), "device": "seestar",
+            "camera": "ZWO Seestar S30 Pro", "scope": "Seestar S30 Pro", "dest": os.path.join(RVX.sdest30, "gone", "M 27_sub Day 1"), **kw}
+os.makedirs(os.path.join(RVX.sdest30, "kept"), exist_ok=True)          # the import folder is there and not empty: a missing folder in it is 'gone'
+with open(os.path.join(RVX.sdest30, "kept", "x.txt"), "w") as f:
+    f.write("x")
+with open(os.path.join(RVX.state, "ledger.json"), "w") as f:
+    json.dump({"version": 1, "calibration": {}, "lastReportAt": "2026-11-16T092555", "lastScanAt": "2026-11-16T091000",
+               "history": [{"ts": "2026-11-16T092555", "type": "report"}],
+               "files": {
+        "a": rvx_row(1, origin="import", verifiedAtImport=True, clearedFromCamera=True, archiveLocation="S30P\\x\\a.fit"),
+        "b": rvx_row(2, origin="import", verifiedAtImport=True, clearedFromCamera=True),
+        "c": rvx_row(3, origin="import", verifiedAtImport=True, clearedFromCamera=True, archiveLocation="S30P\\x\\c.fit", archiveVerifiedAt="2026-09-04T03:30:00Z"),
+        "d": rvx_row(4, origin="import", verifiedAtImport=True),
+        "e": rvx_row(5, origin="baseline"), "f": rvx_row(6, origin="baseline")}}, f)
+_rv = probe(RVX.env, "st = m.State()\np = m.generate_dashboard(st)\n"
+                     "print(json.dumps({'parts': m.copies_here_parts(st), 'pair': m.copies_here(st), 'sum': m.status_summary(st),"
+                     " 'dash': open(p, encoding='utf-8').read(), 'words': [m._stamp_words('2026-11-16T092555'), m._stamp_words('2026-11-16T09:25:55+00:00'), m._stamp_words('soon')]}))\n")
+_rv_data = json.loads(re.search(r"const DATA\s*=\s*(\{.*?\});?\n", _rv["dash"], re.S).group(1)) if re.search(r"const DATA\s*=\s*(\{.*?\});?\n", _rv["dash"], re.S) else {}
+check("RV the frames no longer on this computer and not yet verified on the archive are told apart: sent to the "
+      "archive and waiting for its check, or never sent; the status line says what was looked at ('not on the Mac and "
+      "not yet verified on the archive', never 'not found … on the archive': the archive is not read for it)",
+      lambda: _rv["parts"] == [0, 2, 1] and _rv["pair"] == [0, 2] and _rv["sum"]["notFound"] == 2 and _rv["sum"]["notFoundSent"] == 1
+      and _rv["sum"]["text"] == "Everything on the Mac is safe · 2 frames not on the Mac and not yet verified on the archive",
+      json.dumps({k: _rv.get(k) for k in ("parts", "pair", "sum")}))
+check("RV the Ledger says times one way ('16 Nov 2026, 09:25', never the raw stamp '2026-11-16T092555' or a cut one), "
+      "has two honest percentages over the frames this importer copied (checked at import 100%, verified on the archive "
+      "25%; the two old baseline rows no longer pull them down), and its status column is 'Camera and backup status' "
+      "with a note that 'Cleared from camera' is not a backup verdict",
+      lambda: _rv["words"] == ["16 Nov 2026, 09:25", "16 Nov 2026, 09:25", "soon"]
+      and _rv_data["totals"]["verifiedPct"] == 100 and _rv_data["totals"]["archivePct"] == 25
+      and not re.search(r"\d{4}-\d\d-\d\dT\d{6}", json.dumps(_rv_data.get("events")))
+      and "Checked at import" in _rv["dash"] and "Verified on the archive" in _rv["dash"] and '"Verified",' not in _rv["dash"]
+      and "<th>Camera and backup status</th>" in _rv["dash"] and "it is not a backup verdict" in _rv["dash"]
+      and "whenWords(DATA.generatedAt)" in _rv["dash"] and "whenWords(DATA.lastReportAt)" in _rv["dash"],
+      json.dumps([_rv["words"], _rv_data.get("totals"), _rv_data.get("events")])[:600])
+shutil.rmtree(RVX.root, ignore_errors=True)
 
 summary()
 sys.exit(1 if FAIL else 0)

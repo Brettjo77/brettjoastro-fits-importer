@@ -1510,6 +1510,8 @@ def observatory_status(dataset, pend, status):
     # archive, said apart; the key is there only when there are any
     if known and isinstance(status.get("notFound"), int) and status["notFound"] > 0:
         out["notFound"] = status["notFound"]
+        if isinstance(status.get("notFoundSent"), int):
+            out["notFoundSent"] = status["notFoundSent"]
     if not known:
         if status is None:
             out["reason"] = "still working it out"
@@ -1938,6 +1940,11 @@ class Handler(BaseHTTPRequestHandler):
                 doc = {"error": f"The Starfront page could not be read: {e}"}
             if doc is None:
                 doc = {"error": "This importer has no Starfront page yet: update it."}
+            # 1.16.0: whether THIS computer can look at the telescope (a Mac cannot: the scan is the PC's)
+            _can_scan = _starfront_scan_fn() is not None and _starfront_scan_here()
+            doc["canScan"] = _can_scan
+            doc["scanWhy"] = "" if _can_scan else ("This importer has no Starfront scan yet." if _starfront_scan_fn() is None
+                                                   else "The telescope is read from the PC, not from this computer.")
             doc["canPull"] = _starfront_pull_why() is None
             doc["pullWhy"] = _starfront_pull_why() or ""
             doc["childRunning"] = _starfront_child_alive()
@@ -2366,7 +2373,7 @@ header{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:20p
 .minimeter>span{display:block;height:100%;background:var(--accent);border-radius:3px}
 #scanEyebrow{display:flex;justify-content:space-between;align-items:baseline}
 #scanEyebrow #scannedAt{font-weight:500;letter-spacing:.02em;text-transform:none;
-  color:var(--muted);font-size:11px}
+  color:var(--muted);font-size:12.5px}
 .spacer{flex:1}
 button{font:inherit;font-weight:500;border:1px solid var(--line2);background:var(--surface);
   color:var(--ink);border-radius:9px;padding:8px 15px;cursor:pointer;transition:all .15s}
@@ -2425,7 +2432,7 @@ details.ad-sec>summary{cursor:pointer;list-style:none}
 details.ad-sec>summary::-webkit-details-marker{display:none}
 details.ad-sec>summary::before{content:"▸ ";opacity:.6}
 details.ad-sec[open]>summary::before{content:"▾ "}
-.tnote{font-size:12px;color:var(--muted);margin-top:2px}
+.tnote{font-size:13px;color:var(--muted);margin-top:2px}
 #staleBar{position:sticky;top:0;z-index:50;padding:10px 14px;background:#fde68a;color:#422006;font-size:14px;display:flex;gap:12px;align-items:center}
 #staleBar button{font:inherit;padding:5px 10px;border-radius:8px;border:1px solid #92400e;background:#fff;color:#422006;cursor:pointer}
 .ad-search{width:100%;font:inherit;padding:8px 11px;border-radius:9px;border:1px solid var(--line2);
@@ -2436,8 +2443,8 @@ details.ad-sec[open]>summary::before{content:"▾ "}
   border:1px solid transparent;cursor:pointer}
 .ad-row:hover{background:var(--surface2);border-color:var(--line)}
 .ad-row.on{background:var(--surface2);border-color:var(--accent)}
-.ad-row .tmain .tname{font-size:14px}
-.ad-state{font-size:11px;font-weight:650;padding:2px 8px;border-radius:999px;color:#fff;white-space:nowrap}
+.ad-row .tmain .tname{font-size:15px}
+.ad-state{font-size:12.5px;font-weight:650;padding:2px 8px;border-radius:999px;color:#fff;white-space:nowrap}
 .ad-state.todo{background:#7a849b}.ad-state.captured{background:#5f4fbe}.ad-state.stacked{background:#8f80ea}
 .ad-state.processing{background:#beb3fa;color:#1d1640}.ad-state.complete{background:#0ca30c}
 .ad-state.none{background:transparent;color:var(--muted);border:1px solid var(--line2)}
@@ -2456,22 +2463,22 @@ details.ad-sec[open]>summary::before{content:"▾ "}
 .ad-file .mt{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .ad-file button{padding:4px 11px;font-size:12px;border-radius:8px}
 .ad-row>button{flex:none;padding:4px 11px;font-size:12px;border-radius:8px}
-.ad-nowhere{flex:none;font-size:11.5px;color:var(--muted)}
+.ad-nowhere{flex:none;font-size:12.5px;color:var(--muted)}
 /* 1.11.6: where a dataset's frames are, as badges; the "only on this computer" switch; the hand-set mark */
-.tmeta .chip.where{padding:1px 8px;border-radius:999px;font-size:11.5px;font-weight:600;border:1px solid color-mix(in srgb,var(--muted) 45%,transparent);color:var(--ink2);background:transparent}
+.tmeta .chip.where{padding:1px 8px;border-radius:999px;font-size:12.5px;font-weight:600;border:1px solid color-mix(in srgb,var(--muted) 45%,transparent);color:var(--ink2);background:transparent}
 .tmeta .chip.where.here{background:#0a7a0a;border-color:#0a7a0a;color:#fff}
 .tmeta .chip.where.arch{background:color-mix(in srgb,var(--accent) 14%,var(--surface));border-color:color-mix(in srgb,var(--accent) 45%,transparent);color:var(--ink)}
 .tmeta .chip.where.none{border-style:dashed}
 .ad-hereonly{display:inline-flex;gap:6px;align-items:center;font-size:12.5px;cursor:pointer}
 .ad-mark{margin-top:6px;padding:3px 10px;font-size:12px;border-radius:8px;white-space:nowrap}
-.ad-marked{font-size:12px;color:var(--ink2);margin-top:5px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.ad-marked{font-size:13px;color:var(--ink2);margin-top:5px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .ad-marked button{background:none;border:0;padding:0;color:var(--accent);text-decoration:underline;text-underline-offset:2px;font-size:12px;cursor:pointer}
 /* 1.15.0: the finished picture on a row, the printed tick, the chooser */
 .ad-thumb{flex:none;width:64px;height:64px;padding:0;border-radius:8px;overflow:hidden;border:1px solid var(--line);background:var(--card2,#f2f0ea);cursor:pointer;position:relative}
 .ad-thumb img{width:100%;height:100%;object-fit:cover;display:block}
-.ad-thumb span{display:none;position:absolute;inset:0;align-items:center;justify-content:center;font-size:11px;color:var(--ink2);text-transform:uppercase}
+.ad-thumb span{display:none;position:absolute;inset:0;align-items:center;justify-content:center;font-size:12.5px;color:var(--ink2);text-transform:uppercase}
 .ad-thumb.noimg img{display:none}.ad-thumb.noimg span{display:flex}
-.ad-fin{font-size:12px;color:var(--ink2);margin-top:5px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.ad-fin{font-size:13px;color:var(--ink2);margin-top:5px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .ad-fin button{background:none;border:0;padding:0;color:var(--accent);text-decoration:underline;text-underline-offset:2px;font-size:12px;cursor:pointer}
 .ad-fin .printed{background:#e5f4e4;color:#1d5a23;border-radius:999px;padding:1px 9px;font-weight:600}
 #finPick{position:fixed;inset:0;background:rgba(10,12,24,.55);z-index:50;display:flex;align-items:center;justify-content:center;padding:20px}
@@ -2486,7 +2493,7 @@ details.ad-sec[open]>summary::before{content:"▾ "}
 #deskMsg.bad{color:color-mix(in srgb, var(--serious) 80%, var(--ink))}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:16px;
   padding:18px 20px;box-shadow:var(--shadow)}
-.eyebrow{font-size:11px;font-weight:650;letter-spacing:.09em;text-transform:uppercase;
+.eyebrow{font-size:12.5px;font-weight:650;letter-spacing:.09em;text-transform:uppercase;
   color:var(--muted);margin-bottom:10px}
 /* ── targets ── */
 .trow{display:flex;align-items:center;gap:13px;padding:11px 12px;border-radius:12px;
@@ -2503,16 +2510,16 @@ details.ad-sec[open]>summary::before{content:"▾ "}
 .cb:checked::after{content:"";position:absolute;left:6.5px;top:2.5px;width:5px;height:10px;
   border:solid #fff;border-width:0 2px 2px 0;transform:rotate(42deg)}
 .tmain{flex:1;min-width:0}
-.tname{font-weight:600;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tmeta{display:flex;gap:4px 8px;align-items:center;flex-wrap:wrap;margin-top:3px;font-size:12px;color:var(--muted)}
+.tname{font-weight:600;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tmeta{display:flex;gap:4px 8px;align-items:center;flex-wrap:wrap;margin-top:3px;font-size:13px;color:var(--muted)}
 .tmeta .chip{white-space:nowrap;flex:none}
-.chip{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;
+.chip{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;font-weight:600;
   padding:2px 9px;border-radius:999px;color:#fff}
 .chip.c1{background:var(--chip1)}.chip.c2{background:var(--chip2)}.chip.c3{background:var(--chip3)}
 .chip.plain{background:transparent;color:var(--muted);border:1px solid var(--line2);font-weight:500}
 .tstats{text-align:right;font-variant-numeric:tabular-nums;flex:none}
 .tstats .big{font-size:16px;font-weight:650}
-.tstats .small{font-size:11.5px;color:var(--muted);margin-top:1px}
+.tstats .small{font-size:12.5px;color:var(--muted);margin-top:1px}
 /* ── all-clear state ── */
 .clear{display:flex;flex-direction:column;align-items:center;text-align:center;padding:34px 10px 30px}
 .clear .ring{width:64px;height:64px;border-radius:50%;display:flex;align-items:center;justify-content:center;
@@ -2540,7 +2547,7 @@ details.ad-sec[open]>summary::before{content:"▾ "}
 #log .lr{border-top:1px solid color-mix(in srgb, var(--logink) 22%, transparent);margin:9px 2px}
 #log .lsp{height:7px}
 .result{font-size:12.5px;color:var(--ink2);margin-top:10px;min-height:18px}
-.result.sfwarn{color:var(--serious)} .sfnote{font-size:11.5px;color:var(--muted)}
+.result.sfwarn{color:var(--serious)} .sfnote{font-size:12.5px;color:var(--muted)}
 /* 1.11.0: the Starfront page (1.11.1: after three reviews: it scrolls, verdicts are colour blocks, rows stack when narrow) */
 .linkish{background:none;border:0;color:var(--accent);padding:0 4px;cursor:pointer;font:inherit;font-size:12.5px}
 @media(min-width:1001px){ #tab-starfront{flex:1;min-height:0;overflow-y:auto;padding:0 4px 12px} }
@@ -2634,7 +2641,7 @@ button.sflink{background:none;border:0;padding:2px 0;color:var(--accent);text-de
 .sftlbar i.closed{background:#6b7686}
 .sftlbar i.unknown{background:repeating-linear-gradient(135deg,color-mix(in srgb,var(--muted) 30%,transparent) 0 4px,transparent 4px 8px)}
 .sftlnight i{background:#17203c}
-.sftlticks{position:relative;height:16px;margin-top:3px;font-size:11px;color:var(--ink2);font-variant-numeric:tabular-nums}
+.sftlticks{position:relative;height:16px;margin-top:3px;font-size:12.5px;color:var(--ink2);font-variant-numeric:tabular-nums}
 .sftlticks span{position:absolute;transform:translateX(-50%);white-space:nowrap}
 .sftlticks span.now{transform:translateX(-100%);font-weight:650;color:var(--ink)}
 .sftlkey{display:flex;gap:6px 16px;flex-wrap:wrap;font-size:12px;color:var(--ink2);margin-top:6px;align-items:center}
@@ -2651,11 +2658,11 @@ button.sflink{background:none;border:0;padding:2px 0;color:var(--accent);text-de
 .sftile.wait{background:color-mix(in srgb,var(--warning) 16%,var(--surface));border-left-color:var(--warning)}
 .sftile.lost{background:color-mix(in srgb,#b3261e 14%,var(--surface));border-left-color:#b3261e}
 .sftable{width:100%;border-collapse:collapse;font-size:13.5px}
-.sftable th{text-align:left;font-size:11px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding:6px 8px;border-bottom:1px solid var(--line)}
+.sftable th{text-align:left;font-size:12.5px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding:6px 8px;border-bottom:1px solid var(--line)}
 .sftable td{padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
 .sftable td.n{font-variant-numeric:tabular-nums;white-space:nowrap}
 .sftable td:first-child{overflow-wrap:anywhere;min-width:160px}
-.sftable .sub{font-size:11.5px;color:var(--muted);white-space:normal}
+.sftable .sub{font-size:12.5px;color:var(--muted);white-space:normal}
 .sftable tr.v-safe td{background:color-mix(in srgb,var(--good) 7%,transparent)}
 .sfverdict{display:block;max-width:38ch;padding:7px 10px;border-radius:8px;border:0;border-left:4px solid var(--muted);font-size:13px;font-weight:650;line-height:1.35;color:var(--ink);background:color-mix(in srgb,var(--muted) 12%,var(--surface))}
 .sfverdict.safe{background:#0a7a0a;border-left-color:#0a7a0a;color:#fff}
@@ -2707,7 +2714,7 @@ button.sflink{background:none;border:0;padding:2px 0;color:var(--accent);text-de
 .q .qfolders{font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
 button.dangerbtn{background:#b3261e;border-color:#b3261e;color:#fff;font-weight:600}   /* 6.5:1 in both themes (S9) */
 button.dangerbtn:hover:not(:disabled){color:#fff;filter:brightness(1.08)}
-button.disc{font-size:11.5px;font-weight:500;color:var(--muted);background:none;border:none;
+button.disc{font-size:12.5px;font-weight:500;color:var(--muted);background:none;border:none;
   padding:0 2px;margin-left:auto;border-radius:4px;text-decoration:underline;
   text-underline-offset:2px;box-shadow:none}
 button.disc:hover:not(:disabled){color:var(--serious);border:none}
@@ -2719,7 +2726,7 @@ button.disc:hover:not(:disabled){color:var(--serious);border:none}
 iframe{width:100%;height:calc(100vh - 180px);border:1px solid var(--line);border-radius:16px;background:var(--surface)}
 #reportPre{font:12px/1.55 ui-monospace,"SF Mono",Menlo,monospace;white-space:pre-wrap;background:var(--surface);
   border:1px solid var(--line);border-radius:16px;padding:18px 20px;overflow-x:auto;box-shadow:var(--shadow)}
-.foot{color:var(--muted);font-size:11.5px;margin-top:20px;text-align:center}
+.foot{color:var(--muted);font-size:12.5px;margin-top:20px;text-align:center}
 
 .calcard{margin-top:12px;font-size:13px;color:var(--muted);line-height:1.55}
 .calcard b{color:var(--ink)}
@@ -2742,7 +2749,7 @@ iframe{width:100%;height:calc(100vh - 180px);border:1px solid var(--line);border
 .scannote{border:1px solid color-mix(in srgb, var(--warning) 55%, transparent);
   background:color-mix(in srgb, var(--warning) 7%, var(--surface));
   border-radius:9px;padding:7px 10px;margin:0 0 8px;font-size:12.5px;line-height:1.45}
-.qnote{font-size:11px;font-weight:600;color:var(--warning);margin-left:4px;
+.qnote{font-size:12.5px;font-weight:600;color:var(--warning);margin-left:4px;
   background:color-mix(in srgb, var(--warning) 12%, transparent);
   padding:1px 8px;border-radius:999px}
 .libtag{font-size:10.5px;font-weight:700;letter-spacing:.03em;color:var(--accent);
@@ -2776,7 +2783,7 @@ details.inv summary::before{content:"▸";transition:transform .15s;display:inli
   color:var(--muted)}
 details.inv[open] summary{border-bottom-left-radius:0;border-bottom-right-radius:0}
 details.inv[open] summary::before{transform:rotate(90deg)}
-details.inv summary .cnt{margin-left:auto;font-size:11.5px;font-weight:700;
+details.inv summary .cnt{margin-left:auto;font-size:12.5px;font-weight:700;
   color:var(--accent);background:color-mix(in srgb, var(--accent) 13%, transparent);
   padding:3px 10px;border-radius:999px;font-variant-numeric:tabular-nums}
 .invlist{border:1px solid var(--line2);border-top:none;border-radius:0 0 12px 12px;
@@ -2793,7 +2800,7 @@ details.inv summary .cnt{margin-left:auto;font-size:11.5px;font-weight:700;
   flex:0 0 auto;color:var(--accent);background:color-mix(in srgb, var(--accent) 14%, transparent)}
 .bak.skip{color:var(--muted);background:color-mix(in srgb, var(--muted) 16%, transparent)}
 .bak.no{color:var(--serious);background:color-mix(in srgb, var(--serious) 14%, transparent)}
-button.linkbtn{font-size:11.5px;font-weight:600;color:var(--accent);background:none;border:none;
+button.linkbtn{font-size:12.5px;font-weight:600;color:var(--accent);background:none;border:none;
   padding:2px 4px;cursor:pointer;text-decoration:underline;text-underline-offset:2px;flex:0 0 auto}
 button.linkbtn:disabled{opacity:.5;cursor:default}
 .skipbox{margin-top:16px;border:1px solid color-mix(in srgb, var(--serious) 45%, transparent);
@@ -2830,8 +2837,8 @@ button.linkbtn:disabled{opacity:.5;cursor:default}
   <button id="btnEject">Eject</button>
 </header>
 <div class="tabs">
-  <button class="on" data-tab="panel" title="Import from a camera; the activity log">Panel</button>
-  <button data-tab="archive" title="What is ready to process, in progress, still capturing or done, with Open in Explorer; and every folder on the archive">To process</button>
+  <button class="on" data-tab="panel" title="Import from a camera; the activity log">Import</button>
+  <button data-tab="archive" title="What is ready to process, in progress, still capturing or done, with a button that opens each folder; and every folder on the archive">To process</button>
   <button data-tab="observatory" title="The whole archive at a glance: targets, coverage, pipeline, nights, sky, scopes">Observatory</button>
   <button data-tab="starfront" id="tabBtnStarfront" hidden title="The Starfront Seestar in Texas: what is on it, what is home and on the archive, what is safe to delete, and the pull running now">Starfront</button>
   <button data-tab="dash" title="This computer's ledger: SAFE verdicts, discards, events and recent activity">Ledger</button>
@@ -2878,7 +2885,10 @@ button.linkbtn:disabled{opacity:.5;cursor:default}
 </div>
 
 <div id="tab-report" style="display:none">
-  <pre id="reportPre">No report yet — click “Refresh report”.</pre>
+  <div id="reportEmpty" class="card"><p style="margin:0 0 6px"><b>No report yet.</b></p>
+    <p class="ad-note" style="margin:0 0 10px">The report checks, camera attached, whether every frame on the camera has a verified copy, target by target. The Ledger's "safe to clear" verdicts come from the last one.</p>
+    <button type="button" id="btnReport2" class="primary">Generate report</button></div>
+  <pre id="reportPre" hidden></pre>
 </div>
 <div id="tab-dash" style="display:none">
   <iframe id="dashFrame" title="ledger"></iframe>
@@ -2955,6 +2965,15 @@ const BOOT="__ASTRO_BOOT__";
 const STATUS_TIP="__STATUS_TIP__";
 // 1.10.2: what "N frames in the ledger not found here or on the archive" means
 const NOTFOUND_TIP="Frames the importer once copied, verified and cleared from a camera that are no longer on this computer and have no checked copy on the archive: moved or deleted by hand at some point. Nothing on this computer is at risk from them.";
+// 1.16.0: the two kinds, and what to run for each (the status line's tooltip and the Observatory's Data checks)
+function notFoundTip(sum){
+  const n=+sum.notFound||0, sent=+sum.notFoundSent||0, never=Math.max(0,n-sent);
+  if(sum.notFoundSent==null) return NOTFOUND_TIP;
+  const bits=[];
+  if(sent) bits.push(`${sent.toLocaleString()} were sent to the archive and wait for its night check to read them (if the archive's records folder was lost, run --rebuild-verify, then the night check)`);
+  if(never) bits.push(`${never.toLocaleString()} were never sent from this computer: --adopt-archive (a dry run, it changes nothing) looks for them on the archive`);
+  return NOTFOUND_TIP+" Of these: "+bits.join("; ")+".";
+}
 // The importer was restarted or updated since this page opened (its token is
 // gone): say so once, at the top, instead of every button failing silently.
 function showStale(){
@@ -3313,7 +3332,7 @@ function renderLiveBar(lines){
 
 async function loadReport(){
   const r=await api("/api/report-text");
-  if(r.text) $("#reportPre").textContent=r.text;
+  if(r.text){ $("#reportPre").textContent=r.text; $("#reportPre").hidden=false; const e=$("#reportEmpty"); if(e) e.hidden=true; }
 }
 
 // ── Archive tab (Astro Desk, 1.6.0): read-only view of the archive, ready
@@ -3349,7 +3368,8 @@ function projWhere(k){
 }
 // one format for durations (Observatory_UX_Plan §9.1, 25 Oct): minutes under an hour, one decimal from an hour
 const fmtHours=s=>!s?"":s<3600?Math.max(1,Math.round(s/60))+" min":(s/3600).toFixed(1)+" h";
-const fmtWhen=iso=>{ const t=new Date(String(iso||"")); if(isNaN(t)) return ""; const d=t.getDate(), m=MONTHS[t.getMonth()], y=t.getFullYear(); return `${d} ${m} ${y} at ${String(t.getHours()).padStart(2,"0")}:${String(t.getMinutes()).padStart(2,"0")}`; };
+// "16 Nov 2026, 09:25" from an ISO time or the engine's compact stamp (2026-11-16T092555), "" when it is neither
+const fmtWhen=iso=>{ let s=String(iso||""); const c=/^(\d{4}-\d\d-\d\d)T(\d\d)(\d\d)(\d\d)?$/.exec(s); if(c) s=`${c[1]}T${c[2]}:${c[3]}:${c[4]||"00"}`; const t=new Date(s); if(isNaN(t)) return ""; const d=t.getDate(), m=MONTHS[t.getMonth()], y=t.getFullYear(); return `${d} ${m} ${y}, ${String(t.getHours()).padStart(2,"0")}:${String(t.getMinutes()).padStart(2,"0")}`; };
 const PROJ_STATUS={ready_to_process:"To process",in_progress:"In progress",capturing:"Still capturing",done:"Done"};
 // a finished picture's preview: the picture, or its kind in letters when no preview can be made
 function finThumbHtml(f, attrs){
@@ -3365,7 +3385,7 @@ function projectsHtml(pj, opts){
       ?"The To-process list on this computer couldn't be read. Rebuild it: it only reads your records and writes this one list."
       :"The To-process list hasn't been worked out on this computer yet. Build it: it only reads your records and writes this one list. Until then, use the folder list below."}${cmd}</p>`;
   }
-  const label=`Open in ${esc(pj.opener||"Explorer")}`;
+  const label=`Open in ${esc(pj.opener||"Finder")}`;
   const doc=pj.projects, rows=[];
   for(const p of (Array.isArray(doc.projects)?doc.projects:[])) for(const d of (Array.isArray(p.datasets)?p.datasets:[]))
     if(d&&typeof d==="object") rows.push({name:p.name||p.target_id||"Unnamed target", d});
@@ -3382,6 +3402,7 @@ function projectsHtml(pj, opts){
   const nHere=inScope.filter(r=>isHere(r.d)).length;
   const vis=opts.hereOnly?inScope.filter(r=>isHere(r.d)):inScope;
   const canMark=!!(pj.canMark&&opts.mark!==false);
+  const archDown=opts.archiveUp===false;        // 1.16.0: the archive can't be looked at from here now
   const calText=d=>{ const c=d.calibration; if(!c||c.applies===false) return "";
     if(!c.darks&&!c.flats&&!c.biases) return "no darks, flats or bias linked";
     const bits=[c.darks?`${c.darks} dark${c.darks===1?"":"s"}`:"", c.flats?`${c.flats} flat${c.flats===1?"":"s"}`:"", c.biases?`${c.biases} bias`:""].filter(Boolean);
@@ -3406,12 +3427,12 @@ function projectsHtml(pj, opts){
     return `nothing new since ${last}${d.capture_state==="complete"?" · marked complete by you":(readySince(d)?" · ready since "+fmtNight(readySince(d)):"")}`; };
   const rowHtml=r=>{
         const d=r.d, locs=Array.isArray(d.locations)?d.locations:[];
-        const chips=locs.length?locs.slice().sort((a,b)=>(b===SIDES.hereSide)-(a===SIDES.hereSide)).map(l=>`<span class="chip where ${l===SIDES.hereSide?"here":(l==="chillblast_archive"?"arch":"")}">${esc(PROJ_WHERE[l]||l)}</span>`).join("")
+        const chips=locs.length?locs.slice().sort((a,b)=>(b===SIDES.hereSide)-(a===SIDES.hereSide)).map(l=>`<span class="chip where ${l===SIDES.hereSide?"here":(l==="chillblast_archive"?"arch":"")}"${l==="chillblast_archive"&&archDown?` title="The records say it is on the archive. The archive isn't reachable from this ${esc(SIDES.here||"computer")} now, so that can't be looked at."`:""}>${esc(PROJ_WHERE[l]||l)}${l==="chillblast_archive"&&archDown?" (per the record)":""}</span>`).join("")
           :`<span class="chip where none">not found on either computer or the archive</span>`;
         // the hand-set mark: ready now, whatever the quiet period says; and the way back
         let mark="";
         if(canMark&&d.key&&!isSample(d)){
-          if(d.status==="capturing"&&d.capture_state!=="open") mark=`<button type="button" class="ad-mark" data-ckey="${esc(d.key)}" data-cstate="complete" title="Moves this to To process now. Without it, a project moves there by itself after ${quiet} nights with no new frames. Nothing is copied, moved or deleted; you can undo it.">Ready to process now</button>`;
+          if(d.status==="capturing"&&d.capture_state!=="open") mark=`<button type="button" class="ad-mark" data-ckey="${esc(d.key)}" data-cstate="complete" title="Moves this to To process now. Without it, a project moves there by itself after ${quiet} nights with no new frames. Nothing is copied, moved or deleted; you can undo it.">Mark ready to process</button>`;
           else if(d.capture_state==="complete") mark=`<div class="ad-marked">Marked ready by you.<button type="button" data-ckey="${esc(d.key)}" data-cstate="auto" title="Hands this back to the rule: ready after ${quiet} nights with no new frames.">Undo</button></div>`;
           else if(d.capture_state==="open") mark=`<div class="ad-marked">Kept open by you.<button type="button" data-ckey="${esc(d.key)}" data-cstate="auto" title="Hands this back to the rule: ready after ${quiet} nights with no new frames.">Undo</button></div>`;
         }
@@ -3434,9 +3455,10 @@ function projectsHtml(pj, opts){
         }
         const nights=d.nights?d.nights+" night"+(d.nights===1?"":"s"):"";
         const frames=d.frames?` · ${d.frames} frames`:"";
-        const btn=d.archive_rel?`<button type="button" data-xopen="${esc(d.archive_rel)}">${label}</button>`
+        const btn=d.archive_rel?(archDown?`<button type="button" disabled title="The archive isn't reachable from this ${esc(SIDES.here||"computer")} now. Mount it, then press Refresh now.">Archive unavailable</button>`
+            :`<button type="button" data-xopen="${esc(d.archive_rel)}">${label}</button>`)
           :`<span class="ad-nowhere">${locs.length&&!locs.includes("chillblast_archive")?"not shipped to the archive yet":"no folder on the archive"}</span>`;
-        const sel=d.archive_rel?` data-xsel="${esc(d.archive_rel)}" tabindex="0" role="button"`:"";
+        const sel=d.archive_rel&&!archDown?` data-xsel="${esc(d.archive_rel)}" tabindex="0" role="button"`:"";
         return `<div class="ad-row${deskSel&&deskSel===d.archive_rel?" on":""}"${sel}>${thumb}
           <div class="tmain"><div class="tname">${esc(r.name)}</div><div class="tmeta"><span>${esc(scopeOf(d))}</span>${chips}</div><div class="tnote">${esc(reason(d))}${calText(d)?` · <span class="${(d.calibration.missing||[]).length||(!d.calibration.darks&&!d.calibration.flats)?"ad-calmiss":""}">${esc(calText(d))}</span>`:""}</div>${mark}${fin}</div>
           <div class="tstats"><div class="big">${esc(fmtHours(d.integration_seconds))}</div><div class="small">${esc(nights+frames)}</div></div>${btn}</div>`;
@@ -3452,7 +3474,7 @@ function projectsHtml(pj, opts){
   const when=(doc.generated_at||"").slice(0,10), whenFull=fmtWhen(doc.generated_at);
   const snaps=(doc.sources&&Array.isArray(doc.sources.snapshots))?doc.sources.snapshots.filter(m=>m&&m.rows):[];
   const snapNote=snaps.map(m=>`${esc(m.machine||"the other computer")}'s record as of ${esc(fmtNight(String(m.at||"").slice(0,10))||"an unknown time")}${typeof m.age_hours==="number"&&m.age_hours>=36?` (${Math.floor(m.age_hours/24)} day${Math.floor(m.age_hours/24)===1?"":"s"} old)`:""}`).join("; ");
-  const warns=(doc.warnings||[]).map(w=>/doesn't know|could not be read|day\(s\) old|newer importer/.test(w)?`<p class="ad-warn">⚠ ${esc(w)}</p>`:`<p class="ad-note">⚠ ${esc(w)}</p>`).join("");
+  const warns=(doc.warnings||[]).map(w=>/doesn't know|unrecognised target|could not be read|day\(s\) old|newer importer/.test(w)?`<p class="ad-warn">⚠ ${esc(w)}</p>`:`<p class="ad-note">⚠ ${esc(w)}</p>`).join("");
   const scopeSel=`<select id="deskScope" aria-label="Scope"><option value="">All scopes (${rows.length})</option>${Object.keys(scopes).sort().map(k=>`<option value="${esc(k)}"${k===pick?" selected":""}>${esc(k)} (${scopes[k]})</option>`).join("")}</select>`;
   const head=`<div class="ad-head">${scopeSel}<button type="button" id="deskRefresh">Refresh now</button>`
     +`<label class="ad-hereonly" title="Shows only the projects whose frames are in this computer's own import folders now (looked for on its disk when the list was worked out)."><input type="checkbox" id="deskHere"${opts.hereOnly?" checked":""}> Only what's on this ${esc(SIDES.here)} (${nHere})</label></div>`;
@@ -3472,7 +3494,7 @@ let PJ=null, deskScopeSel="", deskHereOnly=false;
 try{ deskHereOnly=localStorage.getItem("deskHereOnly")==="1"; }catch(e){}
 function renderProjects(){
   const box=$("#deskProjects");
-  try{ box.innerHTML=projectsHtml(PJ,{scope:deskScopeSel,hereOnly:deskHereOnly}); }
+  try{ box.innerHTML=projectsHtml(PJ,{scope:deskScopeSel,hereOnly:deskHereOnly,archiveUp:desk&&typeof desk.reachable==="boolean"?desk.reachable:undefined}); }
   catch(e){ box.innerHTML=`<p class="ad-note">The To-process list couldn't be shown (${esc(String(e))}). Press Refresh now, or run the importer with --projects.</p>`; return; }
   // feedback lands right under the row that was pressed, never at the top of the list
   const rowSay=(b,t,bad)=>{ const row=b.closest(".ad-row"); if(!row) return;
@@ -3484,7 +3506,7 @@ function renderProjects(){
     let res; try{ res=await api("/api/archive/open",{rel:b.dataset.xopen}); }
     catch(e){ res={error:"The FITS Importer isn't answering. Use Restart FITS Importer on the Desktop."}; }
     b.disabled=false; b.textContent=lbl;
-    rowSay(b, res.ok?`Opened in ${PJ&&PJ.opener||"Explorer"}. If you can't see it, it is behind this window: look for it on the taskbar (the Dock on a Mac).`
+    rowSay(b, res.ok?`Opened in ${PJ&&PJ.opener||"Finder"}. If you can't see it, it is behind this window: look for it on the taskbar (the Dock on a Mac).`
       :res.error==="not in the archive"?"That folder isn't on the archive right now. Is the archive drive (or share) connected, or was the folder renamed?"
       :(res.error||"Couldn't open that folder."), !res.ok);
   }));
@@ -3613,6 +3635,7 @@ async function loadDesk(){
     desk=await api("/api/archive/index");
   }catch(e){ desk={error:String(e)}; }
   if(desk.error){ $("#deskNote").textContent=desk.error; return; }
+  if(PJ) renderProjects();              // the rows now know whether the archive can be reached
   const note=[];
   note.push(desk.reachable?`Archive: ${desk.archive}.`:`The archive isn't reachable at ${desk.archive}.`);
   note.push(desk.datasetFound?`Folder states come from the live list above where the folder is known to it, otherwise from the August 2026 drive scan of ${desk.generatedAt||"?"} (older than the list above).`
@@ -3648,13 +3671,16 @@ function renderDeskList(){
   rows.sort((a,b)=>(b.hours||0)-(a.hours||0)||a.target.localeCompare(b.target));
   $("#deskListTitle").textContent=all?"Every folder on the archive":"Folders still to process";
   const hours=rows.reduce((n,it)=>n+(it.hours||0),0);
-  $("#deskCount").textContent=`${rows.length} · ${hours.toFixed(1)} h`;
+  // 1.16.0: with the archive out of reach its folders are NOT KNOWN: never "0" and never "nothing waiting"
+  const cut=desk.reachable===false;
+  $("#deskCount").textContent=cut&&!rows.length?"—":`${rows.length} · ${hours.toFixed(1)} h${cut?" (from the August scan; the archive isn't reachable now)":""}`;
   $("#deskList").innerHTML=rows.length?rows.map(it=>`<div class="ad-row${deskSel===it.rel?" on":""}" data-rel="${esc(it.rel)}" tabindex="0" role="button">
       <div class="tmain"><div class="tname">${esc(it.target)}</div>
         <div class="tmeta"><span class="chip plain">${esc(it.root)}</span>${liveState(it.rel)||deskState(it.state)}${it.exists===false?'<span class="chip plain">folder missing</span>':""}</div></div>
       <div class="tstats"><div class="big">${it.hours?it.hours.toFixed(1)+" h":""}</div><div class="small">${it.nights?it.nights+" night"+(it.nights===1?"":"s"):""}</div></div>
     </div>`).join("")
-    :`<p class="ad-note">${all?"No target folders found.":"Nothing waiting to process. Tick “Show every folder” to see the rest."}</p>`;
+    :(cut?`<p class="ad-warn">Not known: the archive isn't reachable from this ${esc(SIDES.here||"computer")}, so its folders can't be listed. The list above is from the records and is still right.</p>`
+      :`<p class="ad-note">${all?"No target folders found.":"Nothing waiting to process. Tick “Show every folder” to see the rest."}</p>`);
   document.querySelectorAll("#deskList .ad-row").forEach(r=>{
     r.addEventListener("click",()=>deskOpen(r.dataset.rel));
     r.addEventListener("keydown",e=>{ if(e.key==="Enter"||e.key===" "){ e.preventDefault(); deskOpen(r.dataset.rel); } });
@@ -3745,7 +3771,7 @@ async function tick(){
     const sum=s.statusSummary, sl=$("#safeLine");
     sl.hidden=!sum;
     if(sum){ sl.textContent=sum.text; sl.className="safe"+(sum.safe?"":" warn");
-             sl.title=sum.onlyHere?STATUS_TIP:(sum.notFound?NOTFOUND_TIP:""); }
+             sl.title=sum.onlyHere?STATUS_TIP:(sum.notFound?notFoundTip(sum):""); }
     if(s.scan && (s.scannedAt!==lastScanStamp)){
       lastScanStamp=s.scannedAt;      // kept even if the drawing fails: no retry every second
       curScan=s.scan;
@@ -3843,6 +3869,7 @@ async function tick(){
 
 $("#btnScan").onclick=()=>{lastScanStamp="";startOp("/api/scan",{})};
 $("#btnReport").onclick=()=>startOp("/api/report",{});
+$("#btnReport2").onclick=()=>$("#btnReport").click();
 $("#btnEject").onclick=()=>startOp("/api/eject",{});
 $("#btnSfScan").onclick=()=>startOp("/api/starfront/scan",{});
 // Starfront (phase 1): the line reads the last scan's summary and the two flags (starfront-pause,
@@ -3936,7 +3963,7 @@ function sfSkyParts(sky, nowMs, checking){
   const state=(roof.state==="open"||roof.state==="closed")?roof.state:"unknown";
   const site=sfpClock(nowMs, sky.tz), here=sfpClock(nowMs);
   const since=roof.since?Date.parse(roof.since):NaN, at=roof.at?Date.parse(roof.at):NaN;
-  const forText=(state!=="unknown"&&!isNaN(since))?`for ${sfpSpan((nowMs-since)/1000)} · since ${sfpClock(since, sky.tz).hm} there (${sfpClock(since).hm} here)`:(state==="unknown"?(roof.why?String(roof.why):"The roof file has not been read yet."):"");
+  const forText=(state!=="unknown"&&!isNaN(since))?`for ${sfpSpan((nowMs-since)/1000)} · since ${sfpClock(since, sky.tz).hm} there (${sfpClock(since).hm} here)`:(state==="unknown"?(roof.why?String(roof.why):"No roof readings yet."):"");
   const age=isNaN(at)?null:(nowMs-at)/1000;
   const chk=checking?"checking now…":(age==null?"not checked yet":"checked "+sfpAgo(age));
   const diff=Math.round((here.off-site.off)/60*10)/10;
@@ -4017,19 +4044,20 @@ function sfPageHtml(doc, opts){
     (ch.thinner||[]).forEach(t=>{ bits.push(`${sfpN(t.goneFits)} sub${sfpS(t.goneFits)} gone from ${sfpEsc(t.project)}`); if(t.home===false&&t.lost) lostBits.push(`${sfpN(t.lost)} frame${sfpS(t.lost)} of ${sfpEsc(t.project)}`); });
     (ch.new||[]).forEach(n=>bits.push(`new: ${sfpEsc(n.project)}`));
   }
-  const scanPrimary=!scan||!scan.fresh;
+  const noScan=doc.canScan===false;             // 1.16.0: this computer cannot look at the telescope (the Mac)
+  const scanPrimary=(!scan||!scan.fresh)&&!noScan;
   const waits=doc.waitForRoof!==false;          // (an engine before 1.11.5 always waited)
   let h=sfSkyHtml(doc, opts.now||Date.now(), opts.roofChecking)
     +`<div class="card"><div class="sfhead"><h2>${sfpEsc((doc.camera||"The Seestar").replace("ZWO ","").replace(" (Starfront)",""))} in Texas · building ${sfpEsc(doc.building||"?")}</h2>`
-    +`<span><button type="button" data-sf="scan"${scanPrimary?' class="primary"':""}${running||opts.scanning?" disabled":""} title="Look at what is on the Seestar now, over the tunnel. Read only: nothing on the telescope is changed.">${opts.scanning?"Scanning…":"Scan now"}</button></span></div>`;
+    +`<span><button type="button" data-sf="scan"${scanPrimary?' class="primary"':""}${running||opts.scanning||noScan?" disabled":""} title="${noScan?sfpEsc(doc.scanWhy||"Not available on this computer."):"Look at what is on the Seestar now, over the tunnel. Read only: nothing on the telescope is changed."}">${opts.scanning?"Scanning…":"Scan now"}</button></span></div>`;
   if(doc.deviceMismatchAt) h+=`<div class="sfbanner bad" role="alert">A different device answered at the telescope's address (${sfpWhen(doc.deviceMismatchAt)}). Nothing is called safe to delete until a scan finds your telescope again.</div>`;
   if(ov&&waits) h+=`<div class="sfbanner" role="status">Pulls are not waiting for the roof, until ${sfpWhen(ov.until)}. <button type="button" data-sf="roof-on">Turn the roof wait back on</button></div>`;
-  h+=`<div class="sfrow"><span><span class="sfdot ${tun.lastOk?"ok":""}"></span>Tunnel ${tun.lastOk?"last up "+sfpWhen(tun.lastOk):"not seen up yet"}</span>`
+  h+=`<div class="sfrow"><span><span class="sfdot ${tun.lastOk?"ok":""}"></span>${tun.lastOk?"Connection to Starfront last up "+sfpWhen(tun.lastOk):(noScan?"Starfront is read from the PC, not from this computer":"Connection to Starfront not confirmed yet")}</span>`
     +(doc.sky?"":`<span><span class="sfdot ${roofCls}"></span>${roofWords}</span>`)
     +(ov||!waits?"":`<span class="sfroofsw"><span class="sfmuted">Pulls wait for a closed roof.</span> <button type="button" data-sf="roof-off" title="For today only: pulls go ahead whatever the roof file says, until midnight on this PC. A pull is still refused while the telescope has saved a frame in the last two hours.">Turn the roof wait off for today</button></span>`)
     +`</div>`
     +(st.totalGb?`<div class="sfrow"><span>Seestar storage</span>${sfpMeter(usedPct,full?"warn":"","Seestar storage used",st.usedGb+" of "+st.totalGb+" GB")}<span${full?' class="sfwarnc" style="font-weight:650"':""}>${st.freeGb} GB free of ${st.totalGb} GB${st.fullInNights!=null?" · full in about "+st.fullInNights+" night"+sfpS(st.fullInNights):""}</span></div>`:"")
-    +`<div class="sfrow sfmuted">${scan&&scan.at?"Last look at the telescope: "+sfpWhen(scan.at):"The telescope has not been looked at yet: press Scan now."}${bits.length?" · since the one before: "+bits.join(" · "):(ch.known?" · nothing deleted, nothing new since the one before":"")}</div>`
+    +`<div class="sfrow sfmuted">${scan&&scan.at?"Last look at the telescope: "+sfpWhen(scan.at):(noScan?"No look at the telescope is recorded on this computer. The PC does the looking.":"The telescope has not been looked at yet: press Scan now.")}${bits.length?" · since the one before: "+bits.join(" · "):(ch.known?" · nothing deleted, nothing new since the one before":"")}</div>`
     +(lostBits.length?`<div class="sfrow sfbad" style="font-weight:650">Deleted from the telescope before they came home: ${lostBits.join(", ")}.</div>`:"")
     +(scan&&scan.at&&!scan.fresh&&!doc.deviceMismatchAt?`<div class="sfrow sfwarnc">The telescope may have taken frames since that look. Scan again before deleting anything.</div>`:"")
     +(doc.sourceCheck==="later"?`<div class="sfrow sfmuted">The second read from the telescope is not done during pulls (your setting). “Read again from the telescope” on a project does it.</div>`:"")

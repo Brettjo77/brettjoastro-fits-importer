@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.16.0 (2026-12-05): what the app says is true (the usability review, step 1)
+
+Brett had the six screens reviewed from the Mac with the archive out of reach, and chose its option B in two steps. Three reviewers here checked every finding against the code: all confirmed. This is step 1: wrong or unclear words, no layout change.
+
+- **An archive that can't be reached is "not known", never zero.** The To process tab's folder list said "0 · 0.0 h" and "Nothing waiting to process"; it now says "Not known: the archive isn't reachable from this Mac". A project's badge says "on the archive (per the record)", and its button reads "Archive unavailable" with the reason, in place of a button that failed when pressed.
+- **The status line's second count** used to read "421 frames in the ledger not found here or on the archive", though the archive is never looked at for it. It now reads "not on the Mac and not yet verified on the archive", and its tooltip (and the Observatory) splits it in two: frames sent to the archive and waiting for its night check, and frames never sent, with the command for each (`--rebuild-verify`; `--adopt-archive`, a dry run).
+- **Ledger:** the column is "Camera and backup status", with a note that the verdicts are as of the last report with the camera attached, when that was, and that "Cleared from camera" is not a backup verdict. "Verified 27%" is now two figures over the frames this importer copied: **Checked at import** and **Verified on the archive**, each explained (old baseline rows used to pull the one figure down).
+- **One way of writing a time:** "16 Nov 2026, 09:25" on the panel, the Ledger and the report; no more `2026-11-16T092555` (and the Ledger's event list no longer shows a cut-off time).
+- **Names:** the status is **In progress** everywhere (the Observatory said "Finish it"); the button is **Mark ready to process**; the first tab is **Import**; "3 unrecognised targets · 624 frames not counted"; "Connection to Starfront not confirmed yet".
+- **Starfront on the Mac:** Scan now is off with the reason (the telescope is read from the PC), and the page says so in place of "press Scan now".
+- **Report tab:** its empty state says what the report is for and has its own Generate report button.
+- **Text sizes:** nothing in the panel is under 12.5 px now; project names 15 px, their details 13 px.
+- Tests: engine chain RV (2), panel RV checks (3); the checks that pinned the old words were changed with them.
+
+Not in this step: the To process redesign (1.17.0) and the one light look (1.18.0). The panel's day format ("10 Oct 2026") is unchanged.
+
+Mac / Windows: the same on both.
+
+1208 end-to-end checks (943 engine + 265 panel). On Linux here: engine 937 passed, 4 skipped, the two Mac/PC-only owner lines; panel 265 passed.
+
 ## 1.15.0 (2026-12-05): processed, saved, printed, and the finished picture on the card
 
 Brett: "What's the best way of me telling you I have processed, saved the JPGs/TIFs and have printed... and then when marked complete, it gives me the link to open the final image." His choices: Done stays automatic, with a picker and a Mark done button; printed is a tick on the Done card; the picture is a preview on the card that opens it.
