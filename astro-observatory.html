@@ -735,6 +735,17 @@ table.dt tr:last-child td{border-bottom:none}
 .pcard .p-m{display:flex;gap:8px;align-items:center;margin-top:4px;font-size:var(--fs-sm);color:var(--ink2);flex-wrap:wrap}
 .pcard .p-m b{color:var(--ink);font-variant-numeric:tabular-nums}
 .pcard .p-ev{font-size:var(--fs-xs);color:var(--muted);margin-top:4px}
+/* 1.15.0: the finished picture and the hand-set marks under a card */
+.pwrap{margin-top:var(--item-gap)}.pwrap>.pcard,.pwrap>.prow{margin-top:0}
+.pfin{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:6px 8px 2px;font-size:var(--fs-xs);color:var(--ink2)}
+.pfin .lk{background:none;border:0;padding:0;color:var(--ink2);text-decoration:underline;text-underline-offset:2px;font:inherit;cursor:pointer}
+.pfin .lk:hover{color:var(--ink)}
+.pfin .printed{background:var(--ok-bg,#e5f4e4);color:var(--ok-ink,#1d5a23);border-radius:999px;padding:1px 9px;font-weight:600}
+.pfin .said{color:var(--muted)}
+.pthumb{flex:none;width:72px;height:72px;padding:0;border-radius:var(--r-sm);overflow:hidden;border:1px solid var(--line);background:var(--card2);cursor:pointer;position:relative}
+.pthumb img{width:100%;height:100%;object-fit:cover;display:block}
+.pthumb span{display:none;position:absolute;inset:0;align-items:center;justify-content:center;font-size:11px;color:var(--muted);text-transform:uppercase}
+.pthumb.noimg img{display:none}.pthumb.noimg span{display:flex}
 .plist .grp{margin-top:var(--s4)}
 .plist .grp h3{display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap;position:sticky;top:52px;background:var(--page);padding:var(--s2) 0;z-index:2}
 .plist .grp h3 .sub{flex-basis:100%;margin-top:0}
@@ -1103,7 +1114,10 @@ function normalise(d){
       p.state=typeof p.state==="string"?p.state:""; p.readySince=(typeof p.readySince==="string"&&p.readySince)?p.readySince.slice(0,10):null; p.reason=typeof p.reason==="string"?p.reason.trim():"";
       p.finalDate=(typeof p.finalDate==="string"&&p.finalDate)?p.finalDate.slice(0,10):null; p.newFramesSinceFinal=(p.newFramesSinceFinal===true)?1:(+p.newFramesSinceFinal||0); p.stateKeptFrom=(typeof p.stateKeptFrom==="string"&&p.stateKeptFrom)?p.stateKeptFrom.slice(0,10):null;
       /* phase 2: the first unfinished step in words, and whether darks or flats are missing (absent in an older record) */
-      p.nextAction=typeof p.nextAction==="string"?p.nextAction.trim():""; p.calMissing=p.calMissing===true; } }
+      p.nextAction=typeof p.nextAction==="string"?p.nextAction.trim():""; p.calMissing=p.calMissing===true;
+      /* 1.15.0: the finished pictures with their place in Final Astro Images, and the hand-set facts (absent in an older record) */
+      p.finalFiles=Array.isArray(p.finalFiles)?p.finalFiles.filter(f=>f&&typeof f.rel==="string"&&f.rel).map(f=>({rel:f.rel,name:String(f.name||f.rel.split("/").pop()),saved:typeof f.saved==="string"?f.saved.slice(0,10):null})):[];
+      p.printed=(typeof p.printed==="string"&&p.printed)?p.printed.slice(0,10):null; p.doneMarked=(typeof p.doneMarked==="string"&&p.doneMarked)?p.doneMarked.slice(0,10):null; p.key=typeof p.key==="string"?p.key:""; } }
   d.finalsUnmatched=d.finalsUnmatched.filter(x=>x&&typeof x==="object"); d.finalsAmbiguous=d.finalsAmbiguous.filter(x=>x&&typeof x==="object");
   if(typeof d.rules!=="object"||d.rules===null) d.rules={}; if(typeof d.stateCounts!=="object") d.stateCounts=null; if(typeof d.stateHours!=="object") d.stateHours=null;
   /* phase 2: units (the cards), the status line's facts, this month, the newest night; each absent in a 1.8.0 record */
@@ -2965,6 +2979,29 @@ document.addEventListener("keydown",e=>{ if(e.key==="Escape") closeDrawer(); });
 /* Buttons ask the panel that frames this page; alone in a browser they can only say so.
    Messages go to, and come from, the same origin only (a file: page has none, so it never posts). */
 const OPEN_SAID=new Map();
+/* 1.15.0: under a dataset's card, its finished picture (a preview that opens it in this computer's viewer), the
+   Printed tick, Mark done and Link a picture. The buttons work only inside the importer's Observatory tab: this
+   page holds no token, so it asks the panel (postMessage, same origin), which does it and loads the new record. */
+const IN_PANEL=()=>!!(SAME&&window.parent!==window&&location.protocol!=="file:");
+const PROJ_SAID=new Map();
+function finStrip(p){
+  const inPanel=IN_PANEL(), ff=p.finalFiles||[], done=p.status==="done";
+  if(isSample(p)||(!ff.length&&!p.printed&&!(inPanel&&p.key))) return null;
+  const box=el("div","pfin"); const said=el("span","said"); if(p.key) PROJ_SAID.set(p.key,said);
+  const lk=(text,title,fn)=>{ const b=el("button","lk",text); b.type="button"; if(title) b.title=title; b.addEventListener("click",e=>{ e.stopPropagation(); fn(b); }); return b; };
+  if(ff.length&&SAME&&location.protocol!=="file:"){ const f=ff[0]; const t=el("button","pthumb"); t.type="button"; t.title="Open "+f.name+" in this computer's viewer";
+    const im=document.createElement("img"); im.loading="lazy"; im.alt="Finished picture of "+commonName(p.target); im.addEventListener("error",()=>t.classList.add("noimg")); im.src="/api/finals/thumb?rel="+encodeURIComponent(f.rel);
+    t.append(im,el("span",null,(f.name.split(".").pop()||"").slice(0,4))); t.addEventListener("click",e=>{ e.stopPropagation(); said.textContent=inPanel?"Opening…":"Open this page from the importer's Observatory tab to use the buttons."; if(inPanel) ask({kind:"final-open",rel:f.rel,key:p.key}); }); box.append(t); }
+  const col2=el("div"); col2.style.cssText="display:flex;gap:10px;align-items:center;flex-wrap:wrap;flex:1;min-width:0";
+  if(ff.length&&inPanel){ const f=ff[0]; col2.append(lk("Open picture",f.name,()=>{ said.textContent="Opening…"; ask({kind:"final-open",rel:f.rel,key:p.key}); }),lk("Open its folder","",()=>{ said.textContent="Opening…"; ask({kind:"final-folder",rel:f.rel,key:p.key}); })); }
+  if(p.printed) col2.append(el("span","printed","✓ Printed "+fmtDate(p.printed)));
+  if(inPanel&&p.key){ const mark=(what,b)=>{ b.disabled=true; said.textContent="Working it out…"; ask({kind:"project-mark",key:p.key,what}); };
+    if(done){ col2.append(p.printed?lk("Not printed","",b=>mark("not-printed",b)):lk("Mark printed","Ticks this project as printed, with today's date. You can undo it.",b=>mark("printed",b)));
+      if(p.doneMarked) col2.append(lk("Undo Mark done","",b=>mark("not-done",b))); }
+    else col2.append(lk("Mark done","Moves this to Done now, with or without a picture. You can undo it.",b=>mark("done",b)));
+    col2.append(lk("Link a picture…","Choose this project's finished picture from Final Astro Images. No renaming needed.",()=>ask({kind:"finals-pick",key:p.key,name:commonName(p.target)}))); }
+  col2.append(said); box.append(col2); return box; }
+window.addEventListener("message",e=>{ if(!SAME||e.origin!==SAME||e.source!==window.parent||!e.data||e.data.kind!=="project-said") return; const s=PROJ_SAID.get(String(e.data.key||"")); if(s) s.textContent=String(e.data.text||""); });
 function ask(msg){ if(window.parent===window||!SAME){ const s=OPEN_SAID.get(msg.rel); if(s) s.textContent="Open this page from the importer's Observatory tab to use the buttons."; return; } try{ window.parent.postMessage(msg,SAME); }catch(e){} }
 window.addEventListener("message",e=>{ if(!SAME||e.origin!==SAME||e.source!==window.parent||!e.data||e.data.kind!=="archive-opened") return; const s=OPEN_SAID.get(e.data.rel); if(s) s.textContent=e.data.ok?"Opened.":("Couldn't open: "+(e.data.error||"see the panel")); });
 function openTarget(name){
@@ -3004,7 +3041,7 @@ RENDER.pipeline=function(root){
   const holder=el("div"); root.append(holder);
   /* the groups come from pipelineGroups (the pure layer): PIPE_GROUPS in the page's one order, the samples apart */
   const sub=k=>({ready_to_process:"nothing new for "+QUIET()+" nights, or closed by you, and nothing started",in_progress:"a master of yours is saved, no final yet",capturing:"new frames in the last "+QUIET()+" nights, or kept open by you",done:"a finished picture names the target and the scope",sample:"under "+RULES().sampleMinutes+" minutes of integration, or your quick-look flag · set aside from every count and queue"})[k];
-  function item(p,asRow){ const b=el("button",asRow?"prow":"pcard"); b.style.setProperty("--sc",col(p.camera)); const l=el("div"); l.append(nameEl(p.target,asRow?"t":"p-t")); const m=el("div","p-m"); m.append(camDot(p.camera),el("span",null,short(p.camera)),el("b",null,hoursTxt(p.hours,p.lights)),el("span",null,"· "+nts(p.nights)+" · last "+fmtDate(p.lastNight))); l.append(m); const ev=[reasonTxt(p),(!asRow&&!isSeestar(p.camera)&&p.status!=="done"?calibrationMark(p).word:"")].filter(Boolean).join(" · "); if(ev) l.append(el("div","p-ev",ev)); b.append(l); if(asRow) b.append(pill(stKey(p),{tap:true})); b.addEventListener("click",()=>openProject(p.target,p.camera)); return b; }
+  function item(p,asRow){ const b=el("button",asRow?"prow":"pcard"); b.style.setProperty("--sc",col(p.camera)); const l=el("div"); l.append(nameEl(p.target,asRow?"t":"p-t")); const m=el("div","p-m"); m.append(camDot(p.camera),el("span",null,short(p.camera)),el("b",null,hoursTxt(p.hours,p.lights)),el("span",null,"· "+nts(p.nights)+" · last "+fmtDate(p.lastNight))); l.append(m); const ev=[reasonTxt(p),(!asRow&&!isSeestar(p.camera)&&p.status!=="done"?calibrationMark(p).word:"")].filter(Boolean).join(" · "); if(ev) l.append(el("div","p-ev",ev)); b.append(l); if(asRow) b.append(pill(stKey(p),{tap:true})); b.addEventListener("click",()=>openProject(p.target,p.camera)); const strip=finStrip(p); if(!strip) return b; const w=el("div","pwrap"); w.append(b,strip); return w; }
   function paint(){ holder.replaceChildren(); const useBoard=form==="board"&&wide(); seg.style.display=wide()?"":"none";
     const {groups,samples}=pipelineGroups(p=>!cams.sel.size||cams.sel.has(p.camera));
     if(!groups.length&&!samples.length){ holder.append(el("p","sub","No dataset matches.")); return; }

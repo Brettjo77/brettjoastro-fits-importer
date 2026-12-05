@@ -101,6 +101,13 @@
    "match": {
     "camera": "ZWO Seestar S50 Pro (Starfront)"
    },
+   "aliases": [
+    "S50P Starfront",
+    "S50 Pro Starfront",
+    "S50Pro Starfront",
+    "Seestar S50 Pro Starfront",
+    "Starfront"
+   ],
    "note": "The hosted S50 Pro in Texas (1.10.0). The importer knows this unit by the share it came from (STARFRONT_SHARE), never from a FITS header, and names its frames with this camera name; its archive root is its own, so nothing shares the home S50P folders or their Day numbering."
   },
   {

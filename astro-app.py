@@ -1284,6 +1284,70 @@ def starfront_console():
     return out
 
 
+# ── Finished pictures (1.15.0): a small preview for a Done card ──
+FINAL_THUMB_PX = 480
+FINAL_RAW_MAX = 60 * 1024 * 1024          # a JPG or PNG up to this size is sent as it is when Pillow isn't there
+_FINAL_CTYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
+
+def final_thumb(rel):
+    """(bytes, content type) of a preview of one finished picture, or (None,
+    why). The picture is found through the engine's one gate (finals_resolve:
+    inside Final Astro Images, a picture, no links). With Pillow it is a
+    small JPEG kept in <state>/final-thumbs (by path, size and date); without
+    it a JPG or PNG is sent as it is and a TIF has no preview."""
+    path = eng.finals_resolve(rel) if callable(getattr(eng, "finals_resolve", None)) else None
+    if not path:
+        return None, "not a picture in Final Astro Images"
+    try:
+        st = os.stat(path)
+    except OSError as e:
+        return None, str(e)
+    ext = os.path.splitext(path)[1].lower()
+    cache_dir = os.path.join(eng.STATE_DIR, "final-thumbs")
+    name = hashlib.sha256(f"{rel}|{st.st_size}|{st.st_mtime_ns}|{FINAL_THUMB_PX}".encode()).hexdigest()[:32] + ".jpg"
+    cached = os.path.join(cache_dir, name)
+    try:
+        with open(cached, "rb") as f:
+            return f.read(), "image/jpeg"
+    except OSError:
+        pass
+    try:
+        from PIL import Image                      # optional: the panel works without it
+        Image.MAX_IMAGE_PIXELS = None              # Brett's own mosaics are large; the file is his
+        with Image.open(path) as im:
+            im.draft("RGB", (FINAL_THUMB_PX * 2, FINAL_THUMB_PX * 2))
+            if im.mode not in ("RGB", "L"):
+                if im.mode.startswith("I;16") or im.mode in ("I", "F"):
+                    im = im.point(lambda v: v / 256).convert("L")      # 16-bit TIFs
+                else:
+                    im = im.convert("RGB")
+            im.thumbnail((FINAL_THUMB_PX, FINAL_THUMB_PX))
+            buf = io.BytesIO()
+            im.save(buf, "JPEG", quality=82)
+        data = buf.getvalue()
+        try:
+            os.makedirs(cache_dir, exist_ok=True)
+            tmp = cached + f".{os.getpid()}.tmp"
+            with open(tmp, "wb") as f:
+                f.write(data)
+            os.replace(tmp, cached)
+        except OSError:
+            pass
+        return data, "image/jpeg"
+    except ImportError:
+        pass
+    except Exception as e:
+        if ext not in _FINAL_CTYPES:
+            return None, f"no preview could be made ({e})"
+    if ext in _FINAL_CTYPES and st.st_size <= FINAL_RAW_MAX:
+        try:
+            with open(path, "rb") as f:
+                return f.read(), _FINAL_CTYPES[ext]
+        except OSError as e:
+            return None, str(e)
+    return None, "no preview for this kind of file on this computer"
+
+
 def starfront_stop():
     """Ask the running pull to stop (the flag file). Never kills anything."""
     try:
@@ -1657,7 +1721,7 @@ LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 # — a bookmark, a typed URL, or a link clicked from another page — see
 # _observatory_page and Handler._cross_site_costly. "/observatory?json=1" stays
 # refused with the rest.
-COSTLY_GET = ("/dashboard", "/observatory", "/api/archive/", "/api/state", "/api/status",
+COSTLY_GET = ("/dashboard", "/observatory", "/api/archive/", "/api/finals/", "/api/state", "/api/status",
               "/api/report-text", "/report", "/api/starfront/")
 
 
@@ -1896,6 +1960,19 @@ class Handler(BaseHTTPRequestHandler):
                         "sides": APP._sides(),
                         "opener": "Explorer" if eng.IS_WINDOWS else "Finder",
                         "command": eng.PROJECTS_COMMAND_HINT})
+        elif self.path.startswith("/api/finals/thumb?"):
+            # 1.15.0: the preview on a Done card (the Observatory page and the To process tab)
+            rel = (urllib.parse.parse_qs(self.path.split("?", 1)[1]).get("rel") or [""])[0]
+            data, ctype = final_thumb(rel)
+            if data is None:
+                self._json({"ok": False, "error": ctype}, 404)
+            else:
+                self._send(data, ctype, 200, frame_self=True)
+        elif self.path == "/api/finals/recent":
+            try:
+                self._json(eng.finals_recent())
+            except Exception as e:
+                self._json({"ok": False, "files": [], "why": str(e)})
         elif self.path == "/api/archive/index":
             try:
                 self._json(eng.archive_index())
@@ -2095,11 +2172,29 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     self._json({"ok": False, "error": f"{'Windows' if eng.IS_WINDOWS else 'macOS'} "
                                 f"couldn't open {os.path.basename(path)}; see the Activity log."}, 500)
-        elif self.path == "/api/projects/capture-state":
+        elif self.path == "/api/finals/open":
+            # 1.15.0: open a finished picture (or its folder) in the computer's own viewer.
+            # Only a picture inside Final Astro Images, found through the engine's one gate.
+            rel = body.get("rel")
+            path = eng.finals_resolve(rel) if isinstance(rel, str) else None
+            if not path or body.get("folder") not in (None, True, False):
+                self._json({"ok": False, "error": "not a picture in Final Astro Images"}, 400)
+            else:
+                what = os.path.dirname(path) if body.get("folder") else path
+                if eng.open_path(what):
+                    self._json({"ok": True, "abs": what})
+                else:
+                    self._json({"ok": False, "error": f"{'Windows' if eng.IS_WINDOWS else 'macOS'} "
+                                f"couldn't open {os.path.basename(what)}; see the Activity log."}, 500)
+        elif self.path in ("/api/projects/capture-state", "/api/projects/mark"):
             # 1.11.6, the To process tab's "Ready to process now": write the one
             # human-set fact for one dataset, then work the list out again.
-            key, word = body.get("key"), body.get("state")
-            if not isinstance(key, str) or not isinstance(word, str) or len(key) > 400:
+            # 1.15.0, /api/projects/mark: done / printed / a linked picture, the same way.
+            is_mark = self.path == "/api/projects/mark"
+            key, word = body.get("key"), body.get("what" if is_mark else "state")
+            mrel = body.get("rel") if is_mark else None
+            if not isinstance(key, str) or not isinstance(word, str) or len(key) > 400 \
+                    or not (mrel is None or (isinstance(mrel, str) and len(mrel) <= 1000)):
                 self._json({"ok": False, "error": "bad request"}, 400)
                 return
             if not APP.oplock.acquire(blocking=False):
@@ -2108,7 +2203,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             APP.status = "rebuilding"
             try:
-                ok, words = eng.set_capture_state(key, word)
+                ok, words = eng.set_project_mark(key, word, mrel) if is_mark else eng.set_capture_state(key, word)
                 if not ok:
                     self._json({"ok": False, "error": words}, 409)
                     return
@@ -2371,6 +2466,20 @@ details.ad-sec[open]>summary::before{content:"▾ "}
 .ad-mark{margin-top:6px;padding:3px 10px;font-size:12px;border-radius:8px;white-space:nowrap}
 .ad-marked{font-size:12px;color:var(--ink2);margin-top:5px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .ad-marked button{background:none;border:0;padding:0;color:var(--accent);text-decoration:underline;text-underline-offset:2px;font-size:12px;cursor:pointer}
+/* 1.15.0: the finished picture on a row, the printed tick, the chooser */
+.ad-thumb{flex:none;width:64px;height:64px;padding:0;border-radius:8px;overflow:hidden;border:1px solid var(--line);background:var(--card2,#f2f0ea);cursor:pointer;position:relative}
+.ad-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.ad-thumb span{display:none;position:absolute;inset:0;align-items:center;justify-content:center;font-size:11px;color:var(--ink2);text-transform:uppercase}
+.ad-thumb.noimg img{display:none}.ad-thumb.noimg span{display:flex}
+.ad-fin{font-size:12px;color:var(--ink2);margin-top:5px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.ad-fin button{background:none;border:0;padding:0;color:var(--accent);text-decoration:underline;text-underline-offset:2px;font-size:12px;cursor:pointer}
+.ad-fin .printed{background:#e5f4e4;color:#1d5a23;border-radius:999px;padding:1px 9px;font-weight:600}
+#finPick{position:fixed;inset:0;background:rgba(10,12,24,.55);z-index:50;display:flex;align-items:center;justify-content:center;padding:20px}
+#finPick .box{background:var(--card,#fff);border-radius:14px;max-width:880px;width:100%;max-height:86vh;display:flex;flex-direction:column;padding:16px 18px}
+#finPick h3{margin:0 0 4px}#finPick .grid{overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-top:10px;padding:2px}
+#finPick .pic{display:flex;flex-direction:column;gap:4px;padding:6px;border:1px solid var(--line);border-radius:10px;background:none;cursor:pointer;text-align:left;font-size:12px}
+#finPick .pic:hover,#finPick .pic:focus-visible{border-color:var(--accent)}
+#finPick .pic .ad-thumb{width:100%;height:110px;cursor:inherit}#finPick .pic small{color:var(--ink2)}
 #deskProjects .ad-sec:first-of-type{margin-top:8px}
 #deskMsg{min-height:18px;font-size:12.5px;margin-top:6px}
 #deskCount{text-transform:none;letter-spacing:.02em;font-variant-numeric:tabular-nums}
@@ -3242,6 +3351,11 @@ function projWhere(k){
 const fmtHours=s=>!s?"":s<3600?Math.max(1,Math.round(s/60))+" min":(s/3600).toFixed(1)+" h";
 const fmtWhen=iso=>{ const t=new Date(String(iso||"")); if(isNaN(t)) return ""; const d=t.getDate(), m=MONTHS[t.getMonth()], y=t.getFullYear(); return `${d} ${m} ${y} at ${String(t.getHours()).padStart(2,"0")}:${String(t.getMinutes()).padStart(2,"0")}`; };
 const PROJ_STATUS={ready_to_process:"To process",in_progress:"In progress",capturing:"Still capturing",done:"Done"};
+// a finished picture's preview: the picture, or its kind in letters when no preview can be made
+function finThumbHtml(f, attrs){
+  const ext=(String(f.name||f.rel).split(".").pop()||"").slice(0,4);
+  return `<button type="button" class="ad-thumb" ${attrs||""}><img loading="lazy" alt="" src="/api/finals/thumb?rel=${encodeURIComponent(f.rel)}" onerror="this.parentNode.classList.add('noimg')"><span>${esc(ext)}</span></button>`;
+}
 function projectsHtml(pj, opts){
   opts=opts||{};
   if(pj&&pj.sides) SIDES=pj.sides;   // the engine's names for the two computers
@@ -3301,13 +3415,30 @@ function projectsHtml(pj, opts){
           else if(d.capture_state==="complete") mark=`<div class="ad-marked">Marked ready by you.<button type="button" data-ckey="${esc(d.key)}" data-cstate="auto" title="Hands this back to the rule: ready after ${quiet} nights with no new frames.">Undo</button></div>`;
           else if(d.capture_state==="open") mark=`<div class="ad-marked">Kept open by you.<button type="button" data-ckey="${esc(d.key)}" data-cstate="auto" title="Hands this back to the rule: ready after ${quiet} nights with no new frames.">Undo</button></div>`;
         }
+        // 1.15.0: the finished picture (a preview that opens it), printed, done by hand, link a picture
+        const ff=Array.isArray(d.final_files)?d.final_files.filter(f=>f&&typeof f.rel==="string"):[];
+        const thumb=ff.length?finThumbHtml(ff[0],`data-fopen="${esc(ff[0].rel)}" title="Open ${esc(ff[0].name||ff[0].rel)} in this computer's viewer"`):"";
+        let fin="";
+        if(d.key&&!isSample(d)){
+          const bits=[];
+          if(ff.length) bits.push(`<button type="button" data-fopen="${esc(ff[0].rel)}">Open picture</button><button type="button" data-ffolder="${esc(ff[0].rel)}">Open its folder</button>`);
+          if(d.printed) bits.push(`<span class="printed">✓ Printed ${esc(fmtNight(String(d.printed).slice(0,10)))}</span>`);
+          if(canMark){
+            if(d.status==="done"){
+              bits.push(d.printed?`<button type="button" data-mkey="${esc(d.key)}" data-mwhat="not-printed">Not printed</button>`:`<button type="button" data-mkey="${esc(d.key)}" data-mwhat="printed" title="Ticks this project as printed, with today's date. You can undo it.">Mark printed</button>`);
+              if(d.done_marked) bits.push(`<button type="button" data-mkey="${esc(d.key)}" data-mwhat="not-done" title="Takes your Done mark away${ff.length?"; the finished picture still keeps it Done":""}.">Undo Mark done</button>`);
+            } else bits.push(`<button type="button" data-mkey="${esc(d.key)}" data-mwhat="done" title="Moves this to Done now, with or without a picture. You can undo it.">Mark done</button>`);
+            bits.push(`<button type="button" data-mpick="${esc(d.key)}" data-mname="${esc(r.name)}" title="Choose this project's finished picture from Final Astro Images. No renaming needed.">Link a picture…</button>`);
+          }
+          if(bits.length) fin=`<div class="ad-fin">${bits.join("")}</div>`;
+        }
         const nights=d.nights?d.nights+" night"+(d.nights===1?"":"s"):"";
         const frames=d.frames?` · ${d.frames} frames`:"";
         const btn=d.archive_rel?`<button type="button" data-xopen="${esc(d.archive_rel)}">${label}</button>`
           :`<span class="ad-nowhere">${locs.length&&!locs.includes("chillblast_archive")?"not shipped to the archive yet":"no folder on the archive"}</span>`;
         const sel=d.archive_rel?` data-xsel="${esc(d.archive_rel)}" tabindex="0" role="button"`:"";
-        return `<div class="ad-row${deskSel&&deskSel===d.archive_rel?" on":""}"${sel}>
-          <div class="tmain"><div class="tname">${esc(r.name)}</div><div class="tmeta"><span>${esc(scopeOf(d))}</span>${chips}</div><div class="tnote">${esc(reason(d))}${calText(d)?` · <span class="${(d.calibration.missing||[]).length||(!d.calibration.darks&&!d.calibration.flats)?"ad-calmiss":""}">${esc(calText(d))}</span>`:""}</div>${mark}</div>
+        return `<div class="ad-row${deskSel&&deskSel===d.archive_rel?" on":""}"${sel}>${thumb}
+          <div class="tmain"><div class="tname">${esc(r.name)}</div><div class="tmeta"><span>${esc(scopeOf(d))}</span>${chips}</div><div class="tnote">${esc(reason(d))}${calText(d)?` · <span class="${(d.calibration.missing||[]).length||(!d.calibration.darks&&!d.calibration.flats)?"ad-calmiss":""}">${esc(calText(d))}</span>`:""}</div>${mark}${fin}</div>
           <div class="tstats"><div class="big">${esc(fmtHours(d.integration_seconds))}</div><div class="small">${esc(nights+frames)}</div></div>${btn}</div>`;
       };
   const sect=(status,open)=>{
@@ -3371,6 +3502,19 @@ function renderProjects(){
     if(!res||!res.ok){ b.disabled=false; b.textContent=lbl; rowSay(b,(res&&res.error)||"That could not be done; see the Activity log.",true); return; }
     await loadProjects();
   }));
+  // 1.15.0: the finished picture and the hand-set marks
+  box.querySelectorAll("[data-fopen],[data-ffolder]").forEach(b=>b.addEventListener("click",async ev=>{
+    ev.stopPropagation();
+    const res=await finOpen(b.dataset.fopen||b.dataset.ffolder, !b.dataset.fopen);
+    if(!res.ok) rowSay(b,res.error||"That could not be opened; see the Activity log.",true);
+  }));
+  box.querySelectorAll("[data-mkey]").forEach(b=>b.addEventListener("click",async ev=>{
+    ev.stopPropagation(); if(b.disabled) return;
+    const lbl=b.textContent; b.disabled=true; b.textContent="Working it out…";
+    const res=await projMark(b.dataset.mkey,b.dataset.mwhat);
+    if(!res.ok){ b.disabled=false; b.textContent=lbl; rowSay(b,res.error||"That could not be done; see the Activity log.",true); }
+  }));
+  box.querySelectorAll("[data-mpick]").forEach(b=>b.addEventListener("click",ev=>{ ev.stopPropagation(); finPick(b.dataset.mpick,b.dataset.mname); }));
   const rb=$("#deskRefresh"); if(rb) rb.addEventListener("click",async()=>{
     rb.disabled=true; const lbl=rb.textContent; rb.textContent="Working it out…";
     let res; try{ res=await api("/api/projects/rebuild",{}); }catch(e){ res={ok:false,error:"The FITS Importer isn't answering."}; }
@@ -3378,6 +3522,37 @@ function renderProjects(){
     if(!res.ok){ const m=$("#deskProjMsg"); if(m) m.textContent=res.error||"The list couldn't be rebuilt; see the Activity log."; return; }
     await loadProjects();
   });
+}
+// ── 1.15.0: open a finished picture, set a mark, choose a picture (the To process tab and the Observatory use these) ──
+async function finOpen(rel, folder){
+  try{ return await api("/api/finals/open",{rel,folder:!!folder})||{ok:false}; }catch(e){ return {ok:false,error:"The FITS Importer isn't answering."}; }
+}
+function obsShowing(){ const f=$("#obsFrame"); return !!(f&&f.offsetParent!==null&&/\/observatory/.test(f.getAttribute("src")||"")); }
+async function projMark(key, what, rel){
+  let res; try{ res=await api("/api/projects/mark",rel?{key,what,rel}:{key,what}); }catch(e){ res={ok:false,error:"The FITS Importer isn't answering."}; }
+  res=res||{ok:false};
+  if(res.ok){ await loadProjects(); if(obsShowing()) loadObservatory(); }
+  return res;
+}
+function finPickClose(){ const d=$("#finPick"); if(d) d.remove(); }
+async function finPick(key, name){
+  finPickClose();
+  const d=document.createElement("div"); d.id="finPick"; d.setAttribute("role","dialog"); d.setAttribute("aria-modal","true"); d.setAttribute("aria-label","Choose the finished picture");
+  d.innerHTML=`<div class="box"><h3>The finished picture of ${esc(name||"this project")}</h3><div class="ad-note" id="finPickNote">Looking in Final Astro Images…</div><div class="grid" id="finPickGrid"></div><div style="margin-top:10px;text-align:right"><button type="button" id="finPickCancel">Cancel</button></div></div>`;
+  document.body.appendChild(d);
+  d.addEventListener("click",e=>{ if(e.target===d) finPickClose(); });
+  d.addEventListener("keydown",e=>{ if(e.key==="Escape") finPickClose(); });
+  $("#finPickCancel").addEventListener("click",finPickClose); $("#finPickCancel").focus();
+  let r; try{ r=await api("/api/finals/recent"); }catch(e){ r={ok:false,why:"The FITS Importer isn't answering."}; }
+  if(!$("#finPick")) return;
+  const files=(r&&r.files)||[];
+  $("#finPickNote").textContent=!r||!r.ok?("Final Astro Images could not be read: "+((r&&r.why)||"unknown")):(files.length?`The newest ${files.length} picture${files.length===1?"":"s"} in ${r.folder}, newest first. Click the one that is this project's.`:`No pictures in ${r.folder} yet. Save the JPG or TIF there first.`);
+  $("#finPickGrid").innerHTML=files.map((f,i)=>`<button type="button" class="pic" data-i="${i}"><span class="ad-thumb"><img loading="lazy" alt="" src="/api/finals/thumb?rel=${encodeURIComponent(f.rel)}" onerror="this.parentNode.classList.add('noimg')"><span>${esc((f.name.split(".").pop()||"").slice(0,4))}</span></span><b>${esc(f.name)}</b><small>${esc(f.folder?f.folder+" · ":"")}saved ${esc(fmtNight(f.saved))}${(f.of||[]).length?" · already a project's picture":""}</small></button>`).join("");
+  $("#finPickGrid").querySelectorAll(".pic").forEach(b=>b.addEventListener("click",async()=>{
+    const f=files[+b.dataset.i]; $("#finPickNote").textContent="Linking "+f.name+"…";
+    const res=await projMark(key,"link",f.rel);
+    if(res.ok) finPickClose(); else if($("#finPickNote")) $("#finPickNote").textContent=res.error||"That could not be done; see the Activity log.";
+  }));
 }
 function loadObservatory(){
   $("#obsNote").textContent="Working it out…";
@@ -3415,6 +3590,14 @@ window.addEventListener("message",async e=>{
   } else if(d.kind==="archive-open" && typeof d.rel==="string"){
     let res; try{ res=await api("/api/archive/open",{rel:d.rel}); }catch(err){ res={ok:false,error:"The FITS Importer isn't answering."}; }
     try{ fr.contentWindow.postMessage({kind:"archive-opened",rel:d.rel,ok:!!(res&&res.ok),error:res&&res.error||""},location.origin); }catch(err){}
+  } else if((d.kind==="final-open"||d.kind==="final-folder") && typeof d.rel==="string"){
+    const res=await finOpen(d.rel, d.kind==="final-folder");
+    try{ fr.contentWindow.postMessage({kind:"project-said",key:d.key||"",ok:!!res.ok,text:res.ok?"Opened.":("Couldn't open: "+(res.error||"see the panel"))},location.origin); }catch(err){}
+  } else if(d.kind==="project-mark" && typeof d.key==="string" && typeof d.what==="string" && ["done","not-done","printed","not-printed"].includes(d.what)){
+    const res=await projMark(d.key,d.what);          // a mark that worked reloads the frame with the new record
+    if(!res.ok){ try{ fr.contentWindow.postMessage({kind:"project-said",key:d.key,ok:false,text:res.error||"That could not be done; see the panel."},location.origin); }catch(err){} }
+  } else if(d.kind==="finals-pick" && typeof d.key==="string"){
+    finPick(d.key, typeof d.name==="string"?d.name:"");
   } else if(d.kind==="archive-show" && typeof d.rel==="string"){
     const b=document.querySelector('.tabs button[data-tab="archive"]'); if(b) b.click();
     deskSel=d.rel; try{ await deskOpen(d.rel); }catch(err){}

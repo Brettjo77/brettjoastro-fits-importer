@@ -57,7 +57,7 @@ from collections import defaultdict, deque
 from datetime import date, datetime, timedelta, timezone
 
 # One version for every platform (1.5.0: the Windows 11 edition joins the Mac).
-VERSION = "1.14.2"
+VERSION = "1.15.0"
 IS_WINDOWS = os.name == "nt"
 IS_MAC = sys.platform == "darwin"
 PLATFORM = "windows" if IS_WINDOWS else ("mac" if IS_MAC else "linux")
@@ -13819,7 +13819,7 @@ def _rigs_in(text, contract):
                                        if "unit" not in (s.get("match") or {})]
     words = _flat_words(text)
     hits = []                                   # (start, end, sid)
-    for n in (3, 2, 1):
+    for n in (4, 3, 2, 1):
         for i in range(len(words) - n + 1):
             gram = "".join(words[i:i + n])
             for sid, toks in cache:
@@ -13978,6 +13978,167 @@ def set_capture_state(key, state_word):
     return True, {"complete": f"{label}: marked ready to process.",
                   "open": f"{label}: kept as still capturing.",
                   "auto": f"{label}: back to the rule (ready after {QUIET_PERIOD_DAYS} nights with no new frames)."}[word]
+
+# ── Processed, saved, printed (1.15.0) ───────────────────────────────────
+# Brett, 5 Dec 2026: "What's the best way of me telling you I have processed,
+# saved the JPGs/TIFs and have printed". Done still comes by itself from a
+# picture in Final Astro Images; these are the hand-set facts beside it, in
+# project-marks.json in this computer's state folder, per dataset key:
+#   {"done": {"at"}, "finals": [path inside Final Astro Images], "printed": {"at"}}
+PROJECT_MARKS_FILE = "project-marks.json"
+PROJECT_MARK_WORDS = ("done", "not-done", "printed", "not-printed", "link", "unlink")
+
+def project_marks_path():
+    return os.path.join(STATE_DIR, PROJECT_MARKS_FILE)
+
+def load_project_marks():
+    """{dataset key: {"done": day or None, "finals": [rel], "printed": day or None}},
+    only what is well formed; a missing or unreadable file is no marks."""
+    d = _read_json_file(project_marks_path())
+    out = {}
+    for k, v in (d.get("datasets") if isinstance(d.get("datasets"), dict) else {}).items():
+        if not isinstance(k, str) or not isinstance(v, dict):
+            continue
+        def day(x):
+            at = x.get("at") if isinstance(x, dict) else None
+            return at[:10] if isinstance(at, str) and re.match(r"^\d{4}-\d\d-\d\d", at) else None
+        m = {"done": day(v.get("done")), "printed": day(v.get("printed")),
+             "finals": [r for r in (v.get("finals") or []) if isinstance(r, str) and r][:20]
+             if isinstance(v.get("finals"), list) else []}
+        if m["done"] or m["printed"] or m["finals"]:
+            out[k] = m
+    return out
+
+def finals_resolve(rel):
+    """Absolute path of a finished picture, from its "/"-separated path
+    inside Final Astro Images; None for anything absolute, climbing out,
+    behind a link or junction, outside the folder, not a picture, or not
+    there. The one gate for opening or serving a final."""
+    if not FINALS_DIR or not isinstance(rel, str):
+        return None
+    rel = rel.replace("\\", "/")
+    if rel.startswith("/") or ":" in rel or os.path.isabs(rel):
+        return None
+    parts = [p for p in rel.split("/") if p not in ("", ".")]
+    if not parts or any(p == ".." or p.startswith(".") for p in parts):
+        return None
+    if not parts[-1].lower().endswith(_PL_FINAL_EXTS):
+        return None
+    path = FINALS_DIR
+    for p in parts:
+        path = os.path.join(path, p)
+        if _is_link(path):
+            return None
+    if not _within(path, FINALS_DIR) or not os.path.isfile(path):
+        return None
+    return path
+
+def set_project_mark(key, what, rel=None):
+    """Set one hand-set fact for one dataset: 'done' / 'not-done' (finished,
+    with or without a picture), 'printed' / 'not-printed', 'link' / 'unlink'
+    (this picture in Final Astro Images is this dataset's finished picture,
+    whatever its name says). `key` must be one the To process list holds.
+    Only project-marks.json in this computer's state folder is written; an
+    unreadable one is refused and left alone. Returns (ok, words)."""
+    word = str(what or "").strip().lower()
+    if word not in PROJECT_MARK_WORDS:
+        return False, f"'{what}' is not a mark: use " + ", ".join(PROJECT_MARK_WORDS) + "."
+    key = str(key or "")
+    doc = load_projects()
+    if doc is None:
+        return False, "The To process list has not been worked out on this computer yet: run --projects first."
+    known = {d.get("key"): (p.get("name") or p.get("target_id"), d)
+             for p in (doc.get("projects") or []) if isinstance(p, dict)
+             for d in (p.get("datasets") or []) if isinstance(d, dict)}
+    if key not in known:
+        return False, f"The To process list has no dataset called {key!r}."
+    name, ds = known[key]
+    label = f"{name} on the {ds.get('scope_name') or ds.get('scope')}"
+    if word in ("link", "unlink"):
+        rel = str(rel or "").replace("\\", "/").strip("/")
+        if not rel:
+            return False, "Name the picture: its path inside Final Astro Images."
+        if word == "link" and not finals_resolve(rel):
+            return False, f"{rel!r} is not a picture inside Final Astro Images ({FINALS_DIR or 'no folder set'})."
+    path = project_marks_path()
+    _confine(path, PROJECT_MARKS_FILE)
+    raw = _read_json_file(path)
+    if os.path.isfile(path) and not raw and os.path.getsize(path) > 2:
+        return False, (f"{PROJECT_MARKS_FILE} is there but could not be read (not valid JSON?), so it was left "
+                       "alone. Put it right, or move it aside, and try again.")
+    raw = raw if isinstance(raw, dict) else {}
+    raw.setdefault("schema", "project-marks/1")
+    box = raw.setdefault("datasets", {}) if isinstance(raw.get("datasets", {}), dict) else None
+    if box is None:
+        return False, f"{PROJECT_MARKS_FILE} is not laid out as expected, so it was left alone."
+    m = box.get(key) if isinstance(box.get(key), dict) else {}
+    now = _utc_iso()
+    if word == "done":
+        m["done"] = {"at": now}
+        said = f"{label}: marked done."
+    elif word == "not-done":
+        m.pop("done", None)
+        said = f"{label}: no longer marked done by hand" + (" (a finished picture still names it, so it stays done)."
+                                                             if ds.get("final_files") else ".")
+    elif word == "printed":
+        m["printed"] = {"at": now}
+        said = f"{label}: marked printed."
+    elif word == "not-printed":
+        m.pop("printed", None)
+        said = f"{label}: no longer marked printed."
+    elif word == "link":
+        fin = [r for r in (m.get("finals") or []) if isinstance(r, str)]
+        if rel not in fin:
+            fin.append(rel)
+        m["finals"] = fin
+        said = f"{label}: {rel.rsplit('/', 1)[-1]} is its finished picture."
+    else:
+        m["finals"] = [r for r in (m.get("finals") or []) if r != rel]
+        if not m["finals"]:
+            m.pop("finals")
+        said = f"{label}: {rel.rsplit('/', 1)[-1]} is no longer linked to it."
+    if m:
+        box[key] = m
+    else:
+        box.pop(key, None)
+    os.makedirs(STATE_DIR, exist_ok=True)
+    _atomic_write_json(path, raw)
+    return True, said
+
+def finals_recent(limit=40):
+    """The newest pictures in Final Astro Images, newest first, each with the
+    datasets it marks in the list as it stands: what the 'Link a picture'
+    chooser shows. {"ok", "folder", "files": [{rel, name, folder, saved, bytes, of: [keys]}]}."""
+    if not FINALS_DIR or not os.path.isdir(FINALS_DIR):
+        return {"ok": False, "folder": FINALS_DIR or None, "files": [],
+                "why": "no Final Astro Images folder is set on this computer" if not FINALS_DIR
+                else f"{FINALS_DIR} isn't there"}
+    used = {}
+    for p in ((load_projects() or {}).get("projects") or []):
+        for d in (p.get("datasets") or []) if isinstance(p, dict) else []:
+            for f in (d.get("final_files") or []) if isinstance(d, dict) else []:
+                if isinstance(f, dict) and f.get("rel"):
+                    used.setdefault(f["rel"], []).append(d.get("key"))
+    rows, seen = [], 0
+    for dirpath, dns, fns in os.walk(FINALS_DIR):
+        dns[:] = [d for d in dns if not d.startswith((".", "_")) and not _is_link(os.path.join(dirpath, d))]
+        for fn in fns:
+            seen += 1
+            if seen > _PL_FINALS_CAP:
+                break
+            if fn.startswith((".", "~$")) or not fn.lower().endswith(_PL_FINAL_EXTS):
+                continue
+            full = os.path.join(dirpath, fn)
+            try:
+                st = os.stat(full)
+            except OSError:
+                continue
+            rel = _rel(full, FINALS_DIR).replace("\\", "/")
+            rows.append((st.st_mtime, {"rel": rel, "name": fn, "folder": "/".join(rel.split("/")[:-1]),
+                                       "saved": date.fromtimestamp(st.st_mtime).isoformat(), "bytes": st.st_size,
+                                       "of": used.get(rel, [])}))
+    rows.sort(key=lambda r: (-r[0], r[1]["rel"]))
+    return {"ok": True, "folder": FINALS_DIR, "files": [r for _m, r in rows[:max(1, int(limit))]]}
 
 def _latest_inventory_path():
     """The archive inventory the sweep/nightly last finished: the generation
@@ -14561,6 +14722,11 @@ def build_projects(state, extra_ledgers=(), today=None, custom_names=None, colle
     per_target = {}
     for (tid, sid), d in datasets.items():
         per_target.setdefault(tid, []).append((sid, d))
+    # 1.15.0: the hand-set facts. A picture linked to a dataset is that
+    # dataset's, whatever its name says, and is matched to nothing else.
+    hand_marks = load_project_marks()
+    linked_rels = {r for m in hand_marks.values() for r in m["finals"]}
+    finals_by_rel = {f["rel"]: f for f in finals or []}
 
     # Which dataset each finished picture marks (UX plan §6.1). A picture that
     # fits no dataset is listed with its reason; one that names no scope while
@@ -14570,6 +14736,8 @@ def build_projects(state, extra_ledgers=(), today=None, custom_names=None, colle
     finals_unmatched, finals_ambiguous = [], []
     n_unmatched = n_ambiguous = 0
     for f in finals or []:
+        if f["rel"] in linked_rels:
+            continue
         if f["target"] is None:
             why = f["why"]
         else:
@@ -14649,16 +14817,21 @@ def build_projects(state, extra_ledgers=(), today=None, custom_names=None, colle
                     own_masters.append(m)
                     if not rigs and shared_root:
                         notes.append("shared-folder")
-            done_files, final_date = [], None
+            done_files, final_date, final_objs = [], None, []
+            mark = hand_marks.get(key) or {"done": None, "printed": None, "finals": []}
+            mine = [(f, False) for f in finals_by_target.get(tid, []) if sid in f.get("marks", ())] \
+                + [(finals_by_rel[r], True) for r in mark["finals"] if r in finals_by_rel]
+            for f, was_linked in mine:
+                done_files.append(f["name"])
+                final_objs.append({"name": f["name"], "rel": f["rel"], "saved": f.get("saved"), "linked": was_linked})
+                if f.get("saved") and (final_date is None or f["saved"] > final_date):
+                    final_date = f["saved"]                  # the newest finished picture
             for f in finals_by_target.get(tid, []):
-                if sid in f.get("marks", ()):
-                    done_files.append(f["name"])
-                    if f.get("saved") and (final_date is None or f["saved"] > final_date):
-                        final_date = f["saved"]              # the newest finished picture
-                elif f.get("note") and sid in f["note"][1]:
+                if sid not in f.get("marks", ()) and f.get("note") and sid in f["note"][1]:
                     notes.append(f["note"][0])                # could be this dataset's, or the other's
+            done_by = "picture" if done_files else ("you" if mark["done"] else None)
 
-            if done_files:
+            if done_by:
                 status = "done"
             elif own_masters:
                 status = "in_progress"
@@ -14692,7 +14865,7 @@ def build_projects(state, extra_ledgers=(), today=None, custom_names=None, colle
             if not sample and status in ("capturing", "ready_to_process") and cstate == "auto" \
                     and integration < SAMPLE_MINUTES * 60 and not (integration == 0 and no_exposure):
                 sample, sample_source = True, "sample-rule"
-            if sample and (own_masters or done_files):
+            if sample and (own_masters or done_by):
                 _warn("capture_state_bad", f"capture-state.json marks {key} as a sample, but a master or a "
                       f"finished picture names it, so it stays a project")
                 sample, sample_source = False, None
@@ -14723,6 +14896,18 @@ def build_projects(state, extra_ledgers=(), today=None, custom_names=None, colle
                                           last=last, ready_since=ready_since, ready_on=ready_on,
                                           final_date=final_date, year=today.year),
             }
+            if status == "done" and not final_date and mark["done"]:
+                entry["reason"] = f"finished · marked done {_day_words(mark['done'], today.year)}"
+            if status == "done":
+                entry["done_by"] = done_by or "picture"
+                if mark["done"]:
+                    entry["done_marked"] = mark["done"]
+            if mark["printed"]:
+                entry["printed"] = mark["printed"]
+            if final_objs:
+                seen_rel = set()
+                entry["final_files"] = [o for o in sorted(final_objs, key=lambda o: (o["saved"] or "", o["rel"]), reverse=True)
+                                        if not (o["rel"] in seen_rel or seen_rel.add(o["rel"]))][:20]
             if kept is not None:
                 entry["state_kept_from"] = states_kept_from
             if exp_note:
@@ -15181,6 +15366,9 @@ def observatory_from(doc, collect, state=None, now=None, pending=None, starfront
                 "readySince": e.get("ready_since"), "reason": e.get("reason"),
                 "finalDate": e.get("final_date"),
                 "newFramesSinceFinal": bool(e.get("new_frames_since_final")),
+                # 1.15.0: the pictures with their place in Final Astro Images, and the hand-set facts
+                "finalFiles": list(e.get("final_files") or []), "doneBy": e.get("done_by"),
+                "doneMarked": e.get("done_marked"), "printed": e.get("printed"), "key": e.get("key"),
                 "stateKeptFrom": e.get("state_kept_from"),
                 # phase 2 (scope first): the scope by id, the codes, the state as a
                 # word, and the next step in words, so a flat list needs no lookups
@@ -20632,6 +20820,9 @@ def main():
     p.add_argument("--apply", action="store_true",
                    help="with --adopt-archive: write the ledger; with --rejoin-verify: do the join; "
                         "with --rebuild-verify: queue the copies and clear the alarm")
+    p.add_argument("--project-mark", nargs="+", metavar="ARG",
+                   help="DATASET MARK [PICTURE]: done / not-done, printed / not-printed, or link / unlink a "
+                        "picture in Final Astro Images (its path inside that folder) as the dataset's finished picture")
     p.add_argument("--capture-state", nargs=2, metavar=("DATASET", "STATE"),
                    help="say that a dataset is ready to process now (complete), still capturing (open) or back to "
                         "the rule (auto); DATASET is its 'TARGET|SCOPE|SITE' key from projects.json; the list is "
@@ -20927,6 +21118,18 @@ def main():
         return
     if args.targets_draft:
         run_targets_draft(state)
+        return
+    if getattr(args, "project_mark", None):
+        pm = args.project_mark
+        if len(pm) not in (2, 3):
+            error("--project-mark takes a dataset, a mark, and for link / unlink the picture's path.")
+            sys.exit(1)
+        ok, words = set_project_mark(pm[0], pm[1], pm[2] if len(pm) == 3 else None)
+        if not ok:
+            error(words)
+            sys.exit(1)
+        success(words)
+        run_projects(state, extra_ledgers=args.with_ledger)
         return
     if args.capture_state:
         ok, words = set_capture_state(args.capture_state[0], args.capture_state[1])

@@ -12476,5 +12476,118 @@ check("WF the home Seestar's import files them the same way: NGC 6960's wide-fie
       _wh.stdout[-1500:] + _wh.stderr[-500:])
 shutil.rmtree(WH.root, ignore_errors=True)
 
+print("\n── Chain FM: processed, saved, printed: the hand-set marks and the finished pictures (1.15.0) ──")
+# Brett, 5 Dec 2026: "What's the best way of me telling you I have processed, saved the JPGs/TIFs and have printed"
+FM = teh.Env("FM", asiair=False, seestar=False)
+_fm_con = os.path.join(FM.root, "contract")
+os.makedirs(_fm_con)
+for _f in ("targets.json", "scopes.json"):
+    shutil.copy(os.path.join(os.path.dirname(SCRIPT), "contract", _f), _fm_con)
+_fm_fin = os.path.join(FM.root, "finals")
+os.makedirs(os.path.join(_fm_fin, "sub"))
+FM.env.update({"ASTRO_CONTRACT_DIR": _fm_con, "ASTRO_FINALS_DIR": _fm_fin, "ASTRO_SHIP_FOLDER": "pc", "ASTRO_SAMPLE_MINUTES": "0"})
+def fm_row(target, display, n, cam, scope):
+    fn = f"Light_{target}_30.0s_20260902-22{n:02d}00_{scope[-4:]}.fit"
+    dest = os.path.join(FM.root, "dest", scope, target)
+    os.makedirs(dest, exist_ok=True)
+    with open(os.path.join(dest, fn), "wb") as f:
+        f.write(b"\0\0\0\0")
+    return {"filename": fn, "target": target, "displayName": display, "night": "2026-09-02", "sourceType": "sub",
+            "exposureSeconds": 30.0, "size": 4, "sha256": hashlib.sha256((fn + scope).encode()).hexdigest(),
+            "device": "seestar", "camera": cam, "scope": scope, "dest": dest}
+_FM_SF, _FM_HOME = ("ZWO Seestar S50 Pro (Starfront)", "Seestar S50 Pro (Starfront)"), ("ZWO Seestar S50 Pro", "Seestar S50 Pro")
+os.makedirs(FM.state, exist_ok=True)
+with open(os.path.join(FM.state, "ledger.json"), "w") as f:
+    json.dump({"version": 1, "calibration": {}, "files": {
+        "a": fm_row("M 33", "M 33 - Triangulum Galaxy", 1, *_FM_SF), "b": fm_row("M 33", "M 33 - Triangulum Galaxy", 2, *_FM_HOME),
+        "c": fm_row("NGC 1499", "California Nebula", 3, *_FM_SF), "d": fm_row("NGC 7293", "Helix Nebula", 4, *_FM_SF)}}, f)
+for _n in ("M33 S50 Pro Starfront.jpg", "sub/print-ready-final.tif", "notes.exe"):
+    with open(os.path.join(_fm_fin, *_n.split("/")), "wb") as f:
+        f.write(b"\xff\xd8\xff picture " + _n.encode())
+def fm_list():
+    d = json.load(open(os.path.join(FM.state, "projects.json"), encoding="utf-8"))
+    return {ds["key"]: ds for p_ in d["projects"] for ds in p_["datasets"]}, d
+def fm_obs():
+    d = json.load(open(os.path.join(FM.state, "observatory.json"), encoding="utf-8"))
+    out = {}
+    def walk(x):
+        if isinstance(x, dict):
+            if "finalFiles" in x and x.get("key"):
+                out[x["key"]] = x
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+    walk(d)
+    return out
+_fm0r = FM.run("--projects")
+_fm0, _fm0doc = fm_list()
+_fm_k = {n: next(k for k in _fm0 if k.startswith(n + "|")) for n in ("M33|S50P-STARFRONT", "M33|S50P", "NGC1499", "NGC7293")}
+check("FM a picture named 'M33 S50 Pro Starfront.jpg' marks the Starfront dataset done, not the home S50 Pro's (it "
+      "used to be read as the home 'S50 Pro'); the dataset carries the picture's place inside Final Astro Images",
+      lambda: _fm0[_fm_k["M33|S50P-STARFRONT"]]["status"] == "done" and _fm0[_fm_k["M33|S50P"]]["status"] != "done"
+      and _fm0[_fm_k["M33|S50P-STARFRONT"]]["final_files"][0]["rel"] == "M33 S50 Pro Starfront.jpg"
+      and _fm0[_fm_k["M33|S50P-STARFRONT"]]["done_by"] == "picture"
+      and _fm0doc["finals_unmatched_count"] == 1 and _fm0[_fm_k["NGC1499"]]["status"] == "ready_to_process",
+      _fm0r.stdout[-400:] + _fm0r.stderr[-400:] + json.dumps({k: (v["status"], v.get("final_files")) for k, v in _fm0.items()}))
+_fm1 = FM.run("--project-mark", _fm_k["NGC1499"], "link", "sub/print-ready-final.tif")
+_fm1l, _fm1doc = fm_list()
+_fm1o = fm_obs()
+check("FM --project-mark KEY link PICTURE: a picture whose name matches nothing becomes that dataset's finished "
+      "picture (done, 'finished · final of …'), and leaves the 'match nothing' list; the Observatory's record carries "
+      "it as finalFiles with its place",
+      lambda: _fm1.returncode == 0 and "print-ready-final.tif is its finished picture" in _fm1.stdout
+      and _fm1l[_fm_k["NGC1499"]]["status"] == "done" and _fm1l[_fm_k["NGC1499"]]["final_files"] == [
+          {"name": "print-ready-final.tif", "rel": "sub/print-ready-final.tif", "saved": _fm1l[_fm_k["NGC1499"]]["final_date"], "linked": True}]
+      and _fm1l[_fm_k["NGC1499"]]["reason"].startswith("finished · final of ") and _fm1doc["finals_unmatched_count"] == 0
+      and _fm1o[_fm_k["NGC1499"]]["finalFiles"][0]["rel"] == "sub/print-ready-final.tif" and _fm1o[_fm_k["NGC1499"]]["doneBy"] == "picture",
+      _fm1.stdout[-300:] + _fm1.stderr[-300:] + json.dumps(_fm1l[_fm_k["NGC1499"]])[:600])
+_fm2 = FM.run("--project-mark", _fm_k["NGC7293"], "done")
+_fm2b = FM.run("--project-mark", _fm_k["NGC7293"], "printed")
+_fm2l, _ = fm_list()
+_fm2o = fm_obs()
+_fm3 = FM.run("--project-mark", _fm_k["NGC7293"], "not-printed")
+_fm3b = FM.run("--project-mark", _fm_k["NGC7293"], "not-done")
+_fm3c = FM.run("--project-mark", _fm_k["NGC1499"], "unlink", "sub/print-ready-final.tif")
+_fm3l, _fm3doc = fm_list()
+_fm_marks3 = json.load(open(os.path.join(FM.state, "project-marks.json"), encoding="utf-8"))
+check("FM 'done' marks a dataset finished with no picture ('finished · marked done …', doneBy you) and 'printed' "
+      "adds the day it was printed without changing the state; 'not-printed', 'not-done' and 'unlink' put everything "
+      "back, and the marks file holds nothing for them",
+      lambda: _fm2.returncode == 0 and _fm2b.returncode == 0
+      and _fm2l[_fm_k["NGC7293"]]["status"] == "done" and _fm2l[_fm_k["NGC7293"]]["done_by"] == "you"
+      and _fm2l[_fm_k["NGC7293"]]["reason"].startswith("finished · marked done ")
+      and re.match(r"^\d{4}-\d\d-\d\d$", _fm2l[_fm_k["NGC7293"]]["printed"]) and "final_files" not in _fm2l[_fm_k["NGC7293"]]
+      and _fm2o[_fm_k["NGC7293"]]["printed"] == _fm2l[_fm_k["NGC7293"]]["printed"] and _fm2o[_fm_k["NGC7293"]]["doneBy"] == "you"
+      and _fm3l[_fm_k["NGC7293"]]["status"] == "ready_to_process" and "printed" not in _fm3l[_fm_k["NGC7293"]]
+      and _fm3l[_fm_k["NGC1499"]]["status"] == "ready_to_process" and _fm3doc["finals_unmatched_count"] == 1
+      and _fm_marks3["datasets"] == {},
+      json.dumps([_fm2l[_fm_k["NGC7293"]], _fm3l[_fm_k["NGC7293"]]["status"], _fm_marks3])[:900] + _fm3c.stderr[-200:])
+os.symlink(os.path.join(FM.root, "dest"), os.path.join(_fm_fin, "way-out"))
+with open(os.path.join(FM.root, "dest", "outside.jpg"), "wb") as f:
+    f.write(b"x")
+_fm_res = probe(FM.env, "print(json.dumps([bool(m.finals_resolve(r)) for r in ('M33 S50 Pro Starfront.jpg', 'sub/print-ready-final.tif',"
+                        " '../dest/outside.jpg', 'way-out/outside.jpg', 'notes.exe', 'nothing-there.jpg', '/etc/passwd', 'C:/x.jpg', 'sub')]"
+                        " + [[f['rel'] for f in m.finals_recent()['files']]]))\n")
+_fm4 = [FM.run("--project-mark", _fm_k["NGC1499"], "link", "../dest/outside.jpg"), FM.run("--project-mark", "No|Such|Thing", "done"),
+        FM.run("--project-mark", _fm_k["NGC1499"], "framed")]
+with open(os.path.join(FM.state, "project-marks.json"), "w", encoding="utf-8") as f:
+    f.write('{"datasets": {broken')
+_fm5 = FM.run("--project-mark", _fm_k["NGC1499"], "done")
+_fm5_text = open(os.path.join(FM.state, "project-marks.json"), encoding="utf-8").read()
+check("FM the one gate for a finished picture (finals_resolve) passes only a picture that is inside Final Astro "
+      "Images: not a path that climbs out, one behind a link, a file that is not a picture, one that is not there, "
+      "an absolute path or a folder; the chooser's list holds the pictures only; a link to a file outside, a dataset "
+      "the list does not hold and a word that is not a mark are refused; a marks file that cannot be read is left "
+      "exactly as it is",
+      lambda: _fm_res[:9] == [True, True, False, False, False, False, False, False, False]
+      and sorted(_fm_res[9]) == ["M33 S50 Pro Starfront.jpg", "sub/print-ready-final.tif"]
+      and [r.returncode for r in _fm4] == [1, 1, 1] and "is not a picture inside Final Astro Images" in _fm4[0].stderr
+      and "has no dataset called" in _fm4[1].stderr and "is not a mark" in _fm4[2].stderr
+      and _fm5.returncode == 1 and "could not be read" in _fm5.stderr and _fm5_text == '{"datasets": {broken',
+      json.dumps(_fm_res) + "".join(r.stderr[-150:] for r in _fm4) + _fm5.stderr[-200:])
+shutil.rmtree(FM.root, ignore_errors=True)
+
 summary()
 sys.exit(1 if FAIL else 0)

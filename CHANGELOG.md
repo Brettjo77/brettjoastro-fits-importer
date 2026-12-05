@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.15.0 (2026-12-05): processed, saved, printed, and the finished picture on the card
+
+Brett: "What's the best way of me telling you I have processed, saved the JPGs/TIFs and have printed... and then when marked complete, it gives me the link to open the final image." His choices: Done stays automatic, with a picker and a Mark done button; printed is a tick on the Done card; the picture is a preview on the card that opens it.
+
+- **Done still happens by itself**: save the JPG or TIF in `Final Astro Images` with the object and the scope in its name. For the Starfront Seestar, "S50 Pro Starfront", "S50P Starfront" or just "Starfront" in the name now works (before, only "S50P-Starfront" did, and "S50 Pro Starfront" was credited to the home S50 Pro).
+- **Link a picture…** on every card and row: the newest pictures in Final Astro Images, with previews; click the one that is this project's. No renaming. A linked picture is that project's finished picture whatever its name says, and leaves the "match nothing" list.
+- **Mark done**: moves a project to Done now, with or without a picture ("finished · marked done Sat 5 Dec"). **Undo Mark done** takes it back.
+- **Mark printed** on a Done card: a green "✓ Printed Sat 5 Dec" badge. **Not printed** undoes it. Printed never changes where the card sits.
+- **The finished picture on the Done card**: a small preview. Click it, or **Open picture**, and it opens in the computer's own viewer; **Open its folder** opens the folder it is in. On the Observatory board, the list, and the To process tab.
+- These facts are kept in `project-marks.json` in this computer's state folder, and set from the page or with `--project-mark DATASET done|not-done|printed|not-printed|link|unlink [PICTURE]`. They travel to the other computer and the phone inside the published list, as the states do. Marks are set on the computer whose own list it is (the PC).
+- Previews: with Pillow installed (`py -3 -m pip install --user pillow`) every picture gets a small preview, TIFs included, kept in the state folder's `final-thumbs`. Without it a JPG or PNG is shown as it is and a TIF shows "TIF" in a tile; everything else works the same.
+- Only a picture inside Final Astro Images can be opened or previewed (`finals_resolve`: no absolute paths, no `..`, no links or junctions, pictures only).
+- Tests: engine chain FM (4), panel FM checks (3). One old panel check no longer depends on today's date (its pretend frames were dated 5 Nov, and 30 nights later the card it reads emptied).
+
+Mac / Windows: the same on both (on the Mac, `ASTRO_FINALS_DIR` must name the folder, as before).
+
+1203 end-to-end checks (941 engine + 262 panel). On Linux here: engine 935 passed, 4 skipped, the two Mac/PC-only owner lines; panel 262 passed.
+
 ## 1.14.2 (2026-12-04): the live terminal shows the newest line at the top
 
 Brett, watching the sunrise pull on the Starfront page: "can I have this logging the other way... so newest at the top..?"

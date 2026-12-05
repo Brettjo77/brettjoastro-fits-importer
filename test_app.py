@@ -1508,6 +1508,14 @@ os.makedirs(os.path.dirname(ad_siril))
 with open(ad_siril, "w") as f:
     f.write("#!/bin/sh\n")
 envd.env.update({"ASTRO_OBSERVATORY_DATASET": ad_ds, "ASTRO_SIRIL_EXE": ad_siril})
+# 1.15.0: a Final Astro Images folder with a JPG, a TIF and something that is not a picture
+ad_fin = os.path.join(envd.root, "finals")
+os.makedirs(os.path.join(ad_fin, "prints"))
+for _n, _b in (("Wizard final.jpg", b"\xff\xd8\xff a jpg, not a real one"), ("prints/Wizard print.tif", b"II*\0 a tif, not a real one"),
+               ("run-me.exe", b"MZ")):
+    with open(os.path.join(ad_fin, *_n.split("/")), "wb") as f:
+        f.write(_b)
+envd.env["ASTRO_FINALS_DIR"] = ad_fin
 
 def ad_tree():
     out = {}
@@ -1644,6 +1652,11 @@ try:
         fx2["projects"]["projects"][0]["datasets"].append(
             {"key": "NGC7380|S30|Shinfield", "scope": "S30", "scope_name": "Seestar S30", "status": "capturing", "capture_state": "open",
              "nights": 1, "integration_seconds": 100, "last_session": "2026-10-08", "locations": [], "archive_rel": None})
+        fx2["projects"]["projects"][0]["datasets"].append(
+            {"key": "NGC7380|S50|Shinfield", "scope": "S50", "scope_name": "Seestar S50", "status": "done", "capture_state": "auto",
+             "nights": 2, "integration_seconds": 7200, "last_session": "2026-08-01", "locations": [], "archive_rel": None,
+             "reason": "finished · final of Sun 2 Aug", "done_by": "picture", "printed": "2026-08-09",
+             "final_files": [{"name": "Wizard <i>final</i>.jpg", "rel": "prints/Wizard \"final\".jpg", "saved": "2026-08-02", "linked": True}]})
         fx3 = json.loads(json.dumps(fx2)); fx3["canMark"] = False
         h2 = ("let deskSel=null;\n" + "\n".join(pieces) +
               f"\nprocess.stdout.write(projectsHtml({json.dumps(fx2)}));\n"
@@ -1672,6 +1685,21 @@ try:
               and m_here.count('class="ad-row') == 2 and "data-ckey" not in m_nomark and "Ready to process now" not in m_nomark
               and "Nothing of Askar FRA400 is on this PC now." in m_none and "undefined" not in m_all + m_here + m_none,
               (r2.stderr or m_all)[-1500:])
+        check("FM (1.15.0) a Done row shows its finished picture as a preview that opens it (the name and path escaped), "
+              "Open picture and Open its folder, a 'Printed' badge with the day and 'Not printed' to undo; a row that is "
+              "not done has Mark done; every row that may be marked has 'Link a picture…'; on a computer showing the "
+              "other's published list the picture and the badge still show, the marking buttons do not",
+              r2.returncode == 0
+              and 'class="ad-thumb" data-fopen="prints/Wizard &quot;final&quot;.jpg"' in m_all
+              and 'src="/api/finals/thumb?rel=prints%2FWizard%20%22final%22.jpg"' in m_all and "<i>final</i>" not in m_all
+              and ">Open picture</button>" in m_all and 'data-ffolder="prints/Wizard &quot;final&quot;.jpg">Open its folder</button>' in m_all
+              and '<span class="printed">✓ Printed 9 Aug 2026</span>' in m_all
+              and 'data-mkey="NGC7380|S50|Shinfield" data-mwhat="not-printed">Not printed</button>' in m_all
+              and m_all.count('data-mwhat="done"') == 4 and 'data-mkey="NGC7380|S50|Shinfield" data-mwhat="done"' not in m_all
+              and m_all.count("data-mpick=") == 5
+              and 'class="ad-thumb" data-fopen=' in m_nomark and "✓ Printed 9 Aug 2026" in m_nomark
+              and "data-mkey" not in m_nomark and "data-mpick" not in m_nomark,
+              (r2.stderr or m_all)[-2500:])
         check("PL without projects.json the section says plainly what to run, and where",
               "hasn't been worked out on this computer yet" in missing and "py -3 x" in missing
               and 'id="deskRefresh"' in missing, missing[-300:])
@@ -1767,6 +1795,67 @@ try:
           and _cm_ok[0] == 200 and _cm_ok[1].get("ok") is True and "marked ready to process" in str(_cm_ok[1].get("words"))
           and _cm_file == {"NGC7380|S30P|Shinfield": "complete"},
           json.dumps([_cm0, _cm_no, _cm_bad, _cm_ok, _cm_file])[:900])
+    # ── 1.15.0: the finished picture and the hand-set marks ──
+    def _fm_raw(path, body=None, token=True):
+        h = {"Content-Type": "application/json", **({"X-Astro-Token": TOKEN["v"]} if token else {})}
+        req = urllib.request.Request(URLD + path, data=None if body is None else json.dumps(body).encode(),
+                                     headers=h if body is not None else {}, method="GET" if body is None else "POST")
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r_:
+                raw = r_.read()
+                return r_.status, r_.headers.get("Content-Type"), raw
+        except urllib.error.HTTPError as e_:
+            return e_.code, e_.headers.get("Content-Type"), e_.read()
+    _q = urllib.parse.quote
+    _fm_t1 = _fm_raw("/api/finals/thumb?rel=" + _q("Wizard final.jpg"))
+    _fm_t_bad = [_fm_raw("/api/finals/thumb?rel=" + _q(r_))[0] for r_ in
+                 ("prints/Wizard print.tif", "run-me.exe", "../finals/Wizard final.jpg", "/etc/passwd", "nothing.jpg", "")]
+    _fm_rec = api("/api/finals/recent", url=URLD)
+    _fm_opens0 = len(teh.os_calls(envd.root, "open"))
+    _fm_o = [_fm_raw("/api/finals/open", {"rel": "Wizard final.jpg"}, token=False)[0],
+             _fm_raw("/api/finals/open", {"rel": "run-me.exe"})[0], _fm_raw("/api/finals/open", {"rel": "../x.jpg"})[0],
+             json.loads(_fm_raw("/api/finals/open", {"rel": "Wizard final.jpg"})[2]),
+             json.loads(_fm_raw("/api/finals/open", {"rel": "prints/Wizard print.tif", "folder": True})[2])]
+    _fm_opened = [c_.get("target") for c_ in teh.os_calls(envd.root, "open")[_fm_opens0:]]
+    check("FM (1.15.0) a finished picture's preview is served only for a picture inside Final Astro Images (the JPG as "
+          "an image; a TIF with no preview, a program, a path that climbs out, an absolute path, a missing file and no "
+          "name at all are 404); the chooser's list holds the two pictures; Open picture needs the panel's token, "
+          "refuses anything but such a picture, and opens the file or, asked for the folder, its folder",
+          _fm_t1[0] == 200 and str(_fm_t1[1]).startswith("image/") and len(_fm_t1[2]) > 0
+          and _fm_t_bad == [404] * 6
+          and _fm_rec.get("ok") is True and sorted(f_["rel"] for f_ in _fm_rec["files"]) == ["Wizard final.jpg", "prints/Wizard print.tif"]
+          and _fm_o[:3] == [403, 400, 400] and _fm_o[3].get("ok") is True and _fm_o[4].get("ok") is True
+          and _fm_opened == [os.path.join(ad_fin, "Wizard final.jpg"), os.path.join(ad_fin, "prints")],
+          json.dumps([_fm_t1[:2], _fm_t_bad, _fm_rec, _fm_o, _fm_opened], default=str)[:1200])
+    with open(_pjf, "w", encoding="utf-8") as f:
+        json.dump(_pj_doc, f)
+    _mkf = os.path.join(envd.state, "project-marks.json")
+    _K = "NGC7380|S30P|Shinfield"
+    def _mk(body, token=True):
+        st_, _ct, raw_ = _fm_raw("/api/projects/mark", body, token=token)
+        return st_, (json.loads(raw_.decode() or "{}") if st_ != 403 else {})
+    _mk_bad = [_mk({"key": _K, "what": "done"}, token=False)[0], _mk({"key": 7, "what": "done"})[0],
+               _mk({"key": _K, "what": "framed"}), _mk({"key": "No|Such|Thing", "what": "done"}),
+               _mk({"key": _K, "what": "link", "rel": "run-me.exe"})]
+    _mk_none = os.path.exists(_mkf)
+    _mk_ok = [_mk({"key": _K, "what": "printed"}), _mk({"key": _K, "what": "link", "rel": "prints/Wizard print.tif"})]
+    _mk_file = json.load(open(_mkf, encoding="utf-8")) if os.path.exists(_mkf) else None
+    if os.path.exists(_mkf):
+        os.remove(_mkf)
+    with open(_pjf, "w", encoding="utf-8") as f:
+        f.write(_pj_was)
+    check("FM (1.15.0) /api/projects/mark: Mark printed and Link a picture need the panel's token; a key that is not "
+          "text, a word that is not a mark, a dataset the list does not hold and a file that is not a picture in Final "
+          "Astro Images are refused in words and write nothing; good ones are written into this computer's "
+          "project-marks.json and the list is worked out again",
+          _mk_bad[0] == 403 and _mk_bad[1] == 400 and _mk_bad[2][0] == 409 and "is not a mark" in str(_mk_bad[2][1].get("error"))
+          and _mk_bad[3][0] == 409 and "has no dataset called" in str(_mk_bad[3][1].get("error"))
+          and _mk_bad[4][0] == 409 and "is not a picture inside Final Astro Images" in str(_mk_bad[4][1].get("error"))
+          and _mk_none is False and all(r_[0] == 200 and r_[1].get("ok") is True for r_ in _mk_ok)
+          and "marked printed" in str(_mk_ok[0][1].get("words"))
+          and isinstance(_mk_file, dict) and list(_mk_file["datasets"]) == [_K]
+          and _mk_file["datasets"][_K]["finals"] == ["prints/Wizard print.tif"] and "at" in _mk_file["datasets"][_K]["printed"],
+          json.dumps([_mk_bad, _mk_ok, _mk_file])[:1200])
     opens_before = len(teh.os_calls(envd.root, "open"))
     r_open = api("/api/archive/open", {"rel": pj_ds["archive_rel"]}, url=URLD)
     opens_now = teh.os_calls(envd.root, "open")
@@ -2737,6 +2826,9 @@ process.stdout.write(JSON.stringify(out));
         f.write(_sf_fits(EXPTIME=10.0, GAIN=200, **{"DATE-OBS": "2026-11-06T03:30:00"}))
     with open(os.path.join(envs.root, "starfront-tunnel-up"), "w") as f:
         f.write("")
+    # the share's subs are stamped 5 Nov 2026 and the scan runs at the real time: the unit's card must not
+    # depend on today's date (5 Dec 2026: 30 nights on, the card lost its current project and two checks failed)
+    envs.env["ASTRO_ACTIVE_WINDOW_NIGHTS"] = "3650"
     envs.env.update({"ASTRO_CONTRACT_DIR": os.path.join(envs.root, "contract"), "ASTRO_SHIP_FOLDER": "pc",
                      "ASTRO_OBSERVATORY_TEMPLATE": os.path.join(envs.root, "astro-observatory.html"),
                      "ASTRO_SAMPLE_MINUTES": "0", "STARFRONT_SHARE": _sf_share})
