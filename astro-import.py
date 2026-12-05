@@ -57,7 +57,7 @@ from collections import defaultdict, deque
 from datetime import date, datetime, timedelta, timezone
 
 # One version for every platform (1.5.0: the Windows 11 edition joins the Mac).
-VERSION = "1.17.0"
+VERSION = "1.18.0"
 IS_WINDOWS = os.name == "nt"
 IS_MAC = sys.platform == "darwin"
 PLATFORM = "windows" if IS_WINDOWS else ("mac" if IS_MAC else "linux")
@@ -12837,42 +12837,42 @@ DASHBOARD_TEMPLATE = r"""<!DOCTYPE html>
 <title>BrettjoAstro FITS Importer — Status</title>
 <style>
 .viz-root{color-scheme:light;
- --page:#f9f9f7;--surface-1:#fcfcfb;--ink:#0b0b0b;--ink-2:#52514e;--muted:#898781;
- --grid:#e1e0d9;--baseline:#c3c2b7;--ring:rgba(11,11,11,.10);
+ --page:#f4f5f8;--surface-1:#ffffff;--ink:#101318;--ink-2:#4d545f;--muted:#646a74;
+ --grid:#e3e6ec;--baseline:#c5cad3;--ring:rgba(16,19,24,.09);--shadow:0 10px 30px rgba(16,19,24,.06);--good-ink:#0a7a0a;
  --series-1:#2a78d6;--series-2:#eb6834;--series-3:#1baf7a;
  --seq-250:#86b6ef;--good:#0ca30c;--warning:#fab219;--serious:#ec835a;--critical:#d03b3b;}
 @media (prefers-color-scheme: dark){:root:where(:not([data-theme="light"])) .viz-root{color-scheme:dark;
- --page:#0d0d0d;--surface-1:#1a1a19;--ink:#ffffff;--ink-2:#c3c2b7;--muted:#898781;
- --grid:#2c2c2a;--baseline:#383835;--ring:rgba(255,255,255,.10);
+ --page:#080b12;--surface-1:#10151f;--ink:#eef2f9;--ink-2:#aeb6c4;--muted:#7c8494;
+ --grid:#1c2330;--baseline:#2a3242;--ring:rgba(238,242,249,.10);--shadow:none;--good-ink:#3ecf3e;
  --series-1:#3987e5;--series-2:#d95926;--series-3:#199e70;--seq-250:#184f95;}}
 :root[data-theme="dark"] .viz-root{color-scheme:dark;
- --page:#0d0d0d;--surface-1:#1a1a19;--ink:#ffffff;--ink-2:#c3c2b7;--muted:#898781;
- --grid:#2c2c2a;--baseline:#383835;--ring:rgba(255,255,255,.10);
+ --page:#080b12;--surface-1:#10151f;--ink:#eef2f9;--ink-2:#aeb6c4;--muted:#7c8494;
+ --grid:#1c2330;--baseline:#2a3242;--ring:rgba(238,242,249,.10);--shadow:none;--good-ink:#3ecf3e;
  --series-1:#3987e5;--series-2:#d95926;--series-3:#199e70;--seq-250:#184f95;}
 *{box-sizing:border-box;margin:0}
-body{font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+body{font:14px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,"Segoe UI",sans-serif;letter-spacing:.1px}
 .viz-root{background:var(--page);color:var(--ink);min-height:100vh;padding:28px 32px 40px}
-.wrap{max-width:1060px;margin:0 auto}
-h1{font-size:20px;font-weight:650}
-.sub{color:var(--ink-2);margin-top:2px;font-size:13px}
+.wrap{max-width:none;margin:0 auto}
+h1{font-size:16.5px;font-weight:700;letter-spacing:.2px}
+.sub{color:var(--muted);margin-top:2px;font-size:12.5px}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:20px 0 14px}
-.tile{background:var(--surface-1);border:1px solid var(--ring);border-radius:10px;padding:12px 14px}
+.tile{background:var(--surface-1);border:1px solid var(--ring);border-radius:16px;padding:14px 16px;box-shadow:var(--shadow)}
 .tile .v{font-size:24px;font-weight:650;margin-top:2px}
-.tile .k{color:var(--muted);font-size:12px}
-.tile .s{color:var(--ink-2);font-size:12px;margin-top:2px}
-.card{background:var(--surface-1);border:1px solid var(--ring);border-radius:10px;padding:16px 18px;margin:12px 0}
-.card h2{font-size:13.5px;font-weight:650;margin-bottom:2px}
-.card .note{color:var(--muted);font-size:12px;margin-bottom:10px}
+.tile .k{color:var(--muted);font-size:12.5px}
+.tile .s{color:var(--ink-2);font-size:12.5px;margin-top:2px}
+.card{background:var(--surface-1);border:1px solid var(--ring);border-radius:16px;padding:18px 20px;margin:12px 0;box-shadow:var(--shadow)}
+.card h2{font-size:12.5px;font-weight:650;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);margin-bottom:6px}
+.card .note{color:var(--muted);font-size:12.5px;margin-bottom:10px}
 .storage{height:10px;border-radius:5px;background:var(--grid);overflow:hidden;margin:8px 0 4px}
 .storage>div{height:100%;background:var(--series-1)}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
-th{color:var(--muted);font-size:11.5px;text-transform:uppercase;letter-spacing:.04em;
+th{color:var(--muted);font-size:12.5px;text-transform:uppercase;letter-spacing:.04em;
    text-align:left;font-weight:600;padding:6px 8px;border-bottom:1px solid var(--grid)}
 td{padding:7px 8px;border-bottom:1px solid var(--grid);font-size:13px}
 td.num,th.num{text-align:right}
 tr:last-child td{border-bottom:none}
-.chip{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--ink-2)}
-.chip .dot{width:8px;height:8px;border-radius:50%}
+.chip{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;color:var(--ink-2)}
+.chip .dot{width:9px;height:9px;border-radius:2px}   /* a square: verification, never a scope's round dot (1.18.0) */
 .rowlab{display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:3px}
 .rowlab b{font-weight:600}.rowlab span{color:var(--ink-2)}
 .hbar{height:14px;border-radius:0 4px 4px 0;margin-bottom:10px}
@@ -12882,9 +12882,9 @@ tr:last-child td{border-bottom:none}
 .events .t{color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
 svg text{font:11px system-ui,-apple-system,"Segoe UI",sans-serif;fill:var(--muted)}
 .tip{position:fixed;pointer-events:none;background:var(--surface-1);border:1px solid var(--ring);
-     border-radius:8px;padding:6px 9px;font-size:12px;color:var(--ink);box-shadow:0 4px 14px rgba(0,0,0,.12);
+     border-radius:8px;padding:6px 9px;font-size:12.5px;color:var(--ink);box-shadow:0 4px 14px rgba(0,0,0,.12);
      display:none;z-index:9}
-.foot{color:var(--muted);font-size:11.5px;margin-top:18px}
+.foot{color:var(--muted);font-size:12.5px;margin-top:18px}
 .stack{display:flex;height:12px;border-radius:6px;overflow:hidden;background:var(--grid);margin:5px 0 3px}
 .stack>span{height:100%}
 .fold{padding:10px 0;border-bottom:1px solid var(--grid)}
@@ -12976,7 +12976,7 @@ $("#tiles").innerHTML = tiles.map(t=>`<div class="tile"><div class="k">${esc(t[0
     const tot=K.reduce((a,k)=>a+f.totals[k[0]].bytes,0)||1;
     const bar=K.map(k=>f.totals[k[0]].bytes?`<span title="${esc(k[2])}: ${fmtGB(f.totals[k[0]].bytes)}" style="width:${100*f.totals[k[0]].bytes/tot}%;background:var(${k[1]})"></span>`:"").join("");
     let v;
-    if(f.wholeSafe) v=`<b style="color:var(--good)">✓ The whole folder is safe to delete</b> (${fmtGB(f.totals.safe.bytes)})`;
+    if(f.wholeSafe) v=`<b style="color:var(--good-ink)">✓ The whole folder is safe to delete</b> (${fmtGB(f.totals.safe.bytes)})`;
     else if(f.safeDays.length) v=`<b>Safe on their own:</b> `+f.safeDays.map(d=>`${esc(d.name)} (${fmtGB(d.bytes)})`).join(", ")+". Keep the rest of the folder.";
     else if(f.totals.safe.bytes) v=`Some frames are safe, but no Day folder is safe as a whole yet. Keep the folder.`;
     else v=`Keep: nothing here has been re-checked in the archive yet.`;

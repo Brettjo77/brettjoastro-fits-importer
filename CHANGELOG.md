@@ -1,15 +1,53 @@
 # Changelog
 
+## 1.18.0 (2026-12-05): one light look, a mark you can see, and a five-reviewer pass (the usability review, step 3)
+
+Brett: "when I mark done in the Observatory... I want marked done to also have been acknowledged here" (the To process tab), then "spin up a load of reviewer / code fixing agents". Five reviewers went through 1.17.0 and this release: the changed code, the To process tab in a browser, the Observatory in light and dark, the look across all six tabs, and the tests.
+
+**A mark is answered where you are looking**
+- After Mark done, Mark printed, Link a picture or Mark ready to process, from the To process tab, a project's page or the Observatory, the To process list comes back with that row ringed in green, its section open, and the words under it ("Marked done. It is under Done now."). It waits up to ten minutes for you to come to the tab, is brought into view once, and goes 30 seconds after you have seen it.
+- A Done row carries a green **✓ Done** pill ("· marked by you" when it was your mark).
+- The sections stay as you left them: one you folded stays folded when the list is redrawn. A search opens them all while you type and puts them back after.
+
+**One light look**
+- The Observatory's cream page and navy header are now the Import tab's cool grey page, white cards and charcoal text, header included. It opens light; the moon button still switches to dark and remembers.
+- The Ledger has the same greys, card shape, headings and shadows.
+- A status light is a small square; a round dot is always a telescope.
+- Text contrast: link blue and warning orange are a shade darker (both were just under the 4.5:1 line); greyed-out buttons are less washed out. No text on the panel is under 12 px now (1.16.0 said 12.5 and was wrong: tags were 10.5).
+
+**Found by the reviewers and fixed**
+- The search box ate the spaces you typed.
+- With a project open, every keystroke in the search re-read its archive folder.
+- A slow folder listing could overwrite the project you had clicked since.
+- In a narrow window, a folder that could not be read left a Back button that did nothing.
+- The right side said "Working out what's ready…" for ever when the list had not been built.
+- An archive that could not be read was only said inside the folded Folders section.
+- The focus ring on a project's name was cut off.
+- Link a picture: Escape only worked with the focus inside the box, and Tab walked out of it.
+- A log hidden by hand during a job stayed hidden when the job failed.
+- The line "N still capturing, N done" counted every scope while the chips counted the one picked.
+- The Observatory's amber warning line was pale yellow on the new white header (1.4:1), and three chips in its Key were unreadable.
+- "Bodes" now finds Bode's Galaxy.
+- The button reads **← Back to the list**.
+
+Left as it is, for Brett to decide: a computer set to dark mode shows the panel and Ledger dark and the Observatory light; a picture already linked to one project can be linked to a second without a question.
+
+Tests: 12 new panel checks (rows, the project page, the summary, the acknowledgement, section memory, the pane's and the log's glue in a fake DOM, the light look's colours, the font floor), each shown to fail when its behaviour is removed.
+
+Mac / Windows: the same on both.
+
+1224 end-to-end checks (943 engine + 281 panel). On Linux here: engine 937 passed, 4 skipped, the two Mac/PC-only owner lines; panel 281 passed.
+
 ## 1.17.0 (2026-12-05): To process, redesigned (the usability review, step 2)
 
 The review's four checks for this tab were: can I find a project by typing, can I see three projects without scrolling, does the right side tell me something before I click, can I do it all from the keyboard.
 
 - **Search projects** at the top: type a name, a catalogue code or a scope (any case, spaces don't matter) and the list narrows as you type.
-- **Stage chips** under it: To process 3 · In progress 1 · Still capturing 7 · Done 1. Click one to jump to that section. The long explanation is folded into **How readiness works** at the bottom, and the warnings into one line ("2 notes about this list · View details").
+- **Stage chips** under it: To process 3 · In progress 1 · Still capturing 7 · Done 1 (and Samples when there are any). Click one to jump to that section. The long explanation is folded into **How readiness works** at the bottom, and the warnings into one line ("2 notes about this list · View details").
 - **Compact rows.** Name and hours; scope and where the frames are; the reason on one line; the actions on one line. At 1280 × 720 the first project row used to start 397 px down and only one fitted; now three fit (measured in a browser).
 - **The right side is useful before you click:** "Ready on this PC" lists what you can process now from this computer's disk. Click a project's name and it shows that project: its state and why, hours, nights, frames, calibration, where the files are, the finished picture, the same buttons as its row, then its folder on the archive with nights and masters. A project with no archive folder yet still has its page.
 - **Folders on the archive** (the old list) is a closed section under the projects; its box is labelled "Find an archive folder".
-- **Narrow windows:** a project's details open as their own view with **← Back to results**; your search and place in the list are kept.
+- **Narrow windows:** a project's details open as their own view with **← Back to the list**; your search and place in the list are kept.
 - **Keyboard:** a row is no longer one big button with buttons inside it. The project's name is the link to its details, every action is its own stop and says which project it is for ("Open California Nebula in Finder"), and the focus ring is drawn on purpose.
 - **Refresh now** sits beside "Worked out …" at the bottom of the list, where the date it refreshes is.
 - **Import tab:** when nothing is running the Activity log is one line (its latest), with **Show the log**; it opens by itself during a job and when the last job left an error. Rescan, Refresh report and Eject stay together when the header wraps.

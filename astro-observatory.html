@@ -57,35 +57,70 @@
 @media (prefers-color-scheme: light){
   :root:not([data-theme="dark"]){
     color-scheme:light;
-    --page:#eeeae0; --card:#fffefb; --card2:#f6f3eb; --line:#d9d3c5; --grid:#e8e3d7;
-    --wash:rgba(26,25,38,.05); --wash2:rgba(26,25,38,.09); --track:#e2ddd1; --shadow:0 1px 2px rgba(26,25,38,.06); --shadow-hover:0 6px 18px rgba(26,25,38,.10);
-    --ink:#15141f; --ink2:#403e52; --muted:#625f74; --faint:#a39fae;
-    --moon-glow:rgba(26,25,38,.075); --sel-col:rgba(15,127,149,.12); --moon-lit:#e2bd3c; --moon-dark:#d9d3c5;
-    --st-live-ink:#086b80; --st-live-tint:#dcf2f6; --st-live-line:#9ed3df;
-    --st-work-bg:#0f7f95; --st-work-ink:#fffdf9;
-    --st-action-bg:#1a1926; --st-action-ink:#fffdf9;
-    --st-quiet-ink:#625f74; --st-quiet-line:#c4bfb2;
-    --attn-wash:#fbf1dc; --attn-line:#ecd9b0; --attn-ink:#1a1926; --attn-glyph:#7a4a12;
-    --quiet-band:rgba(26,25,38,.045); --today-line:#15141f;
+    /* 1.18.0: one light look. The Import tab's cool grey, white cards, charcoal ink, blue accent; green = confirmed, amber = attention */
+    --page:#f4f5f8; --card:#ffffff; --card2:#f8f9fb; --line:#dfe2e8; --grid:#e8eaef;
+    --wash:rgba(16,19,24,.05); --wash2:rgba(16,19,24,.09); --track:#e3e6ec; --shadow:0 1px 2px rgba(16,19,24,.06); --shadow-hover:0 6px 18px rgba(16,19,24,.10);
+    --ink:#101318; --ink2:#4d545f; --muted:#646a74; --faint:#a3a8b1;
+    --sky1:#ffffff; --sky2:#ffffff; --sky3:#f8f9fb; --sky-ink:#101318; --sky-ink2:#4d545f; --sky-muted:#646a74; --sky-line:rgba(16,19,24,.12); --sky-wash:rgba(16,19,24,.05);
+    --moon-glow:rgba(16,19,24,.075); --sel-col:rgba(33,107,198,.12); --moon-lit:#e2bd3c; --moon-dark:#dfe2e8;
+    --st-live-ink:#1d5fae; --st-live-tint:#e4eefb; --st-live-line:#a9c8f0;
+    --st-work-bg:#216bc6; --st-work-ink:#ffffff;
+    --st-action-bg:#101318; --st-action-ink:#ffffff;
+    --st-quiet-ink:#646a74; --st-quiet-line:#c5cad3;
+    --attn-wash:#fdf3dc; --attn-line:#ecd9b0; --attn-ink:#101318; --attn-glyph:#8a5a00;
+    --quiet-band:rgba(16,19,24,.045); --today-line:#101318;
     --heat1:#d7e4f6; --heat2:#a9c5ea; --heat3:#6f9ad8; --heat4:#3f6fbe; --heat5:#1f4687;
-    --focus:#0f7f95; --tip-bg:#1a1926; --tip-ink:#f1efe8; --tip-ink2:#c1c5d9;
+    --focus:#216bc6; --tip-bg:#101318; --tip-ink:#f4f5f8; --tip-ink2:#c3c8d2;
+    --led:#0ca30c; --led-stale:#8a909b;
   }
 }
 :root[data-theme="light"]{
   color-scheme:light;
-  --page:#eeeae0; --card:#fffefb; --card2:#f6f3eb; --line:#d9d3c5; --grid:#e8e3d7;
-  --wash:rgba(26,25,38,.05); --wash2:rgba(26,25,38,.09); --track:#e2ddd1; --shadow:0 1px 2px rgba(26,25,38,.06); --shadow-hover:0 6px 18px rgba(26,25,38,.10);
-  --ink:#15141f; --ink2:#403e52; --muted:#625f74; --faint:#a39fae;
-  --moon-glow:rgba(26,25,38,.075); --sel-col:rgba(15,127,149,.12); --moon-lit:#e2bd3c; --moon-dark:#d9d3c5;
-  --st-live-ink:#086b80; --st-live-tint:#dcf2f6; --st-live-line:#9ed3df;
-  --st-work-bg:#0f7f95; --st-work-ink:#fffdf9;
-  --st-action-bg:#1a1926; --st-action-ink:#fffdf9;
-  --st-quiet-ink:#625f74; --st-quiet-line:#c4bfb2;
-  --attn-wash:#fbf1dc; --attn-line:#ecd9b0; --attn-ink:#1a1926; --attn-glyph:#7a4a12;
-  --quiet-band:rgba(26,25,38,.045); --today-line:#15141f;
+  /* 1.18.0: one light look. The Import tab's cool grey, white cards, charcoal ink, blue accent; green = confirmed, amber = attention */
+  --page:#f4f5f8; --card:#ffffff; --card2:#f8f9fb; --line:#dfe2e8; --grid:#e8eaef;
+  --wash:rgba(16,19,24,.05); --wash2:rgba(16,19,24,.09); --track:#e3e6ec; --shadow:0 1px 2px rgba(16,19,24,.06); --shadow-hover:0 6px 18px rgba(16,19,24,.10);
+  --ink:#101318; --ink2:#4d545f; --muted:#646a74; --faint:#a3a8b1;
+  --sky1:#ffffff; --sky2:#ffffff; --sky3:#f8f9fb; --sky-ink:#101318; --sky-ink2:#4d545f; --sky-muted:#646a74; --sky-line:rgba(16,19,24,.12); --sky-wash:rgba(16,19,24,.05);
+  --moon-glow:rgba(16,19,24,.075); --sel-col:rgba(33,107,198,.12); --moon-lit:#e2bd3c; --moon-dark:#dfe2e8;
+  --st-live-ink:#1d5fae; --st-live-tint:#e4eefb; --st-live-line:#a9c8f0;
+  --st-work-bg:#216bc6; --st-work-ink:#ffffff;
+  --st-action-bg:#101318; --st-action-ink:#ffffff;
+  --st-quiet-ink:#646a74; --st-quiet-line:#c5cad3;
+  --attn-wash:#fdf3dc; --attn-line:#ecd9b0; --attn-ink:#101318; --attn-glyph:#8a5a00;
+  --quiet-band:rgba(16,19,24,.045); --today-line:#101318;
   --heat1:#d7e4f6; --heat2:#a9c5ea; --heat3:#6f9ad8; --heat4:#3f6fbe; --heat5:#1f4687;
-  --focus:#0f7f95; --tip-bg:#1a1926; --tip-ink:#f1efe8; --tip-ink2:#c1c5d9;
+  --focus:#216bc6; --tip-bg:#101318; --tip-ink:#f4f5f8; --tip-ink2:#c3c8d2;
+  --led:#0ca30c; --led-stale:#8a909b;
 }
+/* 1.18.0: one light look. Shapes and type as the Import tab's, in the light theme only; the dark theme is as it was */
+:root[data-theme="light"]{ --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,"Segoe UI",sans-serif; --shadow:0 10px 30px rgba(16,19,24,.06); }
+:root[data-theme="light"] body{line-height:1.5;letter-spacing:.1px}
+:root[data-theme="light"] .card,:root[data-theme="light"] .ucard,:root[data-theme="light"] .uline,:root[data-theme="light"] details.fold{border-radius:16px}
+:root[data-theme="light"] .btn,:root[data-theme="light"] .theme,:root[data-theme="light"] select.ctl,:root[data-theme="light"] input.ctl{border-radius:9px;border-color:rgba(16,19,24,.14)}
+:root[data-theme="light"] .btn,:root[data-theme="light"] .btn.sky{background:#fff;color:var(--ink);font-weight:500}
+:root[data-theme="light"] .btn:hover{background:#fff;border-color:#216bc6;color:#216bc6}
+:root[data-theme="light"] .find input.ctl{background:#f8f9fb}
+:root[data-theme="light"] .find input.ctl:focus-visible{background:#fff}
+:root[data-theme="light"] .eyebrow:not(#mastEyebrow),:root[data-theme="light"] .colhead{font-size:12.5px;font-weight:650;letter-spacing:.09em}
+:root[data-theme="light"] .st{font-size:12.5px;text-transform:none;letter-spacing:0}
+:root[data-theme="light"] .st-done{background:#e5f4e4;color:#1d5a23;border-color:transparent}
+/* the attention line and the camera chip were pale yellow for the old dark header */
+:root[data-theme="light"] .status.amber,:root[data-theme="light"] .status.amber b{color:var(--ink)}
+:root[data-theme="light"] .status.amber .more{color:var(--ink2)}
+:root[data-theme="light"] .status.amber svg{color:var(--attn-glyph)}
+:root[data-theme="light"] .status.amber .led{background:#b97900;box-shadow:none}
+:root[data-theme="light"] .status .led{box-shadow:none}
+:root[data-theme="light"] .camchip{color:#6b4700;background:var(--attn-wash);border-color:var(--attn-line)}
+/* the Key fold, the stars, the archive band and the bar were drawn for a dark band */
+:root[data-theme="light"] .legend .st{--st-live-tint:#e4eefb;--st-live-ink:#1d5fae;--st-live-line:#a9c8f0;--st-work-bg:#216bc6;--st-work-ink:#fff;--st-action-bg:#101318;--st-action-ink:#fff;--st-quiet-ink:#646a74;--st-quiet-line:#c5cad3}
+:root[data-theme="light"] .legend .m i.band{background:rgba(16,19,24,.12)}
+:root[data-theme="light"] .legend .m i.glow{background:rgba(16,19,24,.16)}
+:root[data-theme="light"] .legend .m i.hatch{background:repeating-linear-gradient(45deg,var(--sky-ink2) 0 1.5px,transparent 1.5px 4px),var(--sky-wash)}
+:root[data-theme="light"] header.sky .stars{display:none}
+:root[data-theme="light"] .archhero{border:1px solid var(--line);box-shadow:var(--shadow)}
+:root[data-theme="light"] .navbar{box-shadow:0 1px 6px rgba(16,19,24,.08)}
+/* a status light is a square; a round dot is always a telescope (both themes) */
+html .status .led,html .live .led,html #toast .led{border-radius:2px}
 /* reduced motion: movement to 0, fades stay short, nothing loops */
 @media (prefers-reduced-motion: reduce){
   :root:not([data-motion="full"]){ --dur-micro:0ms; --dur-short:0ms; --dur-base:0ms; --dur-long:0ms; --dur-reveal:0ms; --dur-pop:0ms; --sweep:0ms; --stagger:0ms; --lift:0px; --loop:0; --dur-fade:120ms; --rscale:0; --dur-stars:120ms; }
@@ -1546,7 +1581,7 @@ let mem={};
 try{ mem=JSON.parse(localStorage.getItem("aao")||"{}")||{}; }catch(e){ mem={}; }
 if(typeof mem!=="object"||mem===null||Array.isArray(mem)) mem={};
 function remember(){ try{ localStorage.setItem("aao",JSON.stringify(mem)); }catch(e){} }
-if(mem.theme==="light"||mem.theme==="dark") document.documentElement.dataset.theme=mem.theme;
+document.documentElement.dataset.theme=mem.theme==="dark"?"dark":"light";   // 1.18.0: light unless Brett chose dark with the toggle
 
 /* ---------- tiny DOM helpers ---------- */
 function el(tag,cls,text){ const n=document.createElement(tag); if(cls) n.className=cls; if(text!=null) n.textContent=text; return n; }

@@ -1756,7 +1756,7 @@ try:
               and all("aria-label=" in b for b in re.findall(r"<button type=\"button\"[^>]*data-(?:xopen|mkey|mpick|ckey)=[^>]*>", a17) if 'data-cstate="auto"' not in b),
               a17[-1500:])
         check("TP (1.17.0) the right-hand pane: before a pick it says what is ready on this computer; for a picked project "
-              "its state and why, its numbers, where the files are, and Back to results; a key no longer in the list says so",
+              "its state and why, its numbers, where the files are, and Back to the list; a key no longer in the list says so",
               "Ready on this" in d17 and 'class="ad-title"' in d17
               and 'id="deskBack"' in e17 and 'class="ad-state2 st-' in e17 and 'class="ad-nums"' in e17
               and '<span class="k">Files</span>' in e17 and 'id="deskActMsg"' in e17
@@ -1773,6 +1773,512 @@ try:
               and _lv[5]["quiet"] is True and _lv[5]["last"]
               and '<span class="hbtns"><button id="btnScan">' in page and 'id="logToggle"' in page and "#logcard.quiet #log{display:none}" in page,
               (_li.stderr or _li.stdout)[-800:])
+        # ── what 1.17.0 and 1.18.0 added that no check above would miss (the coverage review of 5 Dec 2026) ──
+        _x_rows = [r_.split("</details>")[0] for r_ in re.split(r'(?=<div class="ad-row)', a17)[1:]]
+        _x_chips = lambda h: dict(re.findall(r'data-stage="(\w+)">[^<]+ <span class="n">(\d+)</span></a>', h))
+        _x_secs = lambda h: dict(re.findall(r'id="adsec-(\w+)"[^>]*><summary class="eyebrow">[^<]* · (\d+)</summary>', h))
+        _x_at = [a17.find(s_) for s_ in ('id="deskFind"', 'class="ad-stages"', '<details class="ad-warns', 'id="adsec-ready_to_process"',
+                                       'class="ad-note ad-worked"', 'id="deskRefresh"', '<details class="ad-how"')]
+        _x_w = node_script(node, "let deskSel=null, projSel=null;\n" + "\n".join(pieces) + r"""
+const f=__FX__, out={sp:projectsHtml(f,{find:"s30 "}), scoped:projectsHtml(f,{scope:"Askar FRA400"})};
+f.projects.warnings=["one mild note"]; out.one=projectsHtml(f); f.projects.warnings=[]; out.none=projectsHtml(f);
+f.projects.projects[0].name="Barnard’s Loop (Sh 2-276)"; out.apos=[projectsHtml(f,{find:"barnards loop"}), projectsHtml(f,{find:"Barnard's"}), projectsHtml(f,{find:"sh2 276"})].map(h=>h.split("data-prow=").length-1);
+process.stdout.write(JSON.stringify(out));
+""".replace("__FX__", json.dumps(fx2)), timeout=30)
+        _x_wo = json.loads(_x_w.stdout) if _x_w.returncode == 0 and _x_w.stdout.strip() else {}
+        check("TP (1.17.0) the list, held tighter: what was typed stays in Search projects when the list is drawn again, a "
+              "space at the end too (the next letter would join the last word without it); an apostrophe, a hyphen or a "
+              "bracket in a name need not be typed (1.18.0); a search opens the sections "
+              "that start folded (In progress, Done); each stage chip carries its section's count, and a search leaves "
+              "chips only for the stages it found; the notes are ONE folded line with their number ('2 notes', '1 note', "
+              "nothing at all with nothing to say) and the note that matters keeps its colour; the order is Search, chips, "
+              "notes, the sections, then 'Worked out …' with Refresh now (once, and not in the head) and How readiness "
+              "works last; with a scope chosen the line under the list counts that scope only",
+              'id="deskFind" type="search" placeholder="Search projects" aria-label="Search projects" value="s30 PRO">' in b17
+              and _x_w.returncode == 0 and 'aria-label="Search projects" value="s30 ">' in _x_wo.get("sp", "")
+              and _x_wo["sp"].count("data-prow=") == 2 and _x_wo["apos"] == [5, 5, 5]
+              and 'id="adsec-in_progress">' in a17 and 'id="adsec-done">' in a17
+              and 'id="adsec-in_progress" open>' in n17 and 'id="adsec-done" open>' in n17
+              and _x_chips(a17) == _x_secs(a17) == {"ready_to_process": "1", "in_progress": "1", "capturing": "2", "done": "1"}
+              and _x_chips(b17) == _x_secs(b17) == {"capturing": "1"}
+              and '<details class="ad-warns bad"><summary>⚠ 2 notes about this list · View details</summary>'
+                  '<p class="ad-note">⚠ one warning</p><p class="ad-warn">⚠ 43 unrecognised targets' in a17
+              and a17.count("⚠ one warning") == 1
+              and '<details class="ad-warns"><summary>⚠ 1 note about this list · View details</summary>' in _x_wo["one"]
+              and "ad-warns" not in _x_wo["none"] and "⚠" not in _x_wo["none"]
+              and all(i_ >= 0 for i_ in _x_at) and _x_at == sorted(_x_at)
+              and a17.count('id="deskRefresh"') == 1
+              and 'id="deskRefresh"' not in a17[a17.find('<div class="ad-head">'):a17.find('class="ad-stages"')]
+              and "2 still capturing (the first is ready from 23 Oct 2026), 1 done.</p>" in a17
+              and ">0 still capturing, 0 done.</p>" in _x_wo["scoped"],
+              (_x_w.stderr or json.dumps([_x_at, _x_chips(a17), _x_secs(a17), _x_chips(b17)]))[-800:])
+        _x_inline = lambda r_: all(r_.find('<div class="ad-fin">') < m_.start() < r_.find('<div class="tstats">') for m_ in re.finditer(
+            r'data-xopen=|data-ckey=|data-mkey=|data-mpick=|data-ffolder=|class="ad-nowhere"|class="donepill"|class="printed"', r_))
+        _x_btns = [b_ for r_ in _x_rows for b_ in re.findall(r"<button\b[^>]*>", r_)]
+        _x_s30 = next((r_ for r_ in _x_rows if 'data-prow="NGC7380|S30|Shinfield"' in r_), "")
+        _x_s30p = next((r_ for r_ in _x_rows if 'data-prow="NGC7380|S30P|Shinfield"' in r_), "")
+        check("TP (1.17.0) the compact row, held tighter: ONE action line per row, and the mark, the picture links, the "
+              "badges and Open in Finder are all on it (nothing beside or under the row); the reason line carries its "
+              "whole text, calibration too, as its tooltip; every button of a row, the picture's preview and its two links "
+              "included, is named for its project (the Undo of a hand-set ready or open mark is not held to that yet); "
+              "a row found nowhere says so once, in its chip, and a row with frames and no "
+              "archive folder says that",
+              len(_x_rows) == a17.count("data-prow=") == 5
+              and all(r_.count('<div class="ad-fin">') == 1 and _x_inline(r_) for r_ in _x_rows)
+              and a17.count('<div class="tnote" title="') == 5
+              and '<div class="tnote" title="nothing new since 1 Sep 2026 · marked complete by you · calibration: 20 darks · 50 bias · no flats">' in a17
+              and len(_x_btns) == 18
+              and all("Wizard &lt;b&gt;Nebula&lt;/b&gt;" in (re.search(r'aria-label="([^"]*)"', b_) or [0, ""])[1]
+                      for b_ in _x_btns if 'data-cstate="auto"' not in b_)      # drop this "if" once the two Undo buttons are named
+              and "ad-nowhere" not in _x_s30 and _x_s30.count("not found anywhere") == 1
+              and '<span class="ad-nowhere">no folder on the archive</span>' in _x_s30p,
+              json.dumps([len(_x_btns)] + _x_btns)[-1500:])
+        # the right-hand pane, each branch (the TP check above sees one project's page and the "nothing here" summary only)
+        _x_fr = json.loads(json.dumps(fx2))
+        _x_fr["projects"]["projects"][0]["datasets"][0]["locations"] = ["chillblast_archive", "pc"]
+        _x_fr["projects"]["projects"].append({"target_id": "M31", "name": "Andromeda", "datasets": [
+            {"key": "M31|FRA400|Shinfield", "scope": "FRA400", "scope_name": "Askar FRA400", "status": "ready_to_process", "capture_state": "auto",
+             "nights": 1, "integration_seconds": 3600, "last_session": "2026-09-02", "locations": ["mac"], "archive_rel": None},
+            {"key": "M31|S50|Shinfield", "scope": "S50", "scope_name": "Seestar S50", "status": "ready_to_process", "sample": True,
+             "capture_state": "auto", "nights": 1, "integration_seconds": 600, "last_session": "2026-09-03", "locations": ["pc"],
+             "archive_rel": None, "calibration": {"applies": False}},
+            {"scope": "S30P", "scope_name": "Seestar S30 Pro", "status": "ready_to_process", "nights": 1, "integration_seconds": 1800,
+             "last_session": "2026-09-04", "locations": ["pc"], "archive_rel": None}]})      # an older list: no key, so no page to link to
+        _x_fn = json.loads(json.dumps(fx2)); _x_fn["projects"]["projects"][0]["datasets"][0]["status"] = "capturing"
+        _x_keys = ["NGC7380|FRA400|Shinfield", "NGC7380|S50P|Shinfield", "NGC7380|S30P|Shinfield", "NGC7380|S30|Shinfield",
+                   "NGC7380|S50|Shinfield", "M31|FRA400|Shinfield", "M31|S50|Shinfield"]
+        _x_p = node_script(node, "let deskSel=null, projSel=null;\n" + "\n".join(pieces) + r"""
+const fr=__FR__, fn=__FN__, f2=__F2__, f3=__F3__, keys=__KEYS__, out={};
+projectsHtml(fr); out.sum=projectSummaryHtml(); out.det=keys.map(k=>projectDetailHtml(k));
+projectsHtml(f2); out.sumElse=projectSummaryHtml();
+projectsHtml(fn); out.sumNone=projectSummaryHtml();
+projectsHtml(fr,{archiveUp:false}); out.down=projectDetailHtml(keys[0]);
+projectsHtml(f3); out.nomark=projectDetailHtml(keys[4]);
+process.stdout.write(JSON.stringify(out));
+""".replace("__FR__", json.dumps(_x_fr)).replace("__FN__", json.dumps(_x_fn)).replace("__F2__", json.dumps(fx2))
+   .replace("__F3__", json.dumps(fx3)).replace("__KEYS__", json.dumps(_x_keys)), timeout=30)
+        _x_o = json.loads(_x_p.stdout) if _x_p.returncode == 0 and _x_p.stdout.strip() else {}
+        _x_d = (_x_o.get("det") or []) + [""] * 7
+        check("TP (1.17.0) 'Ready on this PC', each way: with projects ready on this disk it counts only those (2 projects · "
+              "8.0 h), names each (escaped), as a link to its page when the list gives it a key and as plain words when it "
+              "does not, and says how many more are ready elsewhere; a sample is not counted; with all of them elsewhere "
+              "it says so, and with none ready it says that",
+              _x_p.returncode == 0 and '<div class="eyebrow">Ready on this PC</div><div class="ad-title">2 projects · 8.0 h</div>' in _x_o.get("sum", "")
+              and _x_o["sum"].count("data-pkey=") == 1
+              and '<a href="#" class="tlink" data-pkey="NGC7380|FRA400|Shinfield">Wizard &lt;b&gt;Nebula&lt;/b&gt;</a>' in _x_o["sum"]
+              and '<span class="nm">Andromeda</span><span class="mt">Seestar S30 Pro · 30 min</span>' in _x_o["sum"]
+              and _x_o["sum"].count("Andromeda") == 1 and "1 more ready elsewhere" in _x_o["sum"] and "<b>Nebula" not in _x_o["sum"]
+              and "Nothing ready here yet" in _x_o["sumElse"] and "1 project is ready to process, with its frames on the archive or the other computer." in _x_o["sumElse"]
+              and "data-pkey=" not in _x_o["sumElse"]
+              and "Nothing ready here yet" in _x_o["sumNone"] and "No project is ready to process yet." in _x_o["sumNone"],
+              (_x_p.stderr or json.dumps([_x_o.get("sum"), _x_o.get("sumElse"), _x_o.get("sumNone")]))[-1500:])
+        check("TP (1.17.0) a project's page, each part: the name escaped; the state with the row's reason; hours and nights; "
+              "calibration (in the warning colour when something is missing; 'done in the camera' for a Seestar); where "
+              "the files are, in the full words when nowhere; the finished picture (its path escaped) with the day it was "
+              "saved and the printed day; the same buttons as the row for the state it is in, and none on a list this "
+              "computer may not mark or on a sample; then the archive folder to be listed, or why there is none (not sent "
+              "yet, none recorded, the archive out of reach)",
+              '<div class="ad-title">Wizard &lt;b&gt;Nebula&lt;/b&gt;</div>' in _x_d[0] and "<b>Nebula" not in "".join(_x_d)
+              and '<div class="eyebrow">Askar FRA400 · Shinfield</div>' in _x_d[0]
+              and '<div class="ad-state2 st-ready_to_process"><b>To process</b><span>nothing new since 1 Sep 2026 · marked complete by you</span></div>' in _x_d[0]
+              and '<div class="n"><b>7.5 h</b><span>integration</span></div><div class="n"><b>3</b><span>nights</span></div>' in _x_d[0]
+              and '<span class="k">Calibration</span><span class="ad-calmiss">20 darks · 50 bias · no flats</span>' in _x_d[0]
+              and '<span class="chip where arch">on the archive</span> <span class="chip where here">on this PC</span>' in _x_d[0]
+              and 'data-cstate="auto">Undo ready mark</button>' in _x_d[0] and 'data-mwhat="done">Mark done</button>' in _x_d[0]
+              and 'data-mpick="NGC7380|FRA400|Shinfield"' in _x_d[0]
+              and f'<div id="deskFolderBox" data-rel="{"/".join(ad_wiz)}">' in _x_d[0]
+              and '<span class="k">Calibration</span><span>done in the camera (a Seestar)</span>' in _x_d[1]
+              and 'data-cstate="complete">Mark ready to process</button>' in _x_d[2] and "No folder on the archive is recorded for it." in _x_d[2]
+              and 'data-cstate="auto">Stop keeping it open</button>' in _x_d[3]
+              and '<span class="chip where none">not found on either computer or the archive</span>' in _x_d[3]
+              and 'class="ad-state2 st-done"><b>Done</b>' in _x_d[4]
+              and 'data-fopen="prints/Wizard &quot;final&quot;.jpg"' in _x_d[4] and "<i>final</i>" not in _x_d[4]
+              and "saved 2 Aug 2026" in _x_d[4] and '<span class="k">Printed</span><span class="printed">✓ 9 Aug 2026</span>' in _x_d[4]
+              and 'data-mwhat="not-printed">Not printed</button>' in _x_d[4] and 'data-mwhat="done"' not in _x_d[4]
+              and "Not sent to the archive yet, so there is no archive folder to list." in _x_d[5] and "deskFolderBox" not in _x_d[5]
+              and 'class="ad-state2 st-sample"><b>Sample</b>' in _x_d[6] and 'id="deskActs"' not in _x_d[6]
+              and "Archive unavailable from this PC: its folder (" in _x_o.get("down", "") and "deskFolderBox" not in _x_o["down"]
+              and "on the archive (per the record)</span>" in _x_o["down"]
+              and 'id="deskActs"' not in _x_o.get("nomark", "X") and "data-mkey" not in _x_o["nomark"] and "data-mpick" not in _x_o["nomark"]
+              and "✓ 9 Aug 2026" in _x_o["nomark"] and "undefined" not in "".join(_x_d) + _x_o["down"] + _x_o["nomark"],
+              (_x_p.stderr or json.dumps(_x_d))[-2500:])
+        # 1.18.0, pure: the Done pill, the sections as Brett left them, the section of a row just marked
+        _x_fm = json.loads(json.dumps(fx2))
+        _x_fm["projects"]["projects"][0]["datasets"][1].update(status="done", done_marked=True, done_by="you")
+        _x_fm["projects"]["projects"][0]["datasets"].append(
+            {"key": "NGC7380|S30x|Shinfield", "scope": "S30", "scope_name": "Seestar S30", "status": "done", "sample": True, "capture_state": "auto",
+             "nights": 1, "integration_seconds": 60, "last_session": "2026-07-01", "locations": [], "archive_rel": None})
+        _x_18 = node_script(node, "let deskSel=null, projSel=null;\n" + "\n".join(pieces) + r"""
+const f3=__F3__, fm=__FM__, K="NGC7380|S50|Shinfield";
+const open=h=>Object.fromEntries([...h.matchAll(/<details class="ad-sec[^"]*" id="adsec-(\w+)"( open)?>/g)].map(m=>[m[1],!!m[2]]));
+process.stdout.write(JSON.stringify({marked:projectsHtml(fm), nomark:projectsHtml(f3),
+  dflt:open(projectsHtml(fm)),
+  left:open(projectsHtml(fm,{open:{ready_to_process:false,capturing:false,done:true,sample:true}})),
+  shut:open(projectsHtml(fm,{open:{sample:false,done:false}})),
+  junk:[open(projectsHtml(fm,{open:"yes"})), open(projectsHtml(fm,{open:{done:"yes",capturing:0,ready_to_process:null,sample:1}})), open(projectsHtml(fm,{open:null}))],
+  just:open(projectsHtml(fm,{open:{done:false,capturing:false},just:K})),
+  justSample:open(projectsHtml(fm,{open:{sample:false},just:"NGC7380|S30x|Shinfield"})),
+  justGone:open(projectsHtml(fm,{open:{done:false},just:"No|Such|Key"})),
+  find:open(projectsHtml(fm,{open:{ready_to_process:false,capturing:false,done:false,sample:false},find:"wizard"}))}));
+""".replace("__F3__", json.dumps(fx3)).replace("__FM__", json.dumps(_x_fm)), timeout=30)
+        _x_8 = json.loads(_x_18.stdout) if _x_18.returncode == 0 and _x_18.stdout.strip() else {}
+        _x_dflt = {"ready_to_process": True, "capturing": True, "done": False, "sample": False}
+        check("DL (1.18.0) a Done row says so: a green '✓ Done' first on its action line, '· marked by you' when the mark is "
+              "Brett's (with Undo Mark done on the same line), on a list this computer may not mark too; never on a row "
+              "that is not done, or on a sample",
+              _x_18.returncode == 0 and m_all.count('class="donepill"') == 1
+              and '<div class="ad-fin"><span class="donepill">✓ Done</span><button type="button" aria-label="Open the finished picture of' in m_all
+              and '<div class="ad-fin"><span class="donepill">✓ Done</span>' in _x_8.get("nomark", "")
+              and _x_8["marked"].count('class="donepill"') == 2
+              and '<div class="ad-fin"><span class="donepill">✓ Done · marked by you</span><button type="button" aria-label="Mark Wizard' in _x_8["marked"]
+              and 'data-mkey="NGC7380|S50P|Shinfield" data-mwhat="not-done"' in _x_8["marked"]
+              and ".ad-fin .donepill{" in page,                    # its colour is CSS: read, as node draws nothing
+              (_x_18.stderr or m_all)[-1500:])
+        check("DL (1.18.0) the sections as Brett left them, in projectsHtml: {open: {stage: true | false}} wins over the "
+              "starting state (To process and Still capturing open, the rest folded); Samples opens only on a yes; anything "
+              "that is neither a yes nor a no is ignored; a search still opens everything; and the section holding the row "
+              "a mark was just set on is open whatever was remembered, Samples included, and no other section is",
+              _x_8.get("dflt") == _x_dflt
+              and _x_8["left"] == {"ready_to_process": False, "capturing": False, "done": True, "sample": True}
+              and _x_8["shut"] == _x_dflt and _x_8["junk"] == [_x_dflt] * 3
+              and _x_8["just"] == {"ready_to_process": True, "capturing": False, "done": True, "sample": False}
+              and _x_8["justSample"] == {"ready_to_process": True, "capturing": True, "done": False, "sample": True}
+              and _x_8["justGone"] == _x_dflt
+              and _x_8["find"] == {"ready_to_process": True, "capturing": True, "done": True, "sample": True},
+              (_x_18.stderr or json.dumps({k_: v_ for k_, v_ in _x_8.items() if k_ not in ("marked", "nomark")}))[-1500:])
+        # The glue, in node with a small fake DOM (as the Starfront glue is driven). The fake does what a browser does
+        # where it matters here: a click on a section's heading runs the click listeners BEFORE the section changes
+        # (userClick), and a <details> drawn OPEN sends "toggle" after the draw (seen in Chrome 158; settle() delivers
+        # those, so a listener that took every toggle for Brett's choice would be caught).
+        _x_dom = r"""
+const DOC={focus:null}, BODY={}, SCROLLS=[], OPENED=[], TIMERS=[];
+const setTimeout=(f,ms)=>{ TIMERS.push([f,ms]); return TIMERS.length; }, clearTimeout=()=>{};
+const runTimers=()=>TIMERS.splice(0).map(t=>{ t[0](); return t[1]; });
+const EL=o=>{ const s=new Set(), e={dataset:{}, style:{}, on:{}, attrs:{}, textContent:"", focused:0, scrolled:0, nextElementSibling:null,
+    classList:{add:c=>{s.add(c);}, remove:c=>{s.delete(c);}, contains:c=>s.has(c), toggle:(c,on)=>{ if(on===undefined) on=!s.has(c); if(on) s.add(c); else s.delete(c); return on; }},
+    addEventListener(t,f){ this.on[t]=f; }, setAttribute(k,v){ this.attrs[k]=v; }, getAttribute(k){ return this.attrs[k]; },
+    focus(){ this.focused++; DOC.focus=this; }, scrollIntoView(){ this.scrolled++; },
+    after(m){ const me=this; me.nextElementSibling=m; m.remove=()=>{ if(me.nextElementSibling===m) me.nextElementSibling=null; }; }, remove(){},
+    closest(){ return null; }, querySelector(){ return null; }, querySelectorAll(){ return []; }};
+  Object.defineProperty(e,"className",{get:()=>[...s].join(" "), set:v=>{ s.clear(); String(v).split(/\s+/).filter(Boolean).forEach(c=>s.add(c)); }});
+  return Object.assign(e,o||{}); };
+let VISIBLE=true, NARROW=false;
+const box=EL({_h:"", sets:0, secs:[], rows:[], chips:[], marks:[], find:null,
+  querySelectorAll(q){ return q==="details.ad-sec"?this.secs:q==="details.ad-sec>summary"?this.secs.map(s=>s.sum):q==="[data-prow]"?this.rows
+    :q==="[data-pkey]"?this.rows.map(r=>r.link):q==="a.stage"?this.chips:q==="[data-ckey]"?this.marks:[]; }});
+Object.defineProperty(box,"offsetParent",{get(){ return VISIBLE?{}:null; }});
+Object.defineProperty(box,"innerHTML",{get(){ return this._h; }, set(v){ this._h=String(v); this.sets++; this.secs=[]; this.rows=[]; let cur=null;
+  if(DOC.focus&&DOC.focus.inBox) DOC.focus=null;                      // what had the keyboard is gone with the old list
+  for(const m of this._h.matchAll(/<details class="ad-sec[^"]*" id="(adsec-\w+)"( open)?>|<\/details>|data-prow="([^"]*)"/g)){
+    if(m[1]){ const sum=EL({inBox:true}), sec=EL({id:m[1], open:!!m[2], pending:!!m[2], sum, querySelector(){ return sum; }}); sum.parentNode=sec; this.secs.push(sec); cur=sec; }
+    else if(m[3]===undefined) cur=null;
+    else{ const sec=cur, row=EL({dataset:{prow:m[3]}}); row.closest=q=>q==="details.ad-sec"?sec:null;
+      row.link=EL({inBox:true, dataset:{pkey:m[3]}}); row.link.closest=q=>q===".ad-row"?row:null; row.firstElementChild=row.link; row.querySelector=()=>row.link; this.rows.push(row); } }
+  this.chips=[...this._h.matchAll(/<a class="chip stage" href="(#adsec-\w+)"/g)].map(m=>EL({attrs:{href:m[1]}}));
+  this.marks=[...this._h.matchAll(/data-ckey="([^"]*)" data-cstate="(\w+)"/g)].map(m=>EL({inBox:true, dataset:{ckey:m[1], cstate:m[2]}, textContent:"label", disabled:false, closest:q=>q===".ad-row"?rowOf(m[1]):null}));
+  const f=/id="deskFind"[^>]*value="([^"]*)"/.exec(this._h); this.find=f?EL({inBox:true, id:"deskFind", value:f[1], sel:null, setSelectionRange(a,b){ this.sel=[a,b]; }}):null; }});
+const det=EL({_h:"", sets:0, scrollTop:9, kids:{}});
+Object.defineProperty(det,"innerHTML",{get(){ return this._h; }, set(v){ this._h=String(v); this.sets++; this.kids={}; }});
+const kid=(id,mark)=>{ if(!det._h.includes(mark||`id="${id}"`)) return null;
+  if(!det.kids[id]){ const m=new RegExp(`id="${id}" data-rel="([^"]*)"`).exec(det._h); det.kids[id]=EL({id, dataset:m?{rel:m[1]}:{}, closest:q=>q==="#deskDetail"?det:null}); } return det.kids[id]; };
+const $=q=>q==="#deskProjects"?box:q==="#deskDetail"?det:q==="#deskFind"?box.find:(q==="#deskBack"||q==="#deskFolderBox"||q==="#deskActMsg")?kid(q.slice(1)):null;
+const cols=EL();
+const document={body:BODY, get activeElement(){ return DOC.focus||BODY; }, createElement:()=>EL(), getElementById:id=>box.secs.find(s=>s.id===id)||null,
+  querySelector(q){ if(q===".ad-cols") return cols; if(q==="#deskDetail .ad-title") return kid("title",'class="ad-title"');
+    if(q==="#deskProjects .ad-row.just") return box.rows.find(r=>r.classList.contains("just"))||null;
+    const m=/^#deskProjects \[data-pkey="(.*)"\]$/.exec(q); const r=m&&box.rows.find(x=>x.dataset.prow===m[1]); return r?r.link:null; },
+  querySelectorAll(q){ return q==="#deskProjects [data-prow]"?box.rows:q==="#deskProjects .ad-row.just"?box.rows.filter(r=>r.classList.contains("just")):[]; }};
+const window={scrollY:0, scrollTo(x,y){ SCROLLS.push(y); }}, matchMedia=()=>({matches:NARROW}), CSS={escape:s=>s};
+let NOW=1.8e12; Date.now=()=>NOW;
+let API={}, FAIL=false, HOLD=null; const calls=[];
+async function api(path, body){ calls.push([path, body||null]); if(FAIL) throw new Error("down");
+  const ans=JSON.parse(JSON.stringify(API[path]||{})); if(HOLD) await new Promise(go=>HOLD.push(go)); return ans; }
+const obsShowing=()=>false, loadObservatory=()=>{}, finOpen=async()=>({ok:true}), finPick=()=>{}, renderDeskList=()=>{};
+async function deskOpen(rel, into){ OPENED.push([rel, !!into]); }
+let deskSel=null, desk=null;
+const settle=()=>box.secs.forEach(s=>{ if(s.pending){ s.pending=false; if(s.on.toggle) s.on.toggle(); } });
+const userClick=id=>{ const s=box.secs.find(x=>x.id===id); if(s.sum.on.click) s.sum.on.click({}); s.open=!s.open; if(s.on.toggle) s.on.toggle(); };
+const openMap=()=>Object.fromEntries(box.secs.map(s=>[s.id.slice(6), s.open]));
+const rowOf=k=>box.rows.find(r=>r.dataset.prow===k)||null;
+"""
+        _x_glue = [re.search(p_, js, re.S) for p_ in
+                   (r"let PJ=null, deskScopeSel.*?\nfunction renderProjects\([^)]*\)\{.*?\n\}\n", r"async function projMark\(.*?\n\}\n",
+                    r"function deskJustShow\(row\)\{.*?\n\}\n",
+                    r"function projPane\(\)\{.*?\n\}\nfunction projOpen\(key\)\{.*?\n\}\nfunction projBack\(\)\{.*?\n\}\n",
+                    r"(?:let pjSeq=0;\n)?async function loadProjects\(\)\{.*?\n\}\n")]
+        _x_gsrc = _x_dom + "\n".join(pieces) + "\n" + "\n".join(g_.group(0) if g_ else "" for g_ in _x_glue)
+        _x_fdone = json.loads(json.dumps(fx2))
+        _x_fdone["projects"]["projects"][0]["datasets"][2].update(status="done", done_marked=True, done_by="you")
+        _x_ack = node_script(node, _x_gsrc + r"""
+(async()=>{
+  const out={}, K="NGC7380|S30P|Shinfield", MIN=60000, FX=__FX__;
+  const seen=k=>{ const r=rowOf(k), m=r&&r.nextElementSibling; return r?{cls:r.classList.contains("just"), msg:m?m.textContent:null, jumps:r.scrolled+(m?m.scrolled:0), open:openMap().done}:null; };
+  API["/api/projects"]=FX; await loadProjects(); settle();
+  out.quiet=box.rows.every(r=>!r.classList.contains("just")&&!r.nextElementSibling);
+  // a mark the engine refuses, and a panel that is not answering: no acknowledgement, no reload
+  API["/api/projects/mark"]={ok:false, error:"no such dataset"}; let n=calls.length;
+  let r=await projMark(K,"done"); out.refused=[r.ok, r.error, deskJust===null, calls.slice(n).filter(c=>c[0]==="/api/projects").length];
+  FAIL=true; r=await projMark(K,"done"); FAIL=false; out.down=[r.ok, /isn't answering/.test(r.error||""), deskJust===null];
+  // a mark that worked: the list comes back with the row under Done, a section that starts folded
+  API["/api/projects/mark"]={ok:true}; API["/api/projects"]=__FDONE__; n=calls.length;
+  r=await projMark(K,"done");
+  out.sent=calls.slice(n).map(c=>[c[0], c[1]&&c[1].what||null]);
+  out.first=seen(K); const m0=rowOf(K).nextElementSibling; out.firstMsg=[m0.className, m0.attrs["aria-live"]];
+  out.onlyOne=box.rows.filter(x=>x.classList.contains("just")||x.nextElementSibling).length;
+  out.keyboard=DOC.focus===rowOf(K).link;                              // nothing had the keyboard: it goes to that row's name
+  settle(); const old=rowOf(K);
+  // the list is drawn again (the archive answered, a letter typed in Search, the scope changed): still there, still in an open section, no second jump
+  renderProjects(); out.again=seen(K); out.newRow=rowOf(K)!==old; out.oneTimer=TIMERS.map(t=>t[1]); settle();
+  // thirty seconds after it was seen it goes, from the page as it stands
+  runTimers(); out.after30=[seen(K), deskJust===null]; renderProjects(); out.clean=seen(K); settle();
+  // set from the Observatory, with this tab hidden: its section is open and waiting, nothing jumps or starts counting until the tab is shown
+  deskSecs={}; VISIBLE=false; await projMark(K,"printed"); out.hidden=[seen(K), deskJust.shown, TIMERS.length];
+  renderProjects(); out.hiddenAgain=[seen(K), deskJust.shown];
+  // never seen at all: gone after ten minutes
+  NOW+=11*MIN; renderProjects(); out.expired=[seen(K).cls, seen(K).msg, deskJust===null];
+  await projMark(K,"printed"); VISIBLE=true; renderProjects(); out.shown=[seen(K), deskJust.shown, TIMERS.length]; renderProjects(); out.shownOnce=seen(K);
+  // a second mark before the first answer's thirty seconds are up: the first one's clock does not take the second answer away
+  await projMark(K,"not-printed"); out.second=[seen(K).msg, TIMERS.length]; TIMERS.shift()[0](); out.staleClock=[seen(K).cls, seen(K).msg, deskJust!==null]; runTimers();
+  // each mark's own words
+  out.words={}; for(const w of ["done","not-done","printed","not-printed","link","zzz"]){ await projMark(K,w); out.words[w]=deskJust.words; } runTimers();
+  // 'Mark ready to process' on the row itself is answered the same way; refused, the row says why and keeps no answer
+  API["/api/projects"]=FX; API["/api/projects/capture-state"]={ok:true}; await loadProjects();
+  let b=box.marks.find(x=>x.dataset.ckey===K&&x.dataset.cstate==="complete"); await b.on.click({stopPropagation(){}});
+  out.ready=[seen(K).cls, seen(K).msg]; runTimers(); renderProjects();
+  API["/api/projects/capture-state"]={ok:false, error:"The list is another computer's."};
+  b=box.marks.find(x=>x.dataset.ckey===K&&x.dataset.cstate==="complete"); await b.on.click({stopPropagation(){}});
+  const m1=rowOf(K).nextElementSibling; out.readyNo=[rowOf(K).classList.contains("just"), m1&&m1.textContent, m1&&m1.classList.contains("bad"), b.disabled, b.textContent, deskJust===null];
+  // the row searched away: nothing breaks, and nothing else is ringed
+  await projMark(K,"done"); deskFind="zzzz"; renderProjects(); out.searched=[box.rows.length, box.innerHTML.includes("No project matches")];
+  console.log(JSON.stringify(out));
+})().catch(e=>{ console.log(JSON.stringify({crash:String(e&&e.stack||e)})); });
+""".replace("__FX__", json.dumps(fx2)).replace("__FDONE__", json.dumps(_x_fdone)), timeout=30)
+        try:
+            _x_a = json.loads(_x_ack.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            _x_a = {}
+        _x_said = {"cls": True, "msg": "Marked done. It is under Done now.", "jumps": 0, "open": True}
+        _x_prn = {"cls": True, "msg": "Marked printed.", "jumps": 0, "open": True}
+        _x_none = {"cls": False, "msg": None, "jumps": 0, "open": True}
+        check("DL (1.18.0) a mark is answered where Brett is looking: after Mark done the list comes back with that row "
+              "ringed, 'Marked done. It is under Done now.' under it (polite), its section opened, the row brought into "
+              "view once and the keyboard on its name; the answer is still there, in a section still open, when the list "
+              "is drawn again; it goes thirty seconds after it was seen; a refused mark or a panel that is not answering "
+              "leaves none; set while the tab is hidden it waits (ten minutes at most), and is shown once when the tab "
+              "is; a second mark's answer is not taken away by the first one's clock; each mark has its own words, 'Mark "
+              "ready to process' too, and a refusal is said under the row instead",
+              all(_x_glue) and _x_ack.returncode == 0 and _x_a.get("quiet") is True
+              and _x_a["refused"] == [False, "no such dataset", True, 0] and _x_a["down"] == [False, True, True]
+              and _x_a["sent"] == [["/api/projects/mark", "done"], ["/api/projects", None]]
+              and _x_a["first"] == {**_x_said, "jumps": 1} and _x_a["firstMsg"] == ["ad-rowmsg", "polite"] and _x_a["onlyOne"] == 1
+              and _x_a["keyboard"] is True
+              and _x_a["newRow"] is True and _x_a["again"] == _x_said and _x_a["oneTimer"] == [30000]
+              and _x_a["after30"] == [_x_none, True] and _x_a["clean"] == _x_none
+              and _x_a["hidden"] == [_x_prn, False, 0] and _x_a["hiddenAgain"] == [_x_prn, False]
+              and _x_a["expired"] == [False, None, True]
+              and _x_a["shown"] == [{**_x_prn, "jumps": 1}, True, 1] and _x_a["shownOnce"] == _x_prn
+              and _x_a["second"] == ["Printed mark taken away.", 2] and _x_a["staleClock"] == [True, "Printed mark taken away.", True]
+              and _x_a["words"] == {"done": "Marked done. It is under Done now.", "not-done": "Done mark taken away.",
+                                    "printed": "Marked printed.", "not-printed": "Printed mark taken away.",
+                                    "link": "Picture linked.", "zzz": "Done."}
+              and _x_a["ready"] == [True, "Marked ready. It is under To process now."]
+              and _x_a["readyNo"] == [False, "The list is another computer's.", True, False, "label", True]
+              and _x_a["searched"] == [0, True]
+              # the tab button's own line is top-level wiring on the real tab strip (no function to call), and the ring is CSS: both are read
+              and 'if(b.dataset.tab==="archive"){ loadDesk(); if(deskJust&&!deskJust.shown&&PJ) renderProjects(); }' in page
+              and "#deskProjects .ad-row.just{" in page,
+              (_x_ack.stderr[-600:] + json.dumps(_x_a)[:2200]))
+        _x_mem = node_script(node, _x_gsrc + r"""
+(async()=>{
+  const out={}, KD="NGC7380|S50|Shinfield", MIN=60000;
+  API["/api/projects"]=__FX__; API["/api/projects/mark"]={ok:true};
+  await loadProjects(); settle(); out.start=openMap();
+  // Brett folds Still capturing and opens In progress; the list is drawn again, then fetched again
+  userClick("adsec-capturing"); userClick("adsec-in_progress"); out.clicked=openMap();
+  renderProjects(); settle(); out.redrawn=openMap();
+  await loadProjects(); settle(); out.reloaded=openMap();
+  // a stage chip opens its section, puts the keyboard on its heading, and that is remembered
+  const chip=box.chips.find(c=>c.attrs.href==="#adsec-done"), ev={n:0, preventDefault(){ this.n++; }};
+  chip.on.click(ev); const s=box.secs.find(x=>x.id==="adsec-done");
+  out.chip=[ev.n, s.open, s.sum.focused, s.scrolled]; if(s.on.toggle) s.on.toggle();
+  renderProjects(); settle(); out.afterChip=openMap();
+  userClick("adsec-done"); renderProjects(); settle(); out.foldedAgain=openMap();
+  // typing in Search: the box keeps the keyboard and the caret, the list narrows, and the pane on the right is left as it is
+  const paneSets=det.sets;
+  DOC.focus=box.find; box.find.value="s30 pro"; box.find.selectionStart=7; box.find.on.input();
+  out.typed=[deskFind, box.find.value, box.find.focused, box.find.sel, box.rows.length, det.sets-paneSets]; settle();
+  // a search opens every section; when it is cleared they are as Brett left them
+  deskFind="wizard"; renderProjects(); out.searching=openMap(); settle();
+  deskFind=""; renderProjects(); settle(); out.afterSearch=openMap();
+  // a mark opens its row's section, and it is left open when the answer has gone (the row is still there to see)
+  await projMark(KD,"printed"); out.marked=openMap(); settle();
+  NOW+=11*MIN; renderProjects(); settle(); out.afterMark=openMap();
+  console.log(JSON.stringify(out));
+})().catch(e=>{ console.log(JSON.stringify({crash:String(e&&e.stack||e)})); });
+""".replace("__FX__", json.dumps(fx2)), timeout=30)
+        try:
+            _x_m = json.loads(_x_mem.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            _x_m = {}
+        _x_left = {"ready_to_process": True, "in_progress": True, "capturing": False, "done": False}
+        check("DL (1.18.0) the page remembers the sections: one Brett folded stays folded and one he opened stays open when "
+              "the list is drawn again and when it is fetched again; a stage chip opens its section, moves the keyboard to "
+              "its heading, and that is remembered until he folds it; a section the page opened by itself for a search is "
+              "NOT taken for his choice (cleared, they are as he left them); the section opened for a mark stays open; "
+              "typing in Search keeps the keyboard and the caret in the box and does not redraw the right-hand pane",
+              all(_x_glue) and _x_mem.returncode == 0
+              and _x_m.get("start") == {"ready_to_process": True, "in_progress": False, "capturing": True, "done": False}
+              and _x_m["clicked"] == _x_left and _x_m["redrawn"] == _x_left and _x_m["reloaded"] == _x_left
+              and _x_m["chip"] == [1, True, 1, 1] and _x_m["afterChip"] == {**_x_left, "done": True} and _x_m["foldedAgain"] == _x_left
+              and _x_m["typed"] == ["s30 pro", "s30 pro", 1, [7, 7], 1, 0]
+              and _x_m["searching"] == {k_: True for k_ in _x_left} and _x_m["afterSearch"] == _x_left
+              and _x_m["marked"] == {**_x_left, "done": True} and _x_m["afterMark"] == {**_x_left, "done": True},
+              (_x_mem.stderr[-600:] + json.dumps(_x_m)[:1800]))
+        # 1.17.0's own glue: the pane, a pick, Back; and (1.18.0) two answers that cross
+        _x_pane = node_script(node, _x_gsrc + r"""
+(async()=>{
+  const out={}, K="NGC7380|FRA400|Shinfield", FX=__FX__, FEW=__FEW__;
+  projPane(); out.noList=det.sets;                                   // nothing fetched yet: the pane is left alone
+  API["/api/projects"]={ok:false, why:"missing", command:"py -3 x"}; projSel="Old|Key|Here"; await loadProjects();
+  out.notWorkedOut=[det.innerHTML.includes("hasn't been worked out yet"), projSel];
+  API["/api/projects"]=FX; await loadProjects();
+  out.summary=[det.innerHTML.includes("Ready on this PC"), cols.classList.contains("detail-open")];
+  // an archive folder is open in the pane: a redraw of the list leaves it
+  deskSel="Some/Folder"; let n=det.sets; renderProjects(); out.folderKept=det.sets===n;
+  // a pick, in a narrow window
+  NARROW=true; window.scrollY=340; n=OPENED.length; projOpen(K);
+  out.pick=[projSel, deskSel, cols.classList.contains("detail-open"), det.innerHTML.includes('class="ad-state2 st-ready_to_process"'),
+            box.rows.filter(r=>r.classList.contains("on")).map(r=>r.dataset.prow), OPENED.slice(n), det.scrollTop, SCROLLS.slice(), DOC.focus&&DOC.focus.id];
+  // Back: the list again, where it was, the keyboard on that project's name
+  kid("deskBack").on.click(); out.back=[cols.classList.contains("detail-open"), SCROLLS.slice(), DOC.focus===rowOf(K).link, projSel];
+  // a wide window: no jump to the top, the keyboard stays where it was
+  NARROW=false; SCROLLS.length=0; DOC.focus=null; projOpen("NGC7380|S50|Shinfield"); out.wide=[SCROLLS.slice(), DOC.focus];
+  // a pick made from inside the pane (a name under 'Ready on this PC'): the keyboard goes to the new page's title, not nowhere
+  DOC.focus=EL({closest:q=>q==="#deskDetail"?det:null}); projOpen(K); out.fromPane=[DOC.focus===kid("title",'class="ad-title"'), DOC.focus.tabIndex];
+  // a mark set from a project's page in a narrow window (the list is not on screen): the page says it, and Back goes to that row, not to where the list was
+  NARROW=true; VISIBLE=false; API["/api/projects/mark"]={ok:true}; await projMark(K,"done");
+  out.saidInPage=[kid("deskActMsg").textContent, deskJust.shown, rowOf(K).classList.contains("just")];
+  SCROLLS.length=0; DOC.focus=null; VISIBLE=true; kid("deskBack").on.click();
+  out.backToMark=[cols.classList.contains("detail-open"), DOC.focus===rowOf(K).link, rowOf(K).scrolled, SCROLLS.slice(), deskJust.shown]; runTimers(); NARROW=false;
+  // two fetches whose answers cross (Refresh pressed twice, a mark during a reload): the later request wins, whichever lands last
+  HOLD=[]; API["/api/projects"]=FX; const p1=loadProjects(); API["/api/projects"]=FEW; const p2=loadProjects();
+  await null; HOLD[1](); await p2; HOLD[0](); await p1; HOLD=null; out.crossed=(/All scopes \((\d+)\)/.exec(box.innerHTML)||[])[1];
+  // the list came back without the picked project
+  out.goneKey=det.innerHTML.includes("no longer in the list");
+  console.log(JSON.stringify(out));
+})().catch(e=>{ console.log(JSON.stringify({crash:String(e&&e.stack||e)})); });
+""".replace("__FX__", json.dumps(fx2)).replace("__FEW__", json.dumps(fixture)), timeout=30)
+        try:
+            _x_pn = json.loads(_x_pane.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            _x_pn = {}
+        check("TP (1.17.0) the pane's glue: with no list worked out it says so; before a pick it shows what is ready; a "
+              "folder opened from the archive list is not replaced when the list is drawn again; a pick shows that "
+              "project's page, lights its row only, asks for its archive folder inside the page, and in a narrow window "
+              "goes to the top with the keyboard on Back; Back returns to the list where it was with the keyboard on that "
+              "project's name; in a wide window nothing jumps; a pick made inside the pane moves the keyboard to the new "
+              "title; a mark set on a project's page in a narrow window is said on the page, and Back then goes to that row; "
+              "of two answers that cross the later request's wins; a picked project that left the list says so. "
+              "Under 1000 px the page shows the list or the details, never both",
+              all(_x_glue) and _x_pane.returncode == 0 and _x_pn.get("noList") == 0
+              and _x_pn["notWorkedOut"] == [True, None]
+              and _x_pn["summary"] == [True, False] and _x_pn["folderKept"] is True
+              and _x_pn["pick"] == ["NGC7380|FRA400|Shinfield", None, True, True, ["NGC7380|FRA400|Shinfield"],
+                                    [["/".join(ad_wiz), True]], 0, [0], "deskBack"]
+              and _x_pn["back"] == [False, [0, 340], True, "NGC7380|FRA400|Shinfield"]
+              and _x_pn["wide"] == [[], None] and _x_pn["fromPane"] == [True, -1]
+              and _x_pn["saidInPage"] == ["Marked done. It is under Done now.", False, True]
+              and _x_pn["backToMark"] == [False, True, 1, [], True]
+              and _x_pn["crossed"] == "3" and _x_pn["goneKey"] is True
+              # CSS and static markup: node lays nothing out, so these are read
+              and "@media(max-width:1000px){\n  .ad-cols.detail-open>.card:first-child{display:none}\n  .ad-cols:not(.detail-open)>#deskDetail{display:none}\n  .ad-back{display:inline-block}" in page
+              and '<details class="ad-sec" id="deskFolders">' in page and 'placeholder="Find an archive folder" aria-label="Find an archive folder"' in page
+              and "#tab-archive button:focus-visible,#tab-archive a:focus-visible" in page,
+              (_x_pane.stderr[-600:] + json.dumps(_x_pn)[:1500]))
+        # the Activity log's glue
+        _x_lg = re.search(r"let logOpen=null, logWasBusy=false;\nfunction renderLogState\(lines\)\{.*?\n\}\n", js, re.S)
+        _x_log = node_script(node, re.search(r"const logIdle=[^\n]*", js).group(0) + "\n" + r"""
+const E={};
+const $=q=>{ if(!E[q]){ const cls=new Set(); E[q]={textContent:"", attrs:{}, scrollTop:0, scrollHeight:999, cls, setAttribute(k,v){ this.attrs[k]=v; },
+  classList:{contains:c=>cls.has(c), toggle:(c,on)=>{ if(on) cls.add(c); else cls.delete(c); }}}; } return E[q]; };
+let busy=false;
+""" + (_x_lg.group(0) if _x_lg else "") + r"""
+const out=[], snap=()=>[$("#logcard").cls.has("quiet"), $("#logLast").textContent, $("#logToggle").textContent, $("#logToggle").attrs["aria-expanded"], $("#log").scrollTop];
+const press=()=>{ logOpen=$("#logcard").classList.contains("quiet"); renderLogState(L); };     // what #logToggle's click does (read below)
+const clean=Array.from({length:13},(_,i)=>"line "+i);
+let L=["▸ scan","✓ done"];
+renderLogState(L); out.push(snap());                                   // 0 idle: one line
+busy=true; renderLogState(L); out.push(snap());                        // 1 a job: opens, at its newest line
+press(); renderLogState(L); out.push(snap());                          // 2 Hide the log, and the next poll of the same job: still hidden
+busy=false; L=L.concat(["✗ failed"]); renderLogState(L); out.push(snap());   // 3 the job ends with an error: it opens, hidden or not
+press(); renderLogState(L); out.push(snap());                          // 4 hidden by hand while idle: stays hidden
+busy=true; renderLogState(L); out.push(snap());                        // 5 the next job: open again
+busy=false; L=clean; renderLogState(L); out.push(snap());              // 6 it ends clean: one line again
+out.push(logIdle(["✗ old"].concat(clean.slice(1)),false,null).quiet, logIdle(["✗ old"].concat(clean.slice(2)),false,null).quiet);   // 7, 8: a ✗ thirteen lines back, and twelve
+out.push(logIdle(["✓ shipped","──────────","==========",""],false,null).last);                                                        // 9: a rule under the last job is not "the latest line"
+console.log(JSON.stringify(out));
+""", timeout=30)
+        _x_l = json.loads(_x_log.stdout) if _x_log.returncode == 0 and _x_log.stdout.strip() else []
+        check("TP (1.17.0, 1.18.0) the Activity log's glue: idle it is one line with 'Show the log'; a job opens it at its "
+              "newest line; Hide the log holds while that job runs; a job that ends with a ✗ opens it even so; hidden by "
+              "hand while idle it stays hidden until the next job, which opens it; a clean end folds it; a ✗ further back "
+              "than twelve lines no longer holds it open; a ruled line is never the latest line; the three header buttons are inside the one group that never wraps",
+              _x_lg and len(_x_l) == 10
+              and _x_l[0] == [True, "✓ done", "Show the log", "false", 0]
+              and _x_l[1] == [False, "Running now.", "Hide the log", "true", 999]
+              and _x_l[2][:4] == [True, "✓ done", "Show the log", "false"]
+              and _x_l[3][:4] == [False, "", "Hide the log", "true"]
+              and _x_l[4][:4] == [True, "✗ failed", "Show the log", "false"]
+              and _x_l[5][:4] == [False, "Running now.", "Hide the log", "true"]
+              and _x_l[6][:4] == [True, "line 12", "Show the log", "false"] and _x_l[7:] == [True, False, "✓ shipped"]
+              and '$("#logToggle").addEventListener("click",()=>{ logOpen=$("#logcard").classList.contains("quiet"); renderLogState(LOGLINES); });' in page
+              and "renderLogState(s.log); LOGLINES=s.log;" in page
+              and re.search(r'<span class="hbtns"><button id="btnScan">Rescan</button>\s*<button id="btnReport">Refresh report</button>\s*<button id="btnEject">Eject</button></span>', page)
+              and re.search(r"\.hbtns\{[^}]*flex:none[^}]*white-space:nowrap", page),
+              (_x_log.stderr or _x_log.stdout)[-800:])
+        # 1.18.0, one light look: the Observatory page and the Ledger
+        with open(os.path.join(BUILD, "astro-observatory.html"), encoding="utf-8") as _f:
+            _x_obs = _f.read()
+        with open(os.path.join(BUILD, "astro-import.py"), encoding="utf-8") as _f:
+            _x_eng = _f.read()
+        _x_boot = re.search(r"let mem=\{\};\n.*?\ndocument\.documentElement\.dataset\.theme=[^\n]*", _x_obs, re.S)
+        _x_th = node_script(node, "const boot=" + json.dumps(_x_boot.group(0) if _x_boot else "throw 0") + r""";
+const run=stored=>{ const document={documentElement:{dataset:{}}};
+  const localStorage={getItem(){ if(stored==="THROW") throw new Error("no storage"); return stored; }, setItem(){}};
+  try{ new Function("localStorage","document",boot)(localStorage,document); }catch(e){ return "crash: "+e; }
+  return document.documentElement.dataset.theme; };
+console.log(JSON.stringify([null,'{}','{"theme":"dark"}','{"theme":"light"}','{"theme":"auto"}','{"tab":"nights"}','not json','[]',"THROW"].map(run)));
+""", timeout=30)
+        _x_t = json.loads(_x_th.stdout) if _x_th.returncode == 0 and _x_th.stdout.strip() else []
+        _x_decl = lambda css: dict(re.findall(r"(--[\w-]+)\s*:\s*([^;}]+?)\s*[;}]", css or ""))
+        _x_blk = lambda pat, s_: _x_decl((re.search(pat, s_, re.S) or [None, ""])[1])
+        _x_lm = _x_blk(r'@media \(prefers-color-scheme: light\)\{\s*:root:not\(\[data-theme="dark"\]\)\{(.*?)\}', _x_obs)
+        _x_lt = _x_blk(r'\n:root\[data-theme="light"\]\{\s*color-scheme:light;(.*?)\}', _x_obs)
+        _x_pp = _x_blk(r"<style>\s*:root\{(.*?)\}", page)
+        _x_pd = _x_blk(r"@media \(prefers-color-scheme: dark\)\{:root\{(.*?)\}\}", page)
+        _x_led = _x_blk(r"\.viz-root\{color-scheme:light;(.*?)\}", _x_eng)
+        _x_ld1 = _x_blk(r'@media \(prefers-color-scheme: dark\)\{:root:where\(:not\(\[data-theme="light"\]\)\) \.viz-root\{color-scheme:dark;(.*?)\}\}', _x_eng)
+        _x_ld2 = _x_blk(r'\n:root\[data-theme="dark"\] \.viz-root\{color-scheme:dark;(.*?)\}', _x_eng)
+        _x_same = lambda a_, ka, b_, kb: all(a_.get(x_) for x_ in ka) and [a_.get(x_) for x_ in ka] == [b_.get(x_) for x_ in kb]
+        check("DL (1.18.0) one light look: the Observatory opens light unless Brett chose dark with its switch (nothing "
+              "remembered, another view's memory, a broken or a blocked memory: light; his dark: dark); its two light "
+              "blocks (the one the switch sets, and the one a light system gets before the script has run) say the same; "
+              "page, card, ink, second ink and muted are the Import tab's own values on the Observatory and on the Ledger; "
+              "the Ledger's dark is the Import tab's dark, in both of its dark blocks",
+              _x_boot and _x_t == ["light", "light", "dark", "light", "light", "light", "light", "light", "light"]
+              and len(_x_lt) >= 40 and _x_lm == _x_lt and _x_pp.get("--page") == "#f4f5f8"
+              and _x_same(_x_lt, ("--page", "--card", "--card2", "--ink", "--ink2", "--muted", "--led"),
+                          _x_pp, ("--page", "--surface", "--surface2", "--ink", "--ink2", "--muted", "--good"))
+              and _x_lt.get("--sky1") == _x_lt.get("--card") and _x_lt.get("--sky-ink") == _x_lt.get("--ink")
+              and _x_same(_x_led, ("--page", "--surface-1", "--ink", "--ink-2", "--muted", "--good"),
+                          _x_pp, ("--page", "--surface", "--ink", "--ink2", "--muted", "--good"))
+              and len(_x_ld1) >= 8 and _x_ld1 == _x_ld2
+              and _x_same(_x_ld1, ("--page", "--surface-1", "--ink", "--ink-2", "--muted"), _x_pd, ("--page", "--surface", "--ink", "--ink2", "--muted")),
+              (_x_th.stderr[-300:] + json.dumps([_x_t, sorted(set(_x_lm.items()) ^ set(_x_lt.items()))[:8], len(_x_lt),
+                                                  {k_: _x_led.get(k_) for k_ in ("--page", "--surface-1", "--ink")}, _x_ld1 == _x_ld2]))[-1200:])
+        _x_px = sorted(float(x_) for x_ in re.findall(r"font(?:-size)?:\s*(?:(?:italic|bold|\d00)\s+)*([\d.]+)px", page))
+        check("DL (1.18.0) no text on the panel's page is set under 12 px, in its stylesheet or in a style written by the script",
+              len(_x_px) > 80 and _x_px[0] >= 12, str(_x_px[:6]))
         _rv_page = page
         check("RV (1.16.0) the page's words: the first tab is Import; the folder list never says '0' or 'Nothing waiting' "
               "for an archive it can't reach ('Not known…'); times are written '16 Nov 2026, 09:25', from the engine's "

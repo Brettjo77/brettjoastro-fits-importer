@@ -242,7 +242,7 @@ The panel covers day-to-day use; everything is also scriptable:
 
 ```bash
 python3 test_v2.py     # 943 engine checks (chain W1 simulates the Windows drive layer)
-python3 test_app.py    # 269 panel checks (boots the real HTTP server)
+python3 test_app.py    # 281 panel checks (boots the real HTTP server)
 # on Windows:  py -3 -X utf8 selftest.py   then the two suites above with  py -3 -X utf8
 ```
 
