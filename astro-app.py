@@ -2375,6 +2375,7 @@ header{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:20p
 #scanEyebrow #scannedAt{font-weight:500;letter-spacing:.02em;text-transform:none;
   color:var(--muted);font-size:12.5px}
 .spacer{flex:1}
+.hbtns{display:inline-flex;gap:16px;flex:none;white-space:nowrap}
 button{font:inherit;font-weight:500;border:1px solid var(--line2);background:var(--surface);
   color:var(--ink);border-radius:9px;padding:8px 15px;cursor:pointer;transition:all .15s}
 button:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}
@@ -2415,7 +2416,53 @@ button.primary:hover:not(:disabled){color:var(--accent-ink);filter:brightness(1.
 }
 .ad-calmiss{color:var(--warn,#c65b32)}
 /* ── Archive tab (Astro Desk, 1.6.0) ── */
-.ad-cols{display:grid;grid-template-columns:minmax(340px,4fr) minmax(430px,7fr);gap:18px}
+.ad-cols{display:grid;grid-template-columns:minmax(380px,5fr) minmax(400px,6fr);gap:18px}
+/* 1.17.0: the To process tab after the review of 5 Dec 2026 */
+#tab-archive button:focus-visible,#tab-archive a:focus-visible,#tab-archive input:focus-visible,#tab-archive select:focus-visible,#tab-archive summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+.ad-head .ad-search{flex:1 1 180px;min-width:150px;margin:0}
+.ad-stages{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 4px}
+.ad-stages .stage{font-size:12.5px;text-decoration:none;color:var(--ink);padding:2px 8px;border-radius:999px;border:1px solid var(--line2);background:var(--surface2);white-space:nowrap}
+.ad-stages a.stage:hover{border-color:var(--accent)}
+.ad-stages .stage .n{font-variant-numeric:tabular-nums;font-weight:650;margin-left:3px}
+.ad-stages .stage.none{color:var(--muted);background:none}
+.ad-how,.ad-warns{margin:8px 0 2px;font-size:12.5px;color:var(--muted)}
+.ad-how summary,.ad-warns summary{cursor:pointer}
+.ad-warns.bad summary{color:var(--warning);font-weight:600}
+.ad-worked{margin-top:12px}
+.tlink{color:inherit;text-decoration:none}.tlink:hover{text-decoration:underline}
+#deskProjects .ad-row{cursor:default;align-items:flex-start;padding:5px 10px}
+#deskProjects .ad-row .tname{line-height:1.3}#deskProjects .ad-row .tmeta{font-size:12.5px;line-height:1.35}
+.ad-row .tmain{flex:1;min-width:0}
+.ad-row .tmeta{display:flex;flex-wrap:wrap;gap:2px 7px;align-items:center;margin-top:0}
+.ad-row .tnote{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:0;font-size:12.5px;line-height:1.4}
+.ad-row .tstats{flex:none;text-align:right}
+.ad-row .tstats .small{white-space:nowrap}
+.ad-row .ad-thumb{width:46px;height:46px}
+.ad-row .ad-fin{margin-top:0;gap:0 12px;line-height:1.4}
+.ad-row .ad-fin .ad-mark,.ad-row .ad-fin .ad-marked{margin:0;padding:0}
+.ad-row .ad-fin .ad-marked{display:inline-flex;font-size:12.5px}
+.ad-row .ad-fin button:disabled{color:var(--muted);text-decoration:none;cursor:default}
+.ad-row .ad-fin button{font-size:12.5px}
+.ad-worked button{margin-left:6px;padding:2px 9px;font-size:12.5px;border-radius:8px}
+.ad-stages{gap:4px}.ad-hereonly{margin-left:auto}
+#deskProjects details.ad-sec{margin-top:6px}#deskProjects .ad-sec .eyebrow{margin-bottom:0}
+.ad-back{display:none;margin-bottom:10px}
+.ad-state2{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;margin:8px 0 2px;padding:8px 12px;border-radius:10px;background:var(--surface2);border:1px solid var(--line);font-size:13px}
+.ad-state2 b{font-size:14px}.ad-state2 span{color:var(--ink2)}
+.ad-state2.st-ready_to_process{border-color:var(--accent)}.ad-state2.st-done{border-color:var(--good)}
+.ad-nums{display:flex;flex-wrap:wrap;gap:6px 22px;margin:12px 0 6px}
+.ad-nums .n b{display:block;font-size:17px;font-weight:650;font-variant-numeric:tabular-nums}
+.ad-nums .n span{font-size:12.5px;color:var(--muted)}
+.ad-line{display:flex;gap:12px;align-items:flex-start;padding:7px 0;border-top:1px solid var(--line);font-size:13px}
+.ad-line .k{flex:none;width:118px;color:var(--muted)}
+.ad-finrow{display:flex;gap:10px;align-items:flex-start}.ad-finrow .mt{color:var(--muted);font-size:12.5px}
+.ad-line .printed{background:#e5f4e4;color:#1d5a23;border-radius:999px;padding:1px 9px;font-weight:600}
+#deskActs{margin-top:12px;flex-wrap:wrap}
+@media(max-width:1000px){
+  .ad-cols.detail-open>.card:first-child{display:none}
+  .ad-cols:not(.detail-open)>#deskDetail{display:none}
+  .ad-back{display:inline-block}
+}
 @media(max-width:1000px){.ad-cols{grid-template-columns:minmax(0,1fr)}}
 @media(min-width:1001px){
   #tab-archive{flex:1;min-height:0;display:flex;flex-direction:column}
@@ -2465,10 +2512,10 @@ details.ad-sec[open]>summary::before{content:"▾ "}
 .ad-row>button{flex:none;padding:4px 11px;font-size:12px;border-radius:8px}
 .ad-nowhere{flex:none;font-size:12.5px;color:var(--muted)}
 /* 1.11.6: where a dataset's frames are, as badges; the "only on this computer" switch; the hand-set mark */
-.tmeta .chip.where{padding:1px 8px;border-radius:999px;font-size:12.5px;font-weight:600;border:1px solid color-mix(in srgb,var(--muted) 45%,transparent);color:var(--ink2);background:transparent}
-.tmeta .chip.where.here{background:#0a7a0a;border-color:#0a7a0a;color:#fff}
-.tmeta .chip.where.arch{background:color-mix(in srgb,var(--accent) 14%,var(--surface));border-color:color-mix(in srgb,var(--accent) 45%,transparent);color:var(--ink)}
-.tmeta .chip.where.none{border-style:dashed}
+.chip.where{padding:1px 8px;border-radius:999px;font-size:12.5px;font-weight:600;border:1px solid color-mix(in srgb,var(--muted) 45%,transparent);color:var(--ink2);background:transparent}
+.chip.where.here{background:#0a7a0a;border-color:#0a7a0a;color:#fff}
+.chip.where.arch{background:color-mix(in srgb,var(--accent) 14%,var(--surface));border-color:color-mix(in srgb,var(--accent) 45%,transparent);color:var(--ink)}
+.chip.where.none{border-style:dashed}
 .ad-hereonly{display:inline-flex;gap:6px;align-items:center;font-size:12.5px;cursor:pointer}
 .ad-mark{margin-top:6px;padding:3px 10px;font-size:12px;border-radius:8px;white-space:nowrap}
 .ad-marked{font-size:13px;color:var(--ink2);margin-top:5px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -2542,6 +2589,11 @@ details.ad-sec[open]>summary::before{content:"▾ "}
 #log{background:var(--logbg);color:var(--logink);border:1px solid var(--line);border-radius:12px;
   padding:11px 13px;height:clamp(420px,calc(100vh - 430px),860px);overflow-y:auto;
   font:12px/1.5 ui-monospace,"SF Mono",Menlo,monospace}
+#logQuiet{display:flex;gap:10px;align-items:center;font-size:13px;color:var(--ink2);margin:2px 0 6px}
+#logLast{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px}
+#logToggle{flex:none;padding:3px 10px;font-size:12.5px;border-radius:8px}
+#logcard.quiet #log{display:none}
+#logcard.quiet{flex:none}
 #log .ll{white-space:pre-wrap;overflow-wrap:anywhere;padding-left:2ch;text-indent:-2ch;margin:1.5px 0}
 #log .ok{color:#63c76a}#log .wa{color:#e8b34b}#log .er{color:#e8756b;font-weight:600}#log .hd{color:#8fb6f2}
 #log .lr{border-top:1px solid color-mix(in srgb, var(--logink) 22%, transparent);margin:9px 2px}
@@ -2832,9 +2884,9 @@ button.linkbtn:disabled{opacity:.5;cursor:default}
   <span class="pill" id="storPill" style="display:none" title="camera storage"><span id="storageText"></span>
     <span class="minimeter"><span id="storageBar" style="width:0%"></span></span></span>
   <span class="spacer"></span>
-  <button id="btnScan">Rescan</button>
+  <span class="hbtns"><button id="btnScan">Rescan</button>
   <button id="btnReport">Refresh report</button>
-  <button id="btnEject">Eject</button>
+  <button id="btnEject">Eject</button></span>
 </header>
 <div class="tabs">
   <button class="on" data-tab="panel" title="Import from a camera; the activity log">Import</button>
@@ -2878,6 +2930,7 @@ button.linkbtn:disabled{opacity:.5;cursor:default}
         <div id="livebarlabel"><span id="livebarname"></span><span id="livebarpct"></span></div>
         <div id="livebar"><div style="width:0%"></div></div>
       </div>
+      <div id="logQuiet"><span id="logLast"></span><button type="button" id="logToggle" aria-expanded="false" aria-controls="log">Show the log</button></div>
       <div id="log"></div>
       <div class="result" id="lastResult" aria-live="polite"></div>
     </div>
@@ -2905,17 +2958,17 @@ button.linkbtn:disabled{opacity:.5;cursor:default}
   <div class="ad-cols">
     <div class="card">
       <div id="deskProjects"><p class="ad-note">Working out what's ready…</p></div>
-      <div class="ad-sec">
-        <div class="eyebrow" style="display:flex;justify-content:space-between"><span id="deskListTitle">Folders on the archive</span><span id="deskCount"></span></div>
+      <details class="ad-sec" id="deskFolders">
+        <summary class="eyebrow"><span id="deskListTitle">Folders on the archive</span> · <span id="deskCount"></span></summary>
         <div class="ad-note" id="deskNote">Reading the archive…</div>
-        <input class="ad-search" id="deskSearch" type="search" placeholder="Find a target" aria-label="Find a target">
+        <input class="ad-search" id="deskSearch" type="search" placeholder="Find an archive folder" aria-label="Find an archive folder">
         <label class="ad-opt"><input type="checkbox" id="deskAll"> Show every folder, finished ones too</label>
         <div id="deskList"></div>
-      </div>
+      </details>
     </div>
     <div class="card" id="deskDetail">
-      <div class="eyebrow">Archive</div>
-      <p class="ad-note">Pick a target on the left to see its nights, masters and finished pictures, and open them for processing.</p>
+      <div class="eyebrow">Projects</div>
+      <p class="ad-note">Working out what's ready…</p>
     </div>
   </div>
 </div>
@@ -2933,6 +2986,7 @@ const fmtStamp=st=>{ // "20260808-231544" → "8 Aug 26"
 };
 const byNewest=(a,b)=>(b.lastStamp||"").localeCompare(a.lastStamp||"");
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let LOGLINES=[];
 let busy=false, lastLogSig="", lastScanStamp="", curScan=null;
 
 document.querySelectorAll(".tabs button").forEach(b=>b.addEventListener("click",()=>{
@@ -3298,6 +3352,19 @@ function renderDone(d){
   $("#doneOk").onclick=()=>{dismissedDone=d.finishedAt; renderDone(null);};
 }
 
+// 1.17.0: idle, the Activity log is one line (its latest); it opens by itself during a job and when the last job left a ✗
+const logIdle=(lines,busy,open)=>{ const real=(lines||[]).filter(l=>String(l).trim()&&!/^\s*[─—=_-]{6,}\s*$/.test(l)); const last=real.length?String(real[real.length-1]).trim():""; const bad=real.slice(-12).some(l=>String(l).trim().startsWith("✗")); const quiet=open===null?(!busy&&!bad):!open; return {quiet,last:last||"Nothing has run since the importer started.",bad}; };
+let logOpen=null, logWasBusy=false;
+function renderLogState(lines){
+  if(busy&&!logWasBusy) logOpen=null;          // a new job: back to automatic
+  logWasBusy=busy;
+  const st=logIdle(lines,busy,logOpen), card=$("#logcard"); if(!card) return;
+  const was=card.classList.contains("quiet");
+  card.classList.toggle("quiet",st.quiet);
+  $("#logLast").textContent=st.quiet?st.last:(busy?"Running now.":"");
+  const b=$("#logToggle"); b.textContent=st.quiet?"Show the log":"Hide the log"; b.setAttribute("aria-expanded",st.quiet?"false":"true");
+  if(was&&!st.quiet){ const el=$("#log"); el.scrollTop=el.scrollHeight; }
+}
 function renderLog(lines){
   const el=$("#log");
   el.innerHTML = lines.map(l=>{
@@ -3376,6 +3443,51 @@ function finThumbHtml(f, attrs){
   const ext=(String(f.name||f.rel).split(".").pop()||"").slice(0,4);
   return `<button type="button" class="ad-thumb" ${attrs||""}><img loading="lazy" alt="" src="/api/finals/thumb?rel=${encodeURIComponent(f.rel)}" onerror="this.parentNode.classList.add('noimg')"><span>${esc(ext)}</span></button>`;
 }
+// 1.17.0: the right-hand pane. Before anything is picked: what is ready on this computer. For a picked project:
+// its state and why, its numbers, calibration, where the files are, the finished picture, and the same actions as its row.
+function projectSummaryHtml(){
+  const rows=(projectsHtml.rows||[]), here=(typeof SIDES!=="undefined"&&SIDES.here)||"computer";
+  const ready=rows.filter(r=>!r.sample&&r.d.status==="ready_to_process");
+  const local=ready.filter(r=>r.here), secs=local.reduce((n,r)=>n+(+r.d.integration_seconds||0),0);
+  const line=r=>`<div class="ad-file"><span class="nm"><a href="#" class="tlink" data-pkey="${esc(r.key)}">${esc(r.name)}</a></span><span class="mt">${esc(r.scope)} · ${esc(fmtHours(r.d.integration_seconds))}</span></div>`;
+  return `<div class="eyebrow">Ready on this ${esc(here)}</div>`
+    +(local.length?`<div class="ad-title">${local.length} project${local.length===1?"":"s"} · ${esc(fmtHours(secs))}</div><p class="ad-note">Their frames are on this ${esc(here)}'s disk now, and nothing new has come in for a while. Pick one to see its nights and calibration.</p>`+local.map(line).join("")
+      :`<div class="ad-title">Nothing ready here yet</div><p class="ad-note">${ready.length?`${ready.length} project${ready.length===1?" is":"s are"} ready to process, with ${ready.length===1?"its":"their"} frames on the archive or the other computer.`:"No project is ready to process yet."} Pick any project on the left for its details.</p>`)
+    +(ready.length>local.length&&local.length?`<p class="ad-note" style="margin-top:10px">${ready.length-local.length} more ready elsewhere (on the archive or the other computer).</p>`:"");
+}
+function projectDetailHtml(key){
+  const r=(projectsHtml.rows||[]).find(x=>x.key===key), c=projectsHtml.ctx||{};
+  if(!r) return `<div class="eyebrow">Project</div><p class="ad-note">That project is no longer in the list. Pick another on the left.</p>`;
+  const d=r.d, n=esc(r.name), locs=Array.isArray(d.locations)?d.locations:[];
+  const word=r.sample?"Sample":(PROJ_STATUS[d.status]||d.status||"");
+  const fact=(k,v)=>v?`<div class="n"><b>${esc(v)}</b><span>${k}</span></div>`:"";
+  const ff=Array.isArray(d.final_files)?d.final_files.filter(f=>f&&typeof f.rel==="string"):[];
+  const acts=[];
+  if(c.canMark&&d.key&&!r.sample){
+    if(d.status==="capturing"&&d.capture_state!=="open") acts.push(`<button type="button" data-ckey="${esc(d.key)}" data-cstate="complete">Mark ready to process</button>`);
+    else if(d.capture_state==="complete"||d.capture_state==="open") acts.push(`<button type="button" data-ckey="${esc(d.key)}" data-cstate="auto">${d.capture_state==="open"?"Stop keeping it open":"Undo ready mark"}</button>`);
+    if(d.status==="done"){ acts.push(d.printed?`<button type="button" data-mkey="${esc(d.key)}" data-mwhat="not-printed">Not printed</button>`:`<button type="button" data-mkey="${esc(d.key)}" data-mwhat="printed">Mark printed</button>`);
+      if(d.done_marked) acts.push(`<button type="button" data-mkey="${esc(d.key)}" data-mwhat="not-done">Undo Mark done</button>`); }
+    else acts.push(`<button type="button" data-mkey="${esc(d.key)}" data-mwhat="done">Mark done</button>`);
+    acts.push(`<button type="button" data-mpick="${esc(d.key)}" data-mname="${n}">Link a picture…</button>`);
+  }
+  const where=locs.length?locs.map(l=>`<span class="chip where ${l===SIDES.hereSide?"here":(l==="chillblast_archive"?"arch":"")}">${esc(PROJ_WHERE[l]||l)}${l==="chillblast_archive"&&c.archDown?" (per the record)":""}</span>`).join(" ")
+    :`<span class="chip where none">not found on either computer or the archive</span>`;
+  const folder=!d.archive_rel?`<p class="ad-note">${locs.length&&!locs.includes("chillblast_archive")?"Not sent to the archive yet, so there is no archive folder to list.":"No folder on the archive is recorded for it."}</p>`
+    :(c.archDown?`<p class="ad-warn">Archive unavailable from this ${esc(SIDES.here||"computer")}: its folder (${esc(d.archive_rel)}) can't be listed now.</p>`
+      :`<div id="deskFolderBox" data-rel="${esc(d.archive_rel)}"><p class="ad-note">Reading the folder on the archive…</p></div>`);
+  return `<button type="button" class="ad-back" id="deskBack">← Back to results</button>`
+    +`<div class="eyebrow">${esc(r.scope)}${d.site?" · "+esc(d.site):""}</div><div class="ad-title">${n}</div>`
+    +`<div class="ad-state2 st-${esc(r.sample?"sample":d.status)}"><b>${esc(word)}</b><span>${esc(r.reason)}</span></div>`
+    +`<div class="ad-nums">${fact("integration",fmtHours(d.integration_seconds))}${fact("nights",d.nights?String(d.nights):"")}${fact("frames",d.frames?Number(d.frames).toLocaleString():"")}${fact("first night",d.first_session?fmtNight(d.first_session):"")}${fact("last night",d.last_session?fmtNight(d.last_session):"")}</div>`
+    +(r.cal?`<div class="ad-line"><span class="k">Calibration</span><span class="${(d.calibration&&((d.calibration.missing||[]).length||(!d.calibration.darks&&!d.calibration.flats)))?"ad-calmiss":""}">${esc(r.cal.replace(/^calibration: /,""))}</span></div>`:(d.calibration&&d.calibration.applies===false?`<div class="ad-line"><span class="k">Calibration</span><span>done in the camera (a Seestar)</span></div>`:""))
+    +`<div class="ad-line"><span class="k">Files</span><span>${where}</span></div>`
+    +(ff.length?`<div class="ad-line"><span class="k">Finished picture</span><span class="ad-finrow">${finThumbHtml(ff[0],`data-fopen="${esc(ff[0].rel)}" title="Open ${esc(ff[0].name||ff[0].rel)}"`)}<span><b>${esc(ff[0].name||ff[0].rel)}</b>${ff[0].saved?`<br><span class="mt">saved ${esc(fmtNight(ff[0].saved))}${ff.length>1?" · and "+(ff.length-1)+" more":""}</span>`:""}<br><button type="button" class="linkbtn" data-fopen="${esc(ff[0].rel)}">Open picture</button> <button type="button" class="linkbtn" data-ffolder="${esc(ff[0].rel)}">Open its folder</button></span></span></div>`:"")
+    +(d.printed?`<div class="ad-line"><span class="k">Printed</span><span class="printed">✓ ${esc(fmtNight(String(d.printed).slice(0,10)))}</span></div>`:"")
+    +(acts.length?`<div class="ad-btns" id="deskActs">${acts.join("")}</div>`:"")
+    +`<div id="deskActMsg" class="ad-note" aria-live="polite"></div>`
+    +`<div class="ad-sec"><div class="eyebrow">On the archive</div>${folder}</div>`;
+}
 function projectsHtml(pj, opts){
   opts=opts||{};
   if(pj&&pj.sides) SIDES=pj.sides;   // the engine's names for the two computers
@@ -3388,7 +3500,7 @@ function projectsHtml(pj, opts){
   const label=`Open in ${esc(pj.opener||"Finder")}`;
   const doc=pj.projects, rows=[];
   for(const p of (Array.isArray(doc.projects)?doc.projects:[])) for(const d of (Array.isArray(p.datasets)?p.datasets:[]))
-    if(d&&typeof d==="object") rows.push({name:p.name||p.target_id||"Unnamed target", d});
+    if(d&&typeof d==="object") rows.push({name:p.name||p.target_id||"Unnamed target", tid:String(p.target_id||""), d});
   const quiet=Number.isFinite(+doc.quiet_period_days)?+doc.quiet_period_days:14;
   const readyFrom=d=>{ const t=Date.parse(String(d.last_session||"")+"T12:00:00Z"); if(isNaN(t)) return "";
     return new Date(t+(quiet+1)*864e5).toISOString().slice(0,10); };
@@ -3400,7 +3512,11 @@ function projectsHtml(pj, opts){
   const isHere=d=>Array.isArray(d.locations)&&d.locations.includes(SIDES.hereSide);
   const inScope=pick?rows.filter(r=>scopeOf(r.d)===pick):rows;
   const nHere=inScope.filter(r=>isHere(r.d)).length;
-  const vis=opts.hereOnly?inScope.filter(r=>isHere(r.d)):inScope;
+  // 1.17.0: Search projects, over the queue itself (name or catalogue code, spaces and case aside), as the Observatory's Find does
+  const norm=t=>String(t||"").toLowerCase().replace(/[\s._()-]+/g,"");
+  const find=String(opts.find||"").trim(), q=norm(find);
+  const hit=r=>!q||norm(r.name).includes(q)||norm(r.tid).includes(q)||norm(scopeOf(r.d)).includes(q);
+  const vis=(opts.hereOnly?inScope.filter(r=>isHere(r.d)):inScope).filter(hit);
   const canMark=!!(pj.canMark&&opts.mark!==false);
   const archDown=opts.archiveUp===false;        // 1.16.0: the archive can't be looked at from here now
   const calText=d=>{ const c=d.calibration; if(!c||c.applies===false) return "";
@@ -3428,73 +3544,87 @@ function projectsHtml(pj, opts){
   const rowHtml=r=>{
         const d=r.d, locs=Array.isArray(d.locations)?d.locations:[];
         const chips=locs.length?locs.slice().sort((a,b)=>(b===SIDES.hereSide)-(a===SIDES.hereSide)).map(l=>`<span class="chip where ${l===SIDES.hereSide?"here":(l==="chillblast_archive"?"arch":"")}"${l==="chillblast_archive"&&archDown?` title="The records say it is on the archive. The archive isn't reachable from this ${esc(SIDES.here||"computer")} now, so that can't be looked at."`:""}>${esc(PROJ_WHERE[l]||l)}${l==="chillblast_archive"&&archDown?" (per the record)":""}</span>`).join("")
-          :`<span class="chip where none">not found on either computer or the archive</span>`;
+          :`<span class="chip where none" title="Not found on either computer or the archive.">not found anywhere</span>`;
         // the hand-set mark: ready now, whatever the quiet period says; and the way back
         let mark="";
         if(canMark&&d.key&&!isSample(d)){
-          if(d.status==="capturing"&&d.capture_state!=="open") mark=`<button type="button" class="ad-mark" data-ckey="${esc(d.key)}" data-cstate="complete" title="Moves this to To process now. Without it, a project moves there by itself after ${quiet} nights with no new frames. Nothing is copied, moved or deleted; you can undo it.">Mark ready to process</button>`;
+          if(d.status==="capturing"&&d.capture_state!=="open") mark=`<button type="button" class="ad-mark" data-ckey="${esc(d.key)}" data-cstate="complete" aria-label="Mark ${esc(r.name)} ready to process" title="Moves this to To process now. Without it, a project moves there by itself after ${quiet} nights with no new frames. Nothing is copied, moved or deleted; you can undo it.">Mark ready to process</button>`;
           else if(d.capture_state==="complete") mark=`<div class="ad-marked">Marked ready by you.<button type="button" data-ckey="${esc(d.key)}" data-cstate="auto" title="Hands this back to the rule: ready after ${quiet} nights with no new frames.">Undo</button></div>`;
           else if(d.capture_state==="open") mark=`<div class="ad-marked">Kept open by you.<button type="button" data-ckey="${esc(d.key)}" data-cstate="auto" title="Hands this back to the rule: ready after ${quiet} nights with no new frames.">Undo</button></div>`;
         }
         // 1.15.0: the finished picture (a preview that opens it), printed, done by hand, link a picture
         const ff=Array.isArray(d.final_files)?d.final_files.filter(f=>f&&typeof f.rel==="string"):[];
-        const thumb=ff.length?finThumbHtml(ff[0],`data-fopen="${esc(ff[0].rel)}" title="Open ${esc(ff[0].name||ff[0].rel)} in this computer's viewer"`):"";
+        const thumb=ff.length?finThumbHtml(ff[0],`data-fopen="${esc(ff[0].rel)}" title="Open ${esc(ff[0].name||ff[0].rel)} in this computer's viewer" aria-label="Open the finished picture of ${esc(r.name)}"`):"";
         let fin="";
         if(d.key&&!isSample(d)){
           const bits=[];
-          if(ff.length) bits.push(`<button type="button" data-fopen="${esc(ff[0].rel)}">Open picture</button><button type="button" data-ffolder="${esc(ff[0].rel)}">Open its folder</button>`);
+          if(ff.length) bits.push(`<button type="button" aria-label="Open the finished picture of ${esc(r.name)}" data-fopen="${esc(ff[0].rel)}">Open picture</button><button type="button" aria-label="Open the folder of ${esc(r.name)}'s finished picture" data-ffolder="${esc(ff[0].rel)}">Open its folder</button>`);
           if(d.printed) bits.push(`<span class="printed">✓ Printed ${esc(fmtNight(String(d.printed).slice(0,10)))}</span>`);
           if(canMark){
             if(d.status==="done"){
-              bits.push(d.printed?`<button type="button" data-mkey="${esc(d.key)}" data-mwhat="not-printed">Not printed</button>`:`<button type="button" data-mkey="${esc(d.key)}" data-mwhat="printed" title="Ticks this project as printed, with today's date. You can undo it.">Mark printed</button>`);
-              if(d.done_marked) bits.push(`<button type="button" data-mkey="${esc(d.key)}" data-mwhat="not-done" title="Takes your Done mark away${ff.length?"; the finished picture still keeps it Done":""}.">Undo Mark done</button>`);
-            } else bits.push(`<button type="button" data-mkey="${esc(d.key)}" data-mwhat="done" title="Moves this to Done now, with or without a picture. You can undo it.">Mark done</button>`);
-            bits.push(`<button type="button" data-mpick="${esc(d.key)}" data-mname="${esc(r.name)}" title="Choose this project's finished picture from Final Astro Images. No renaming needed.">Link a picture…</button>`);
+              bits.push(d.printed?`<button type="button" aria-label="Mark ${esc(r.name)} as not printed" data-mkey="${esc(d.key)}" data-mwhat="not-printed">Not printed</button>`:`<button type="button" aria-label="Mark ${esc(r.name)} printed" data-mkey="${esc(d.key)}" data-mwhat="printed" title="Ticks this project as printed, with today's date. You can undo it.">Mark printed</button>`);
+              if(d.done_marked) bits.push(`<button type="button" aria-label="Undo Mark done for ${esc(r.name)}" data-mkey="${esc(d.key)}" data-mwhat="not-done" title="Takes your Done mark away${ff.length?"; the finished picture still keeps it Done":""}.">Undo Mark done</button>`);
+            } else bits.push(`<button type="button" aria-label="Mark ${esc(r.name)} done" data-mkey="${esc(d.key)}" data-mwhat="done" title="Moves this to Done now, with or without a picture. You can undo it.">Mark done</button>`);
+            bits.push(`<button type="button" aria-label="Link a picture to ${esc(r.name)}" data-mpick="${esc(d.key)}" data-mname="${esc(r.name)}" title="Choose this project's finished picture from Final Astro Images. No renaming needed.">Link a picture…</button>`);
           }
-          if(bits.length) fin=`<div class="ad-fin">${bits.join("")}</div>`;
+          fin=bits.join("");
         }
         const nights=d.nights?d.nights+" night"+(d.nights===1?"":"s"):"";
         const frames=d.frames?` · ${d.frames} frames`:"";
         const btn=d.archive_rel?(archDown?`<button type="button" disabled title="The archive isn't reachable from this ${esc(SIDES.here||"computer")} now. Mount it, then press Refresh now.">Archive unavailable</button>`
-            :`<button type="button" data-xopen="${esc(d.archive_rel)}">${label}</button>`)
-          :`<span class="ad-nowhere">${locs.length&&!locs.includes("chillblast_archive")?"not shipped to the archive yet":"no folder on the archive"}</span>`;
-        const sel=d.archive_rel&&!archDown?` data-xsel="${esc(d.archive_rel)}" tabindex="0" role="button"`:"";
-        return `<div class="ad-row${deskSel&&deskSel===d.archive_rel?" on":""}"${sel}>${thumb}
-          <div class="tmain"><div class="tname">${esc(r.name)}</div><div class="tmeta"><span>${esc(scopeOf(d))}</span>${chips}</div><div class="tnote">${esc(reason(d))}${calText(d)?` · <span class="${(d.calibration.missing||[]).length||(!d.calibration.darks&&!d.calibration.flats)?"ad-calmiss":""}">${esc(calText(d))}</span>`:""}</div>${mark}${fin}</div>
-          <div class="tstats"><div class="big">${esc(fmtHours(d.integration_seconds))}</div><div class="small">${esc(nights+frames)}</div></div>${btn}</div>`;
+            :`<button type="button" data-xopen="${esc(d.archive_rel)}" aria-label="Open ${esc(r.name)} in ${esc(pj.opener||"Finder")}">${label}</button>`)
+          :(locs.length?`<span class="ad-nowhere">${!locs.includes("chillblast_archive")?"not shipped to the archive yet":"no folder on the archive"}</span>`:"");
+        const isOn=d.key&&typeof projSel!=="undefined"&&projSel===d.key;
+        const nameHtml=d.key?`<a href="#" class="tlink" data-pkey="${esc(d.key)}" aria-label="Details of ${esc(r.name)} on the ${esc(scopeOf(d))}">${esc(r.name)}</a>`:esc(r.name);
+        // 1.17.0: a compact row. Name and hours; scope and where; why (one line, the whole of it in the details); one line of actions
+        const why=reason(d)+(calText(d)?" · "+calText(d):"");
+        return `<div class="ad-row${isOn?" on":""}"${d.key?` data-prow="${esc(d.key)}"`:""}>${thumb}
+          <div class="tmain"><div class="tname">${nameHtml}</div><div class="tmeta"><span>${esc(scopeOf(d))}</span>${chips}</div><div class="tnote" title="${esc(why)}">${esc(reason(d))}${calText(d)?` · <span class="${(d.calibration.missing||[]).length||(!d.calibration.darks&&!d.calibration.flats)?"ad-calmiss":""}">${esc(calText(d))}</span>`:""}</div><div class="ad-fin">${mark}${fin}${btn}</div></div>
+          <div class="tstats"><div class="big">${esc(fmtHours(d.integration_seconds))}</div><div class="small">${esc(nights+frames)}</div></div></div>`;
       };
   const sect=(status,open)=>{
     const list=orderRows(vis.filter(r=>r.d.status===status&&!isSample(r.d)));   // samples leave every section and count (§6.2)
     if(!list.length) return "";
-    return `<details class="ad-sec"${open?" open":""}><summary class="eyebrow">${PROJ_STATUS[status]} · ${list.length}</summary>`+list.map(rowHtml).join("")+"</details>";
+    return `<details class="ad-sec" id="adsec-${status}"${open||q?" open":""}><summary class="eyebrow">${PROJ_STATUS[status]} · ${list.length}</summary>`+list.map(rowHtml).join("")+"</details>";
   };
   // the samples: one closed group at the bottom, never in a count
   const sampSect=()=>{ const list=orderRows(vis.filter(r=>isSample(r.d))); if(!list.length) return "";
-    return `<details class="ad-sec ad-samples"><summary class="eyebrow">Samples · ${list.length}</summary><p class="ad-note">Under ${sampleMin} minutes of integration, or flagged by you as a quick look: set aside from every count and queue.</p>`+list.map(rowHtml).join("")+"</details>"; };
+    return `<details class="ad-sec ad-samples" id="adsec-sample"${q?" open":""}><summary class="eyebrow">Samples · ${list.length}</summary><p class="ad-note">Under ${sampleMin} minutes of integration, or flagged by you as a quick look: set aside from every count and queue.</p>`+list.map(rowHtml).join("")+"</details>"; };
   const when=(doc.generated_at||"").slice(0,10), whenFull=fmtWhen(doc.generated_at);
   const snaps=(doc.sources&&Array.isArray(doc.sources.snapshots))?doc.sources.snapshots.filter(m=>m&&m.rows):[];
   const snapNote=snaps.map(m=>`${esc(m.machine||"the other computer")}'s record as of ${esc(fmtNight(String(m.at||"").slice(0,10))||"an unknown time")}${typeof m.age_hours==="number"&&m.age_hours>=36?` (${Math.floor(m.age_hours/24)} day${Math.floor(m.age_hours/24)===1?"":"s"} old)`:""}`).join("; ");
-  const warns=(doc.warnings||[]).map(w=>/doesn't know|unrecognised target|could not be read|day\(s\) old|newer importer/.test(w)?`<p class="ad-warn">⚠ ${esc(w)}</p>`:`<p class="ad-note">⚠ ${esc(w)}</p>`).join("");
+  const warnList=(doc.warnings||[]).map(w=>/doesn't know|unrecognised target|could not be read|day\(s\) old|newer importer/.test(w)?`<p class="ad-warn">⚠ ${esc(w)}</p>`:`<p class="ad-note">⚠ ${esc(w)}</p>`);
+  const nBad=warnList.filter(w=>w.includes('class="ad-warn"')).length;
+  const warns=warnList.length?`<details class="ad-warns${nBad?" bad":""}"><summary>⚠ ${warnList.length} note${warnList.length===1?"":"s"} about this list · View details</summary>${warnList.join("")}</details>`:"";
   const scopeSel=`<select id="deskScope" aria-label="Scope"><option value="">All scopes (${rows.length})</option>${Object.keys(scopes).sort().map(k=>`<option value="${esc(k)}"${k===pick?" selected":""}>${esc(k)} (${scopes[k]})</option>`).join("")}</select>`;
-  const head=`<div class="ad-head">${scopeSel}<button type="button" id="deskRefresh">Refresh now</button>`
+  const nOf=k=>vis.filter(r=>k==="sample"?isSample(r.d):(r.d.status===k&&!isSample(r.d))).length;
+  const stages=`<div class="ad-stages" role="navigation" aria-label="Stages">`+[["ready_to_process","To process"],["in_progress","In progress"],["capturing","Still capturing"],["done","Done"],["sample","Samples"]]
+      .map(([k,w])=>nOf(k)?`<a class="chip stage" href="#adsec-${k}" data-stage="${k}">${w} <span class="n">${nOf(k)}</span></a>`:"").join("")+`</div>`;
+  const head=`<div class="ad-head"><input class="ad-search" id="deskFind" type="search" placeholder="Search projects" aria-label="Search projects" value="${esc(find)}">${scopeSel}`
     +`<label class="ad-hereonly" title="Shows only the projects whose frames are in this computer's own import folders now (looked for on its disk when the list was worked out)."><input type="checkbox" id="deskHere"${opts.hereOnly?" checked":""}> Only what's on this ${esc(SIDES.here)} (${nHere})</label></div>`;
-  const legend=`<p class="ad-legend">Each ASIAir row also says what calibration (darks, flats, bias) is linked to its lights; the Seestar calibrates itself. <strong>To process</strong>: no new frames for ${quiet} nights and no master saved, newest ready first. <strong>In progress</strong>: a master of yours is in the object's folder on the archive. <strong>Still capturing</strong>: frames within the last ${quiet} nights, or kept open by you. <strong>Done</strong>: a finished picture in Final Astro Images names the object and the scope. <strong>Samples</strong>: under ${sampleMin} minutes of integration, or your quick-look flag; set aside from every count and queue. Each section is most recent capture first, the same order as the Observatory.</p>`;
+  const legend=`<details class="ad-how"><summary>How readiness works</summary><p class="ad-legend">Each ASIAir row also says what calibration (darks, flats, bias) is linked to its lights; the Seestar calibrates itself. <strong>To process</strong>: no new frames for ${quiet} nights and no master saved, newest ready first. <strong>In progress</strong>: a master of yours is in the object's folder on the archive. <strong>Still capturing</strong>: frames within the last ${quiet} nights, or kept open by you. <strong>Done</strong>: a finished picture in Final Astro Images names the object and the scope. <strong>Samples</strong>: under ${sampleMin} minutes of integration, or your quick-look flag; set aside from every count and queue. Each section is most recent capture first, the same order as the Observatory.</p></details>`;
   // Still capturing is open too (1.11.6): folded shut it hid everything pulled in the last fortnight
   const body=sect("ready_to_process",true)+sect("in_progress",false)+sect("capturing",true)+sect("done",false)+sampSect();
   const real=rows.filter(r=>!isSample(r.d)), nSamp=rows.length-real.length;
   const cap=real.filter(r=>r.d.status==="capturing"), done=real.filter(r=>r.d.status==="done").length;
   const soonest=cap.map(r=>readyFrom(r.d)).filter(Boolean).sort()[0];
-  const tail=rows.length?`<p class="ad-note">${cap.length} still capturing${soonest?` (the first is ready from ${esc(fmtNight(soonest))})`:""}, ${done} done${nSamp?`, ${nSamp} sample${nSamp===1?"":"s"} set aside`:""}.</p>`
+  const tail=rows.length?`<p class="ad-note" style="margin-top:8px">${cap.length} still capturing${soonest?` (the first is ready from ${esc(fmtNight(soonest))})`:""}, ${done} done${nSamp?`, ${nSamp} sample${nSamp===1?"":"s"} set aside`:""}.</p>`
     :`<p class="ad-note">No captures were counted on this computer yet.</p>`;
   const pub=doc.sources&&doc.sources.published_by?` This is the ${esc(String(doc.sources.published_by).toUpperCase()==="PC"?"PC":"Mac")}'s list (it sees the masters and the finished pictures), published on the archive; complete up to the other computer's last ship.`:"";
-  return `<div class="ad-note" id="deskProjMsg" aria-live="polite">Worked out ${when?esc(fmtNight(when)):"at an unknown time"}${whenFull?` (${esc(whenFull)})`:""}${snapNote?` from ${snapNote}`:""}.${pub}</div>`
-    +head+legend+warns+(body||(rows.length?`<p class="ad-note">${opts.hereOnly?`Nothing of ${pick?esc(pick):"any scope"} is on this ${esc(SIDES.here)} now. Untick the box to see what is on the archive.`:"Nothing is waiting to process."}</p>`:""))+tail;
+  // what the detail pane and the summary read (1.17.0): every dataset with its words, by key
+  projectsHtml.rows=rows.map(r=>({key:r.d.key||"",name:r.name,tid:r.tid,d:r.d,scope:scopeOf(r.d),reason:reason(r.d),cal:calText(r.d),sample:isSample(r.d),here:isHere(r.d)}));
+  projectsHtml.ctx={canMark,archDown,opener:pj.opener||"Finder",quiet};
+  const none=q?`<p class="ad-note">No project matches “${esc(find)}”${pick||opts.hereOnly?" with these filters":""}. The search looks at names, catalogue codes and scopes.</p>`
+    :(rows.length?`<p class="ad-note">${opts.hereOnly?`Nothing of ${pick?esc(pick):"any scope"} is on this ${esc(SIDES.here)} now. Untick the box to see what is on the archive.`:"Nothing is waiting to process."}</p>`:"");
+  return head+stages+`<div class="ad-note" id="deskProjMsg" aria-live="polite"></div>`+warns+(body||none)+tail
+    +`<div class="ad-note ad-worked">Worked out ${when?esc(fmtNight(when)):"at an unknown time"}${whenFull?` (${esc(whenFull)})`:""}${snapNote?` from ${snapNote}`:""}.${pub} <button type="button" id="deskRefresh" title="Works the list out again from your records. It only reads them and writes this one list.">Refresh now</button></div>`+legend;
 }
-let PJ=null, deskScopeSel="", deskHereOnly=false;
+let PJ=null, deskScopeSel="", deskHereOnly=false, deskFind="", projSel=null, deskBackY=0;
 try{ deskHereOnly=localStorage.getItem("deskHereOnly")==="1"; }catch(e){}
 function renderProjects(){
   const box=$("#deskProjects");
-  try{ box.innerHTML=projectsHtml(PJ,{scope:deskScopeSel,hereOnly:deskHereOnly,archiveUp:desk&&typeof desk.reachable==="boolean"?desk.reachable:undefined}); }
+  const hadFocus=document.activeElement&&document.activeElement.id==="deskFind", caret=hadFocus?document.activeElement.selectionStart:null;
+  try{ box.innerHTML=projectsHtml(PJ,{scope:deskScopeSel,hereOnly:deskHereOnly,find:deskFind,archiveUp:desk&&typeof desk.reachable==="boolean"?desk.reachable:undefined}); }
   catch(e){ box.innerHTML=`<p class="ad-note">The To-process list couldn't be shown (${esc(String(e))}). Press Refresh now, or run the importer with --projects.</p>`; return; }
   // feedback lands right under the row that was pressed, never at the top of the list
   const rowSay=(b,t,bad)=>{ const row=b.closest(".ad-row"); if(!row) return;
@@ -3510,10 +3640,13 @@ function renderProjects(){
       :res.error==="not in the archive"?"That folder isn't on the archive right now. Is the archive drive (or share) connected, or was the folder renamed?"
       :(res.error||"Couldn't open that folder."), !res.ok);
   }));
-  box.querySelectorAll("[data-xsel]").forEach(r=>{
-    r.addEventListener("click",()=>deskOpen(r.dataset.xsel));
-    r.addEventListener("keydown",e=>{ if((e.key==="Enter"||e.key===" ")&&e.target===r){ e.preventDefault(); deskOpen(r.dataset.xsel); } });
-  });
+  // 1.17.0: the name is the link to the details (a click anywhere else on the row does the same, for the mouse)
+  box.querySelectorAll("[data-pkey]").forEach(a=>a.addEventListener("click",ev=>{ ev.preventDefault(); ev.stopPropagation(); projOpen(a.dataset.pkey); }));
+  box.querySelectorAll("[data-prow]").forEach(r=>r.addEventListener("click",ev=>{ if(ev.target.closest("button,a,input,select,summary")) return; projOpen(r.dataset.prow); }));
+  box.querySelectorAll("a.stage").forEach(a=>a.addEventListener("click",ev=>{ ev.preventDefault(); const t=document.getElementById(a.getAttribute("href").slice(1)); if(t){ t.open=true; try{ t.scrollIntoView({block:"start",behavior:"smooth"}); }catch(e){} const sm=t.querySelector("summary"); if(sm) sm.focus({preventScroll:true}); } }));
+  const fi=$("#deskFind"); if(fi){ fi.addEventListener("input",()=>{ deskFind=fi.value; renderProjects(); });
+    if(hadFocus){ fi.focus(); try{ fi.setSelectionRange(caret,caret); }catch(e){} } }
+  projPane();
   const sel=$("#deskScope"); if(sel) sel.addEventListener("change",()=>{ deskScopeSel=sel.value; renderProjects(); });
   const hb=$("#deskHere"); if(hb) hb.addEventListener("change",()=>{ deskHereOnly=hb.checked; try{ localStorage.setItem("deskHereOnly",deskHereOnly?"1":"0"); }catch(e){} renderProjects(); });
   // the hand-set mark: one request, the button greyed while the list is worked out again
@@ -3576,6 +3709,39 @@ async function finPick(key, name){
     if(res.ok) finPickClose(); else if($("#finPickNote")) $("#finPickNote").textContent=res.error||"That could not be done; see the Activity log.";
   }));
 }
+// ── 1.17.0: the right-hand pane ──
+function projPane(){
+  const box=$("#deskDetail"); if(!box||!PJ||!PJ.ok) return;
+  if(deskSel&&!projSel) return;                       // an archive folder is open there: leave it
+  const cols=document.querySelector(".ad-cols");
+  if(!projSel){ box.innerHTML=projectSummaryHtml(); if(cols) cols.classList.remove("detail-open"); }
+  else box.innerHTML=projectDetailHtml(projSel);
+  box.querySelectorAll("[data-pkey]").forEach(a=>a.addEventListener("click",ev=>{ ev.preventDefault(); projOpen(a.dataset.pkey); }));
+  const say=(t,bad)=>{ const m=$("#deskActMsg"); if(m){ m.textContent=t; m.className="ad-note"+(bad?" bad":""); } };
+  const back=$("#deskBack"); if(back) back.addEventListener("click",projBack);
+  box.querySelectorAll("[data-fopen],[data-ffolder]").forEach(b=>b.addEventListener("click",async()=>{ const res=await finOpen(b.dataset.fopen||b.dataset.ffolder,!b.dataset.fopen); say(res.ok?"Opened. If you can't see it, it is behind this window.":(res.error||"That could not be opened."),!res.ok); }));
+  box.querySelectorAll("[data-mkey]").forEach(b=>b.addEventListener("click",async()=>{ b.disabled=true; say("Working it out…"); const res=await projMark(b.dataset.mkey,b.dataset.mwhat); if(!res.ok){ b.disabled=false; say(res.error||"That could not be done.",true); } }));
+  box.querySelectorAll("[data-ckey]").forEach(b=>b.addEventListener("click",async()=>{ b.disabled=true; say("Working it out…");
+    let res; try{ res=await api("/api/projects/capture-state",{key:b.dataset.ckey,state:b.dataset.cstate}); }catch(e){ res={ok:false,error:"The FITS Importer isn't answering."}; }
+    if(!res||!res.ok){ b.disabled=false; say((res&&res.error)||"That could not be done.",true); return; } await loadProjects(); }));
+  box.querySelectorAll("[data-mpick]").forEach(b=>b.addEventListener("click",()=>finPick(b.dataset.mpick,b.dataset.mname)));
+  const fb=$("#deskFolderBox"); if(fb) deskOpen(fb.dataset.rel, fb);
+}
+function projOpen(key){
+  const cols=document.querySelector(".ad-cols");
+  if(cols&&!cols.classList.contains("detail-open")) deskBackY=window.scrollY||0;
+  projSel=key; deskSel=null;
+  document.querySelectorAll("#deskProjects [data-prow]").forEach(r=>r.classList.toggle("on",r.dataset.prow===key));
+  if(cols) cols.classList.add("detail-open");
+  projPane();
+  const box=$("#deskDetail"); if(box){ box.scrollTop=0; if(matchMedia("(max-width:1000px)").matches){ try{ window.scrollTo(0,0); }catch(e){} const b=$("#deskBack"); if(b) b.focus(); } }
+}
+function projBack(){
+  const key=projSel, cols=document.querySelector(".ad-cols");
+  if(cols) cols.classList.remove("detail-open");
+  try{ window.scrollTo(0,deskBackY); }catch(e){}
+  const a=key&&document.querySelector(`#deskProjects [data-pkey="${CSS.escape(key)}"]`); if(a) a.focus({preventScroll:true});
+}
 function loadObservatory(){
   $("#obsNote").textContent="Working it out…";
   $("#obsHead").style.display="";          // shown while the frame loads or is a note (1.7.5)
@@ -3585,6 +3751,7 @@ function loadObservatory(){
 // note above it must not keep saying "Working it out…" (1.7.1 review). A
 // late observatory-ready message still overwrites this.
 $("#obsFrame").addEventListener("load",()=>{ setTimeout(()=>{ if($("#obsNote").textContent==="Working it out…") $("#obsNote").textContent="See the note in the frame."; }, 600); });
+$("#logToggle").addEventListener("click",()=>{ logOpen=$("#logcard").classList.contains("quiet"); renderLogState(LOGLINES); });
 $("#obsRefresh").addEventListener("click",async()=>{
   const b=$("#obsRefresh"); b.disabled=true; $("#obsNote").textContent="Rebuilding from your records…";
   let res; try{ res=await api("/api/projects/rebuild",{}); }catch(e){ res={ok:false,error:"The FITS Importer isn't answering."}; }
@@ -3686,14 +3853,17 @@ function renderDeskList(){
     r.addEventListener("keydown",e=>{ if(e.key==="Enter"||e.key===" "){ e.preventDefault(); deskOpen(r.dataset.rel); } });
   });
 }
-async function deskOpen(rel){
-  deskSel=rel; renderDeskList();
-  document.querySelectorAll("#deskProjects [data-xsel]").forEach(r=>r.classList.toggle("on",r.dataset.xsel===rel));
+async function deskOpen(rel, into){
+  if(!into){ deskSel=rel; projSel=null; renderDeskList();
+    document.querySelectorAll("#deskProjects [data-prow]").forEach(r=>r.classList.remove("on"));
+    const cols=document.querySelector(".ad-cols"); if(cols) cols.classList.add("detail-open"); }
   const it=((desk&&desk.items)||[]).find(x=>x.rel===rel)||{target:rel.split("/").pop(),rel};
-  const box=$("#deskDetail");
-  box.innerHTML=`<div class="eyebrow">${esc(it.root||"Archive")}</div><div class="ad-title">${esc(it.target)}</div><p class="ad-note">Reading the folder…</p>`;
+  const box=into||$("#deskDetail");
+  const backBtn=into?"":`<button type="button" class="ad-back" id="deskBack">← Back to results</button>`;
+  if(!into) box.innerHTML=`${backBtn}<div class="eyebrow">${esc(it.root||"Archive")}</div><div class="ad-title">${esc(it.target)}</div><p class="ad-note">Reading the folder…</p>`;
   const r=await fetch("/api/archive/list?rel="+encodeURIComponent(rel)).then(x=>x.json()).catch(e=>({error:String(e)}));
-  if(r.error){ box.innerHTML+=`<p class="ad-note">${esc(r.error)}</p>`; return; }
+  if(into&&!into.isConnected) return;                 // another project was picked meanwhile
+  if(r.error){ if(into) box.innerHTML=`<p class="ad-note">${esc(r.error==="not a folder in the archive"?"Its folder isn't on the archive right now. Is the archive drive (or share) connected, or was the folder renamed?":r.error)}</p>`; else box.innerHTML+=`<p class="ad-note">${esc(r.error)}</p>`; return; }
   const filters=Object.entries(it.filters||{}).map(([k,v])=>`${esc(k)} ${v}`).join(", ");
   const facts=[it.hours?it.hours.toFixed(1)+" h":"", it.lights?it.lights.toLocaleString()+" lights":"",
     it.nights?it.nights+" night"+(it.nights===1?"":"s"):"", it.lastNight?"last "+fmtNight(it.lastNight):"", filters].filter(Boolean).join(" · ");
@@ -3701,10 +3871,10 @@ async function deskOpen(rel){
     list.map(f=>`<div class="ad-file"><span class="nm" title="${esc(f.name)}">${esc(f.name)}</span><span class="mt">${esc(f.date||"")} · ${fmtSize(f.size||0)}</span><button data-open="${esc(f.rel)}">Open</button></div>`).join("")+`</div>`:"";
   const folderRows=(list,label)=>list.length?`<div class="ad-sec"><div class="eyebrow">${label} · ${list.length}</div>`+
     list.map(f=>`<div class="ad-file"><span class="nm">${esc(f.name)}</span><span class="mt">${f.frames} frame${f.frames===1?"":"s"}</span><button data-open="${esc(f.rel)}">Open</button></div>`).join("")+`</div>`:"";
-  box.innerHTML=`<div class="eyebrow">${esc(it.root||"Archive")}</div>
+  box.innerHTML=(into?"":`${backBtn}<div class="eyebrow">${esc(it.root||"Archive")}</div>
     <div class="ad-title">${esc(it.target)}</div>
     <div class="tmeta">${deskState(it.state)}${it.evidence?`<span>${esc(it.evidence)}</span>`:""}</div>
-    ${facts?`<div class="ad-facts">${facts}</div>`:""}
+    ${facts?`<div class="ad-facts">${facts}</div>`:""}`)+`
     <div class="ad-path"><code id="deskPath">${esc(r.abs)}</code><button id="deskCopy">Copy path</button></div>
     <div class="ad-btns"><button class="primary" data-open="${esc(r.rel)}">Open folder</button>
       <button id="deskSiril"${desk&&desk.sirilFound?(desk.sirilWorkRoot?` title="Siril works in ${esc(desk.sirilWorkRoot)}, in a folder named after this one. Nothing is written in the archive."`:""):` title="Siril not found at ${esc((desk&&desk.sirilPath)||"")}"`}>${desk&&desk.sirilWorkRoot?"Start Siril on the processing disk":"Start Siril here"}</button></div>
@@ -3719,6 +3889,7 @@ async function deskOpen(rel){
     ${r.working?`<p class="ad-note">Also here: ${esc("_Working Files")} (regenerable, safe to delete by hand).</p>`:""}
     ${r.truncated?`<p class="ad-note">This folder is very large; the lists stop after the first few hundred items.</p>`:""}
     ${r.frames===0&&!r.nights.length?`<p class="ad-note">No light frames found in this folder.</p>`:""}`;
+  const bk=box.querySelector("#deskBack"); if(bk) bk.addEventListener("click",()=>{ const cols=document.querySelector(".ad-cols"); if(cols) cols.classList.remove("detail-open"); });
   const msg=(t,bad)=>{ const m=$("#deskMsg"); m.textContent=t; m.className=bad?"bad":""; };
   box.querySelectorAll("[data-open]").forEach(b=>b.addEventListener("click",async()=>{
     let res; try{ res=await api("/api/archive/open",{rel:b.dataset.open}); }
@@ -3857,6 +4028,7 @@ async function tick(){
     const logSig=s.log.length+"|"+(s.log[s.log.length-1]||"");
     if(logSig!==lastLogSig){ lastLogSig=logSig; renderLog(s.log); }
     renderLiveBar(s.log);
+    renderLogState(s.log); LOGLINES=s.log;
     $("#lastResult").textContent=s.lastResult||"";
   }catch(e){
     // only the poll itself failing lands here

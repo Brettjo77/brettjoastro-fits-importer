@@ -1638,7 +1638,7 @@ try:
               and "⚠ one warning" in html and "Worked out 10 Oct 2026" in html
               and "ready from 23 Oct 2026" in html and "2 min" in html
               and "undefined" not in html and "To process · 1" in html
-              and "calibration: 20 darks · 50 bias · no flats" in html and html.count("calibration:") == 1
+              and "calibration: 20 darks · 50 bias · no flats" in html and html.count(">calibration:") == 1
               and "In progress · 1" in html and "1 still capturing" in html,
               (r_html.stderr or html)[-500:])
         # 1.11.6 (Brett, 29 Nov 2026: "To process isn't updating as to what it has on local disk")
@@ -1674,9 +1674,9 @@ try:
               "and with nothing on this PC for a scope the page says so",
               r2.returncode == 0 and m_all.count('<span class="chip where here">on this PC</span>') == 2
               and m_all.count('<span class="chip where arch">on the archive</span>') == 3
-              and '<span class="chip where none">not found on either computer or the archive</span>' in m_all
+              and '<span class="chip where none" title="Not found on either computer or the archive.">not found anywhere</span>' in m_all
               and "Only what's on this PC (2)</label>" in m_all and 'id="deskHere">' in m_all and 'id="deskHere" checked>' in m_here
-              and '<details class="ad-sec" open><summary class="eyebrow">Still capturing · 2' in m_all
+              and '<details class="ad-sec" id="adsec-capturing" open><summary class="eyebrow">Still capturing · 2' in m_all
               and m_all.count('data-cstate="complete"') == 1 and 'data-ckey="NGC7380|S30P|Shinfield" data-cstate="complete"' in m_all
               and ">Mark ready to process</button>" in m_all
               and 'Marked ready by you.<button type="button" data-ckey="NGC7380|FRA400|Shinfield" data-cstate="auto"' in m_all
@@ -1710,11 +1710,69 @@ try:
               "is off and says 'Archive unavailable' with the reason, and the row can't be opened (no failing click); with "
               "the archive there it is as before",
               r_down.returncode == 0 and m_down.count(">on the archive (per the record)</span>") == 3
-              and "data-xopen=" not in m_down and "data-xsel=" not in m_down
+              and "data-xopen=" not in m_down and "Archive unavailable from this" not in m_down
               and m_down.count(">Archive unavailable</button>") == m_up.count("data-xopen=") > 0
               and "isn't reachable from this PC now" in m_down
-              and "(per the record)" not in m_up and "Archive unavailable" not in m_up and "data-xsel=" in m_up,
+              and "(per the record)" not in m_up and "Archive unavailable" not in m_up and "data-prow=" in m_up and "data-prow=" in m_down,
               (r_down.stderr or m_down)[-1500:])
+        # 1.17.0 (the review's step 2): search, stage chips, the right-hand pane, a row that is no longer a button
+        _p17 = fx2["projects"]["projects"]
+        _n17 = lambda t: re.sub(r"[\s._()-]+", "", str(t or "").lower())
+        _q17 = "s30 PRO"                      # one scope's name, typed any old way
+        _k17 = next(d["key"] for d in _p17[0]["datasets"] if d.get("key"))
+        _want17 = sum(1 for p in _p17 for d in p["datasets"]
+                      if d.get("key") and _n17(_q17) in _n17(d.get("scope_name")))
+        h17 = ("let deskSel=null, projSel=null;\n" + "\n".join(pieces) +
+               f"\nconst out=[projectsHtml({json.dumps(fx2)}), projectsHtml({json.dumps(fx2)}, {{find:{json.dumps(_q17)}}}),"
+               f" projectsHtml({json.dumps(fx2)}, {{find:'WIZARD'}}), projectsHtml({json.dumps(fx2)}, {{find:'ngc 7380'}}),"
+               f" projectsHtml({json.dumps(fx2)}, {{find:'zzzz nothing'}})];\n"
+               f"projectsHtml({json.dumps(fx2)}); out.push(projectSummaryHtml(), projectDetailHtml({json.dumps(_k17)}), projectDetailHtml('nope'));\n"
+               "process.stdout.write(out.join('\\n---\\n'));\n")
+        r17 = node_script(node, h17, timeout=30)
+        _o17 = (r17.stdout.split("\n---\n") + [""] * 8)[:8]
+        a17, b17, n17, t17, c17, d17, e17, f17 = _o17
+        check("TP (1.17.0) the list opens with Search projects and the stage chips (each a link to its section, none for an "
+              "empty stage); the legend is folded into 'How readiness works'; the notes are one folded line; searching by "
+              "name (any case, spaces aside) keeps only the matching projects and opens their sections; a search with no "
+              "match says so",
+              r17.returncode == 0 and 'id="deskFind"' in a17 and 'placeholder="Search projects"' in a17
+              and '<div class="ad-stages"' in a17 and re.search(r'<a class="chip stage" href="#adsec-\w+" data-stage="\w+">[^<]+ <span class="n">\d+</span></a>', a17)
+              and all(f'id="adsec-{k}"' in a17 for k in re.findall(r'href="#adsec-(\w+)"', a17))
+              and '<span class="n">0</span>' not in a17
+              and '<details class="ad-how"><summary>How readiness works</summary>' in a17
+              and a17.count("<p class=\"ad-legend\">") == 1
+              and 1 == b17.count("data-prow=") == _want17 < a17.count("data-prow=")
+              and n17.count("data-prow=") == t17.count("data-prow=") == a17.count("data-prow=")
+              and '<details class="ad-sec"' in b17 and not re.search(r'<details class="ad-sec[^"]*" id="adsec-\w+">', b17)
+              and "No project matches" in c17 and "data-prow=" not in c17,
+              (r17.stderr or b17)[-1500:])
+        _btn_in_btn = re.search(r"<button\b[^>]*>(?:(?!</button>).)*<button\b", a17, re.S)
+        check("TP (1.17.0) a row is not a button and holds no button inside a button: the name is the link to the details, "
+              "named for the target and the scope; every action in a row names its target",
+              'role="button"' not in a17 and not _btn_in_btn
+              and a17.count('class="tlink" data-pkey=') == a17.count("data-prow=") > 0
+              and all(m.startswith("Details of ") and " on the " in m for m in re.findall(r'class="tlink" data-pkey="[^"]*" aria-label="([^"]*)"', a17))
+              and len(re.findall(r'class="tlink" data-pkey="[^"]*" aria-label="', a17)) == a17.count('class="tlink" data-pkey=')
+              and all("aria-label=" in b for b in re.findall(r"<button type=\"button\"[^>]*data-(?:xopen|mkey|mpick|ckey)=[^>]*>", a17) if 'data-cstate="auto"' not in b),
+              a17[-1500:])
+        check("TP (1.17.0) the right-hand pane: before a pick it says what is ready on this computer; for a picked project "
+              "its state and why, its numbers, where the files are, and Back to results; a key no longer in the list says so",
+              "Ready on this" in d17 and 'class="ad-title"' in d17
+              and 'id="deskBack"' in e17 and 'class="ad-state2 st-' in e17 and 'class="ad-nums"' in e17
+              and '<span class="k">Files</span>' in e17 and 'id="deskActMsg"' in e17
+              and "no longer in the list" in f17 and "ad-state2" not in f17,
+              (r17.stderr or e17)[-1500:])
+        _li = node_script(node, re.search(r"const logIdle=[^\n]*", js).group(0) +
+                          "\nconsole.log(JSON.stringify([logIdle(['▸ start','──────────','✓ done',''],false,null), logIdle(['a'],true,null),"
+                          " logIdle(['✗ failed','next'],false,null), logIdle(['a'],true,false), logIdle(['a'],false,true), logIdle([],false,null)]));\n", timeout=30)
+        _lv = json.loads(_li.stdout) if _li.returncode == 0 and _li.stdout.strip() else []
+        check("TP (1.17.0) the Activity log, idle, is its latest line; it opens during a job and when the last job left a ✗; "
+              "Show / Hide wins over both; Rescan, Refresh report and Eject sit in one group",
+              len(_lv) == 6 and _lv[0]["quiet"] is True and _lv[0]["last"] == "✓ done" and _lv[1]["quiet"] is False
+              and _lv[2]["quiet"] is False and _lv[2]["bad"] is True and _lv[3]["quiet"] is True and _lv[4]["quiet"] is False
+              and _lv[5]["quiet"] is True and _lv[5]["last"]
+              and '<span class="hbtns"><button id="btnScan">' in page and 'id="logToggle"' in page and "#logcard.quiet #log{display:none}" in page,
+              (_li.stderr or _li.stdout)[-800:])
         _rv_page = page
         check("RV (1.16.0) the page's words: the first tab is Import; the folder list never says '0' or 'Nothing waiting' "
               "for an archive it can't reach ('Not known…'); times are written '16 Nov 2026, 09:25', from the engine's "
@@ -1738,8 +1796,8 @@ try:
               "is said for a frame the Mac's snapshot could not vouch for",
               "nothing new since 1 Sep 2026" in html and "master saved on the archive: masterLight_HOO.xisf" in html
               and "last night 8 Oct 2026 · ready from 23 Oct 2026" in html
-              and '<details class="ad-sec" open><summary class="eyebrow">To process · 1' in html
-              and '<details class="ad-sec"><summary class="eyebrow">In progress · 1' in html
+              and '<details class="ad-sec" id="adsec-ready_to_process" open><summary class="eyebrow">To process · 1' in html
+              and '<details class="ad-sec" id="adsec-in_progress"><summary class="eyebrow">In progress · 1' in html
               and "Still capturing · 1" in html and 'class="ad-legend"' in html
               and '<select id="deskScope"' in html and "All scopes (3)" in html and "Askar FRA400 (1)" in html
               and 'id="deskRefresh"' in html and "from Mac's record as of 1 Oct 2026 (10 days old)" in html
@@ -2218,9 +2276,9 @@ process.stdout.write(JSON.stringify(out));
         _o2 = _hn_run(_hn_obs(_HN, stateCounts={"capturing": 2, "ready_to_process": 3, "in_progress": 1, "done": 7, "sample": 2},
                               stateHours={"capturing": 2.3, "ready_to_process": 45.9, "in_progress": 6.0, "done": 30.0, "sample": 0.15}, **_hn_fc))
         _h1 = _hn_panel(_hn_pj(_HN, rules=_HN_RULES))
-        _h_names = re.findall(r'<div class="tname">(.*?)</div>', _h1)
+        _h_names = re.findall(r'<div class="tname">(?:<a [^>]*>)?(.*?)(?:</a>)?</div>', _h1)
         _h_secs = re.findall(r'<summary class="eyebrow">(.*?)</summary>', _h1)
-        _h_notes = re.findall(r'<div class="tnote">(.*?)</div>', _h1)
+        _h_notes = re.findall(r'<div class="tnote"[^>]*>(.*?)</div>', _h1)
         _p_order = [tuple(x) for x in (_o1.get("order") or [])]
         check("HN (phase 1) one order everywhere: the page's orderDatasets (What to do next, the Pipeline board, the Targets "
               "default, the lanes) and the panel's To process tab put the same first five datasets in the same order, and it "
@@ -2252,7 +2310,7 @@ process.stdout.write(JSON.stringify(out));
               and _o2["totals"]["counts"]["done"] == 7 and _o2["totals"]["hours"]["done"] == 30.0 and _o2["totals"]["fromEngine"] is True
               and _o1["sampleOnly"] == ["NGC 6229", "Betelgeuse"] and "NGC 6229" not in _o1["targetsDefault"]
               and _h_secs == ["To process · 3", "In progress · 1", "Still capturing · 2", "Done · 1", "Samples · 2"]
-              and '<details class="ad-sec ad-samples"><summary class="eyebrow">Samples · 2' in _h1
+              and '<details class="ad-sec ad-samples" id="adsec-sample"><summary class="eyebrow">Samples · 2' in _h1
               and _h_names[7:] == ["NGC 6229", "Betelgeuse"] and "2 still capturing" in _h1 and "1 done, 2 samples set aside." in _h1
               and "Under 20 minutes of integration" in _h1
               and '"Samples ("' in body and "details.samples-grp" in body and "function samplesGroup(" in body
@@ -3736,7 +3794,7 @@ try:
           and 'if(b.dataset.tab==="dash" && !dashShown) showDash();' in pagep
           and "if(pj&&pj.sides) SIDES=pj.sides;" in pagep and 'prevStatus==="reporting"' in pagep
           and "setTimeout(loadReport,1500)" not in pagep and "qPrevFocus=document.activeElement" in pagep
-          and pagep.count('e.key===" "') == 2 and "See the note in the frame." in pagep
+          and pagep.count('e.key===" "') == 1 and 'class="tlink" data-pkey=' in pagep and "See the note in the frame." in pagep
           and "function startOp(" in pagep and 'startOp("/api/import"' in pagep and 'startOp("/api/scan"' in pagep
           and "importedHere" in pagep and "so anything the ${esc(SIDES.there)} imported shows as new here" in pagep,
           "")

@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.17.0 (2026-12-05): To process, redesigned (the usability review, step 2)
+
+The review's four checks for this tab were: can I find a project by typing, can I see three projects without scrolling, does the right side tell me something before I click, can I do it all from the keyboard.
+
+- **Search projects** at the top: type a name, a catalogue code or a scope (any case, spaces don't matter) and the list narrows as you type.
+- **Stage chips** under it: To process 3 · In progress 1 · Still capturing 7 · Done 1. Click one to jump to that section. The long explanation is folded into **How readiness works** at the bottom, and the warnings into one line ("2 notes about this list · View details").
+- **Compact rows.** Name and hours; scope and where the frames are; the reason on one line; the actions on one line. At 1280 × 720 the first project row used to start 397 px down and only one fitted; now three fit (measured in a browser).
+- **The right side is useful before you click:** "Ready on this PC" lists what you can process now from this computer's disk. Click a project's name and it shows that project: its state and why, hours, nights, frames, calibration, where the files are, the finished picture, the same buttons as its row, then its folder on the archive with nights and masters. A project with no archive folder yet still has its page.
+- **Folders on the archive** (the old list) is a closed section under the projects; its box is labelled "Find an archive folder".
+- **Narrow windows:** a project's details open as their own view with **← Back to results**; your search and place in the list are kept.
+- **Keyboard:** a row is no longer one big button with buttons inside it. The project's name is the link to its details, every action is its own stop and says which project it is for ("Open California Nebula in Finder"), and the focus ring is drawn on purpose.
+- **Refresh now** sits beside "Worked out …" at the bottom of the list, where the date it refreshes is.
+- **Import tab:** when nothing is running the Activity log is one line (its latest), with **Show the log**; it opens by itself during a job and when the last job left an error. Rescan, Refresh report and Eject stay together when the header wraps.
+- Tests: four TP checks in the panel suite; the checks that pinned the old row were changed with it.
+
+Not in this step: the one light look (1.18.0).
+
+Mac / Windows: the same on both.
+
+1212 end-to-end checks (943 engine + 269 panel). On Linux here: engine 937 passed, 4 skipped, the two Mac/PC-only owner lines; panel 269 passed.
+
 ## 1.16.0 (2026-12-05): what the app says is true (the usability review, step 1)
 
 Brett had the six screens reviewed from the Mac with the archive out of reach, and chose its option B in two steps. Three reviewers here checked every finding against the code: all confirmed. This is step 1: wrong or unclear words, no layout change.

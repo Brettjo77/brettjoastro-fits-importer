@@ -261,7 +261,7 @@ A folder is only ever called safe as a whole when everything in it is safe; othe
 
 ## Astro Desk: what is still to process
 
-The panel's **To process** tab (the Archive tab until 1.7.0) opens with the live list from `projects.json` (below). Under it sits a list of every folder on the archive. A folder's state there comes from the live list when the folder is known to it; otherwise from the August 2026 drive scan (the `dataset.json` that scan left on E:, which the importer never updates), marked "(Aug scan)": captured, stacked, or in processing. The biggest come first.
+The panel's **To process** tab (the Archive tab until 1.7.0) opens with the live list from `projects.json` (below): a search box, the stage chips, then the projects (1.17.0). Under it, folded shut, sits a list of every folder on the archive. A folder's state there comes from the live list when the folder is known to it; otherwise from the August 2026 drive scan (the `dataset.json` that scan left on E:, which the importer never updates), marked "(Aug scan)": captured, stacked, or in processing. The biggest come first.
 
 Click a target to see:
 - its state and the reason for it
@@ -329,7 +329,7 @@ Not yet: the rented Tenerife S30 Pro can't be told apart from the home S30 Pro, 
 
 On the Mac, "done" isn't checked unless `E:\Final Astro Images` is shared and `"ASTRO_FINALS_DIR": "/Volumes/Final Astro Images"` is in config.json; until then a finished object can show as ready on the Mac. "In progress" needs the share mounted (the masters come from the PC's inventory).
 
-On the To process tab, **To process** and **In progress** sit at the top, newest capture first, with the date the list was worked out and any warnings. Each row shows the scope, where the data is, hours and nights, and has an **Open in Explorer** (**Open in Finder** on the Mac) button straight to that object's folder on the archive. A row not yet on the archive says so instead. The folder list below it is the Observatory's view, for everything else.
+On the To process tab, **To process** and **In progress** sit at the top, newest capture first; the date the list was worked out, **Refresh now** and "How readiness works" are at the bottom. Type in **Search projects** to narrow the list. Click a project's name for its page on the right (state, numbers, calibration, where the files are, its archive folder); before you pick one the right side lists what is ready on this computer. Each row shows the scope, where the data is, hours and nights, and has an **Open in Explorer** (**Open in Finder** on the Mac) button straight to that object's folder on the archive. A row not yet on the archive says so instead. The folder list below it is the Observatory's view, for everything else.
 
 ## The Observatory: the whole archive at a glance
 
