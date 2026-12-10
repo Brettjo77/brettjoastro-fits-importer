@@ -170,6 +170,7 @@ The same keys on both, in `config.json` next to the ledger:
 | `STARFRONT_TZ`, `STARFRONT_LAT`, `STARFRONT_LON` | the site's zone (tzdata must be installed) and position | — | `America/Chicago`, 31.54733, -99.38273 |
 | `STARFRONT_DEFAULT_HOURS` | a project's target unless `--starfront-target` set one | — | 20 |
 | `STARFRONT_VPN_MODE`, `STARFRONT_VPN_TUNNEL`, `STARFRONT_SEESTAR_IP` | `on-demand` (the scan starts the tunnel service when it is down), `always` or `never`; the WireGuard tunnel name (service `WireGuardTunnel$<name>`); the host probed on port 445 | — | `on-demand`, `BrettJohnson-B15`, `10.15.10.212` |
+| `STARFRONT_TRUST_WIPED` | 1.18.1: an emptied telescope (empty dark library, same storage size, none of the last scan's files) at the address set is taken as the same unit; false asks for `--starfront-accept-device` every time | — (PC only) | true |
 | `STARFRONT_VPN_ALERT_HOURS` | one push after the tunnel has been down this long, one on recovery | — | 12 |
 | `STARFRONT_ROOF_SHARE`, `STARFRONT_ROOF_FILE`, `STARFRONT_BUILDING` | the observatory's share; the roof file is `roof\building-<n>\RoofStatusFile.txt` for this building (1.10.4), and another building's file is never read; a file name set here overrides that | — | `\\172.16.5.21\sfro-customer`, empty, 15 |
 | `STARFRONT_SILENT_MINUTES` | roof open, sky dark, no new sub for this long: one push a night | — | 90 |

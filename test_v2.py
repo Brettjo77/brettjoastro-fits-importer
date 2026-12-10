@@ -6894,7 +6894,8 @@ def sf_env(name):
                   "ASTRO_CONTRACT_DIR": os.path.join(e.root, "contract"), "ASTRO_SHIP_FOLDER": "pc",
                   "NOTIFY_PUSH_URL": SF_PUSH, "STARFRONT_ROOF_CLOSED_HOURS": "2",
                   "STARFRONT_WAIT_FOR_ROOF": "1",        # the chains below were written when a pull waited for the roof
-                  "STARFRONT_AUTO_PULL": "0"})           # ...and before the watch pulled at sunrise (1.13.0; chain CN sets it)
+                  "STARFRONT_AUTO_PULL": "0",            # ...and before the watch pulled at sunrise (1.13.0; chain CN sets it)
+                  "STARFRONT_TRUST_WIPED": "0"})         # ...and when an emptied telescope was always left to Brett (1.18.1; chain SF12 pops it)
     return e
 
 def sf_tree(e):
@@ -10183,6 +10184,53 @@ check("SF6 a telescope whose dark library holds files is known by them even afte
       lambda: _sc7.returncode == 0 and "gone: M 81, 1 .fit file" in _sc7.stdout + _sc7.stderr
       and sfp_alarms(SFC2)["alarms"] == [] and "No projects under MyWorks yet." in _sc7.stdout,
       _sc7.stdout + _sc7.stderr)
+# ── 1.18.1: the telescope formatted between batches (Brett, 10 Dec 2026: "what I do is format the drive") ──
+SFW = sfp_env("SFW", darks=0)            # his telescope: an empty dark library, so only its files and size tell
+SFW.env.pop("STARFRONT_TRUST_WIPED")     # the default: an emptied telescope at this address, same size, is his
+SFW.env.update({"STARFRONT_WORKERS": "2", "ASTRO_TEST_UNBUFFERED": "1"})
+sfp_roof(SFW)
+sfp_sub(SFW, "M 81", "20261105-210000")
+_w1 = SFW.run("--starfront-scan", extra_env=SFP_DAY_ENV)
+shutil.rmtree(os.path.join(SFW.mw, "M 81_sub"))
+sfp_sub(SFW, "LDN 1295", "20261106-210000")
+_w2 = SFW.run("--starfront-scan", extra_env=SFP_DAY_ENV)
+_w2o = _w2.stdout + _w2.stderr
+check("SF12 (1.18.1) a telescope formatted and used again (empty dark library, the same storage size, none of the "
+      "last scan's files): the scan says what went and what is new, says it was emptied and is taken as Brett's "
+      "telescope, counts the new project and raises no alarm (exit 0, no --starfront-accept-device)",
+      lambda: _w1.returncode == 0 and _w2.returncode == 0
+      and "gone: M 81, 1 .fit file" in _w2o and "new: LDN 1295, 1 .fit file" in _w2o
+      and "The telescope was emptied since the last scan" in _w2o and "taken as your telescope" in _w2o
+      and "--starfront-accept-device" not in _w2o and "LDN 1295:" in _w2.stdout
+      and sfp_alarms(SFW)["alarms"] == [],
+      _w2o[-1500:])
+shutil.rmtree(os.path.join(SFW.mw, "LDN 1295_sub"))
+sfp_sub(SFW, "IC 443", "20261107-010000")
+_w3 = sfp_pull(SFW, "IC 443")
+_w4 = SFW.run("--starfront-scan", extra_env={**SFP_DAY_ENV, "ASTRO_TEST_SF_DISK": "64000000000,1000000000,63000000000"})
+_w4o = _w4.stdout + _w4.stderr
+_wv = probe(SFW.env,
+    "v, fp = m.sf_device_verdict, m.sf_device_fingerprint\n"
+    "E, En, E2, A = fp([], 100), fp([], None), fp([], 200), fp([('a.fit', 10)], 100)\n"
+    "files = {'MyWorks/x_sub/1.fit': (5, 7, 'x', 'subs')}\n"
+    "same = {'MyWorks/x_sub/1.fit': {'size': 5, 'mtimeNs': 7}}; other = {'MyWorks/y_sub/9.fit': {'size': 5, 'mtimeNs': 7}}\n"
+    "out = {'wiped': v(E, E, files, other)[0], 'wipedEmpty': v(E, E, {}, other)[0], 'still': v(E, E, files, same)[0],\n"
+    "       'noSize': v(E, En, files, other)[0], 'noSizeRemembered': v(En, E, files, other)[0], 'otherSize': v(E, E2, files, other)[0],\n"
+    "       'darks': v(A, A, files, other)[0], 'darksGone': v(A, E, files, other)[0]}\n"
+    "m.STARFRONT_TRUST_WIPED = False\n"
+    "out['off'] = v(E, E, files, other)[0]\n"
+    "print(json.dumps(out))\n")
+check("SF12 (1.18.1) ...a pull straight after a wipe, before any scan, is refused with 'Run a scan first' (it copies "
+      "nothing); a device of another storage size is still refused as a different unit (exit 1, the alarm); and the "
+      "verdict alone: 'wiped' only with the size read on both sides and equal, 'wrong' when a size was not read, when "
+      "the sizes differ, when a dark library that held files is now empty, or with STARFRONT_TRUST_WIPED off",
+      lambda: _w3.get("ok") is False and "has been emptied since the last scan" in str(_w3.get("reason")) and "Run a scan first" in str(_w3.get("reason"))
+      and not os.path.isdir(os.path.join(SFW.sfdest, "IC 443"))
+      and _w4.returncode == 1 and "is not the telescope the importer knows" in _w4o
+      and [a["kind"] for a in sfp_alarms(SFW)["alarms"]] == ["starfront-device"]
+      and _wv == {"wiped": "wiped", "wipedEmpty": "wiped", "still": "match", "noSize": "wrong", "noSizeRemembered": "wrong",
+                  "otherSize": "wrong", "darks": "match", "darksGone": "wrong", "off": "wrong"},
+      json.dumps(_w3, default=str)[:500] + _w4o[-600:] + json.dumps(_wv))
 _scu = probe(SFC.env,
     "inv = {'MyWorks/A_sub/a1.fit': {'size': 10, 'project': 'A', 'part': 'subs', 'kind': 'fit'},\n"
     "       'MyWorks/A_sub/a1.jpg': {'size': 3, 'project': 'A', 'part': 'subs', 'kind': 'jpg'},\n"

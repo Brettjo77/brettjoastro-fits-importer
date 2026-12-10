@@ -57,7 +57,7 @@ from collections import defaultdict, deque
 from datetime import date, datetime, timedelta, timezone
 
 # One version for every platform (1.5.0: the Windows 11 edition joins the Mac).
-VERSION = "1.18.0"
+VERSION = "1.18.1"
 IS_WINDOWS = os.name == "nt"
 IS_MAC = sys.platform == "darwin"
 PLATFORM = "windows" if IS_WINDOWS else ("mac" if IS_MAC else "linux")
@@ -1192,6 +1192,10 @@ STARFRONT_AUTO_CLEAR = _env_flag("STARFRONT_AUTO_CLEAR", False)                 
 # 1.13.0 (Brett, 1 Dec 2026: "the autopull should happen at sunrise"): once the night's scan is done,
 # the watch starts --starfront-pull all after sunrise at the site, once a night (up to three tries)
 STARFRONT_AUTO_PULL = _env_flag("STARFRONT_AUTO_PULL", True)
+# 1.18.1 (Brett formats the Seestar's storage after each batch, and its dark library is empty): a telescope at the
+# address set here with the remembered storage size and none of the last scan's files is HIS, emptied. False = ask
+# every time (--starfront-accept-device), as 1.10.7 did.
+STARFRONT_TRUST_WIPED = _env_flag("STARFRONT_TRUST_WIPED", True)
 SF_AUTO_PULL_TRIES = 3
 STARFRONT_WORKERS = _env_rule("STARFRONT_WORKERS", 8, 1, 32)                        # the pull's copies in parallel
 STARFRONT_BUILDING = _env_rule("STARFRONT_BUILDING", 15, 1, 999)                    # whose roof: roof\building-15
@@ -16902,7 +16906,9 @@ def sf_device_verdict(remembered, seen, files, inv_old):
     """Is the device a listing saw the telescope the importer knows?
     'new' (nothing remembered: remember it), 'match', 'changed' (the same
     telescope with a changed dark library: files the last scan listed are
-    still there) or 'wrong' (a different device). Returns (verdict, overlap).
+    still there), 'wiped' (1.18.1: the same empty dark library and storage
+    size, none of the last scan's files) or 'wrong' (a different device).
+    Returns (verdict, overlap).
     Two cautions beyond the plain comparison: with nothing remembered but a
     list of files from an earlier scan, a device holding none of them is
     'wrong' too (the importer knows a telescope by its files even before it
@@ -16919,6 +16925,11 @@ def sf_device_verdict(remembered, seen, files, inv_old):
     if same_dark and same_size is not False:
         if (remembered.get("darkFiles") or 0) > 0 or not known or overlap:
             return "match", overlap
+        # an empty dark library and none of the last scan's files: the telescope emptied (formatted, or every
+        # project deleted). With the storage size READ on both sides and equal, it is taken as the same unit
+        # (1.18.1, 'wiped'); a size not read, or the setting off, leaves it to Brett as before
+        if STARFRONT_TRUST_WIPED and same_size is True:
+            return "wiped", overlap
         return "wrong", overlap
     return ("changed" if overlap else "wrong"), overlap
 
@@ -17591,7 +17602,13 @@ def run_starfront_scan(now=None):
             info(f"The telescope's dark library has changed ({sf_device_words(seen)}); it still holds "
                  f"{overlap:,} of the files from the last scan, so it is the same telescope. Remembered.")
     else:
-        status["device"] = {**remembered, "seenAt": _utc_iso(now_utc),
+        if verdict == "wiped":
+            info(f"The telescope was emptied since the last scan (formatted, or every project deleted): none of the "
+                 f"{len(inv_old):,} files that scan listed are there. It answers at the address you set and has the "
+                 f"same storage size ({sf_device_words(seen)}), so it is taken as your telescope. What went, and "
+                 f"whether it was home, is listed above.")
+            status["device"] = {**remembered, "wipedSeenAt": _utc_iso(now_utc)}
+        status["device"] = {**(status["device"] if verdict == "wiped" else remembered), "seenAt": _utc_iso(now_utc),
                             "totalBytes": remembered.get("totalBytes") or seen.get("totalBytes")}
     status.pop("deviceMismatch", None)
     sf_device_alarm(False, said="The alarm about the Starfront telescope is cleared: this telescope is the one "
@@ -19613,6 +19630,10 @@ def _sf_pull_locked(name, dry_run, rehash_only, now_utc, tz, facts):
     if verdict == "wrong":
         return {"ok": False, "refused": True, "wrongDevice": True,
                 "reason": sf_device_refusal(facts["remembered"], seen, overlap, inv, doing="copied")}
+    if verdict == "wiped":
+        return _sf_pull_refused("the telescope has been emptied since the last scan (none of the files that scan listed "
+                                "are there). Run a scan first (--starfront-scan, or Scan now), so the importer lists what "
+                                "is on it now, then pull.")
     if verdict != "match":
         return _sf_pull_refused("the telescope's dark library has changed since the last scan. Run a scan first "
                                 "(--starfront-scan), so the importer can check it is the same telescope, then pull.")

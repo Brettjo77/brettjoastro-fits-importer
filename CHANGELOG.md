@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.18.1 (2026-12-10): a formatted telescope is still your telescope
+
+On 9 Dec 2026 the Starfront Seestar went onto the observatory's cable (station mode off; its address changed, set with `STARFRONT_SEESTAR_IP` in config.json). Brett formats its storage after each batch, and its dark library has been empty every time it was looked at, so each format made the scan stop and ask for `--starfront-accept-device`, and the sunrise pull waited behind that.
+
+- **The scan now carries on after a wipe.** A telescope at the address you set, with the same storage size, an empty dark library and none of the last scan's files is taken as yours, emptied. The scan still says first what went and whether each project was home, then says "The telescope was emptied since the last scan… taken as your telescope", and counts what is on it now. No alarm, no command to run.
+- **It still stops** when the storage size is different or could not be read, and when a dark library that held files has gone: those are left to you, with `--starfront-accept-device`, as before.
+- **A pull straight after a wipe, before any scan, is refused** with "Run a scan first". Nothing is copied on an old list.
+- `STARFRONT_TRUST_WIPED` (default true). Set it to false to be asked every time, as before.
+- What this gives up: if Starfront ever put another empty Seestar of the same model at that address, the importer would no longer stop to ask. It would list and pull that telescope's frames. It never deletes or overwrites anything on a telescope either way.
+- Measured the same morning, the first pull over the cable: 27 MB/s with no drops (6.3 MB/s on Wi-Fi on 16 Nov).
+- Tests: chain SF12 (2).
+
+Mac / Windows: the Starfront source runs on the PC only, as before; nothing else changed.
+
+1226 end-to-end checks (945 engine + 281 panel). On Linux here: engine 939 passed, 4 skipped, the two Mac/PC-only owner lines; panel 281 passed.
+
 ## 1.18.0 (2026-12-05): one light look, a mark you can see, and a five-reviewer pass (the usability review, step 3)
 
 Brett: "when I mark done in the Observatory... I want marked done to also have been acknowledged here" (the To process tab), then "spin up a load of reviewer / code fixing agents". Five reviewers went through 1.17.0 and this release: the changed code, the To process tab in a browser, the Observatory in light and dark, the look across all six tabs, and the tests.
