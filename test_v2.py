@@ -13456,5 +13456,71 @@ check("RV the Ledger says times one way ('16 Nov 2026, 09:25', never the raw sta
       json.dumps([_rv["words"], _rv_data.get("totals"), _rv_data.get("events")])[:600])
 shutil.rmtree(RVX.root, ignore_errors=True)
 
+print("\n── Chain R14: the outside review of 14 Dec 2026 (1.19.3): the lock, un-baselining, the clean-up report, harvest roots ──")
+R14 = teh.Env("R14", asiair=False, seestar=True)
+# H3 — un-baselining keeps the row (rule 4): out of `files`, whole in `unbaselined`
+os.makedirs(R14.state, exist_ok=True)
+_r14_rows = {"MyWorks/M 31_sub/a.fit": {"target": "M 31", "origin": "baseline", "filename": "a.fit", "size": 5,
+                                         "device": "seestar"},
+             "MyWorks/M 31_sub/b.fit": {"target": "M 31", "origin": "baseline", "filename": "b.fit", "size": 5,
+                                         "verifiedAtImport": True, "device": "seestar"}}
+with open(os.path.join(R14.state, "ledger.json"), "w") as f:
+    json.dump({"version": 1, "files": _r14_rows, "calibration": {}}, f)
+r = R14.run("--unbaseline", "M 31")
+_r14 = R14.ledger()
+check("H3r --unbaseline takes the unverified baseline row out of `files` and keeps it, whole and dated, in `unbaselined`",
+      list(_r14["files"]) == ["MyWorks/M 31_sub/b.fit"]
+      and {k: v for k, v in _r14.get("unbaselined", {}).get("MyWorks/M 31_sub/a.fit", {}).items() if k != "unbaselinedAt"}
+      == _r14_rows["MyWorks/M 31_sub/a.fit"]
+      and _r14["unbaselined"]["MyWorks/M 31_sub/a.fit"].get("unbaselinedAt"), (r.stdout + r.stderr)[-300:] + json.dumps(_r14)[:400])
+# H4 — a lock just created and not yet written is busy, not stale; a job never removes another job's lock
+_r14l = probe(R14.env,
+    "import time\n"
+    "os.makedirs(m.STATE_DIR, exist_ok=True)\n"
+    "open(m.LOCK_PATH, 'w').close()\n"                                  # created this instant, nothing in it yet
+    "fresh = m.acquire_lock('ship')\n"
+    "still = os.path.isfile(m.LOCK_PATH)\n"
+    "old = time.time() - 600; os.utime(m.LOCK_PATH, (old, old))\n"      # unreadable for ten minutes: a leftover
+    "stale = m.acquire_lock('ship')\n"
+    "mine = json.load(open(m.LOCK_PATH))['pid'] == os.getpid()\n"
+    "m.release_lock(); gone = not os.path.exists(m.LOCK_PATH)\n"
+    "json.dump({'pid': 1, 'started': m.now_stamp(), 'what': 'import'}, open(m.LOCK_PATH, 'w'))\n"   # another job's
+    "m.release_lock(); kept = os.path.isfile(m.LOCK_PATH)\n"
+    "print(json.dumps({'fresh': fresh, 'still': still, 'stale': stale, 'mine': mine, 'gone': gone, 'kept': kept}))\n")
+check("H4r an empty lock made this instant is 'starting', not stale (refused, left in place); one unreadable for "
+      "ten minutes is cleared; a job removes its own lock and never another job's",
+      lambda: _r14l == {"fresh": False, "still": True, "stale": True, "mine": True, "gone": True, "kept": True},
+      json.dumps(_r14l))
+# H10 — a frame that is there and cannot be read is not 'gone': it blocks the clean-up report
+_r14h = probe(R14.env,
+    "day = os.path.join(m.TEST_ROOT, 'dest', 'Seestar S30 Pro', 'M 31', 'Day 1'); os.makedirs(day)\n"
+    "[open(os.path.join(day, n), 'wb').write(b'x' * 100) for n in ('a.fit', 'b.fit')]\n"
+    "ok = {'archiveLocation': 'x', 'archiveVerifiedAt': '2026-12-01'}\n"
+    "rows = lambda v: [dict(ok, dest=day, filename='a.fit', size=100), dict(ok if v else {}, dest=day, filename='b.fit', size=100)]\n"
+    "rep = lambda v: m._harvest_cleanup_report(os.path.dirname(day), rows(v), True, {'status': 'done'})\n"
+    "clean = rep(True)\n"
+    "real = os.path.getsize\n"
+    "def denied(p):\n"
+    "    if os.path.basename(str(p)) == 'b.fit': raise PermissionError(13, 'Access is denied', p)\n"
+    "    return real(p)\n"
+    "os.path.getsize = denied\n"
+    "print(json.dumps({'clean': clean, 'v': rep(True), 'nv': rep(False)}))\n")
+check("H10r a frame that cannot be read (verified or not) blocks 'would clear' and is counted; a readable folder still clears",
+      lambda: _r14h["clean"]["wouldClear"] is True and _r14h["clean"]["subsUnreadable"] == 0
+      and all(_r14h[k]["wouldClear"] is False and _r14h[k]["subsUnreadable"] == 1
+              and any("could not be read" in b for b in _r14h[k]["blockedBy"]) for k in ("v", "nv")),
+      json.dumps(_r14h)[:600])
+# M3 — a hand root set INSIDE a landing folder (or the archive) is refused, and said
+_r14in = os.path.join(R14.sdest30, "M 13"); os.makedirs(os.path.join(_r14in, "M 13_sub Day 1"))
+_r14arch = os.path.join(R14.archive, "S50P"); os.makedirs(os.path.join(_r14arch, "M 42"))
+_r14out = os.path.join(R14.root, "handmade"); os.makedirs(os.path.join(_r14out, "Giraffe"))
+_r14m = probe(dict(R14.env, ASTRO_HARVEST_ROOTS=";".join([_r14in, _r14arch, _r14out])),
+    "probs = []\n"
+    "found = [os.path.basename(p) for r, p in m.harvest_project_folders(probs) if r is None]\n"
+    "print(json.dumps({'found': found, 'problems': probs}))\n")
+check("M3r a hand root inside a landing folder or the archive is not looked at (and said); one beside them still is",
+      lambda: _r14m["found"] == ["Giraffe"] and sum("or inside one: not looked at" in x for x in _r14m["problems"]) == 2,
+      json.dumps(_r14m)[:600])
+
 summary()
 sys.exit(1 if FAIL else 0)

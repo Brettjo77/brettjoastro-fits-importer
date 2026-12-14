@@ -2391,7 +2391,20 @@ def acquire_lock(what="import"):
             error("Wait for it to finish, or delete the lock file if it crashed:")
             error(lock_clear_hint(LOCK_PATH))
             return False
-        except (OSError, ValueError, json.JSONDecodeError):
+        except (OSError, ValueError, json.JSONDecodeError) as ex:
+            # A lock that cannot be read yet is not a stale one (1.19.3; found
+            # by review, 14 Dec 2026): another job creates the file and writes
+            # its details a moment later, and a virus scanner can hold it for
+            # an instant. Only one whose owner has gone, or that has sat
+            # unreadable for a minute, is a leftover.
+            if not isinstance(ex, ProcessLookupError):
+                try:
+                    young = time.time() - os.path.getmtime(LOCK_PATH) < LOCK_UNREADABLE_GRACE_S
+                except OSError:
+                    young = False
+                if young:
+                    error("Another job is starting right now (its lock is not written yet) — try again in a moment.")
+                    return False
             warn("Stale lock file found — clearing it.")
             try:
                 os.remove(LOCK_PATH)
@@ -2411,10 +2424,21 @@ def acquire_lock(what="import"):
         json.dump({"pid": os.getpid(), "started": now_stamp(), "what": what, "host": host}, f)
     return True
 
+LOCK_UNREADABLE_GRACE_S = 60
+
 def release_lock():
+    """Remove the lock, when it is this process's own (1.19.3): a job whose
+    lock was taken over (it looked a day old) must not remove the lock of the
+    job that took it, or a third could start beside it. A lock that names
+    another process, or cannot be read, is left: a leftover clears itself at
+    the next start."""
     try:
+        with open(LOCK_PATH) as f:
+            data = json.load(f)
+        if int(data.get("pid", 0)) != os.getpid():
+            return
         os.remove(LOCK_PATH)
-    except OSError:
+    except (OSError, ValueError, TypeError, AttributeError):
         pass
 
 
@@ -4325,11 +4349,19 @@ def run_unbaseline(state, target_name):
             if e.get("verifiedAtImport"):
                 kept += 1   # reconcile PROVED this file is on disk — it stays
                 continue
+            # Rule 4: a row is never removed, only marked (1.19.3; Brett, 14
+            # Dec 2026). It leaves `files`, so the frame counts as new again,
+            # and is kept whole in `unbaselined` with the time.
+            aside = state.ledger.setdefault("unbaselined", {})
+            key, stamp = relpath, now_stamp()
+            if key in aside:
+                key = f"{relpath}|{stamp}"
+            aside[key] = dict(e, unbaselinedAt=stamp)
             del state.ledger["files"][relpath]
             removed += 1
     state.save_ledger()
     state.history_event("unbaseline", target=target_name, frames=removed, kept=kept)
-    success(f"Removed {removed} unverified baseline entries for '{target_name}'"
+    success(f"Set aside {removed} unverified baseline entries for '{target_name}' (kept in the ledger's history)"
             + (f" — kept {kept} verified (reconciled) entries."
                if kept else " (real imports untouched)."))
     if removed:
@@ -14486,6 +14518,13 @@ def harvest_project_folders(problems=None):
                 problems.append(f"ASTRO_HARVEST_ROOTS names {folder}, which is Final Astro Images itself or inside it: "
                                 f"not looked at")
             continue
+        if any(real == o or real.startswith(o + os.sep) for o in off):
+            # the docstring's "lies inside" (1.19.3; found by review, 14 Dec 2026): a root set INSIDE the archive
+            # or a landing folder offered the archive's own target folders, and Day folders, as projects
+            if problems is not None:
+                problems.append(f"ASTRO_HARVEST_ROOTS names {folder}, which is the archive, a landing folder or the "
+                                f"importer's own folder, or inside one: not looked at")
+            continue
         try:
             names = sorted(os.listdir(folder))
         except OSError:
@@ -14790,22 +14829,33 @@ def _harvest_cleanup_report(folder, rows, finals_ok, dataset):
     the import put them or gathered into lights/ since (found by name and size, as the ship finds them). Per-sub
     JPEG previews are never sent to the archive, so they are counted apart and block nothing. Regenerable: the
     four PixInsight folders directly under PIX."""
-    def size_of(p):
+    unreadable = []
+    def size_of(p, count=False):
+        """The size; None when the file is not there. A file that IS there and cannot be read (access denied, a
+        lock, a failing disk) is not 'gone': it is counted, and it blocks the report (1.19.3; found by review,
+        14 Dec 2026: such a frame vanished from the count, verified or not)."""
         try:
             return os.path.getsize(p)
+        except (FileNotFoundError, NotADirectoryError):
+            return None
         except OSError:
+            if count:
+                unreadable.append(p)
             return None
     n = b = unverified = moved = riders = 0
     moved_index = {}
     for r in rows:
         path = os.path.join(r["dest"], r["filename"])
-        size = size_of(path)
+        before = len(unreadable)
+        size = size_of(path, count=True)
+        if size is None and len(unreadable) > before:
+            continue                                   # there, and unreadable: counted above, never 'gone'
         if size is None:
             try:
                 path = _find_moved_file(r["dest"], r["filename"], r.get("size"), moved_index)
             except Exception:
                 path = None
-            size = size_of(path) if path else None
+            size = size_of(path, count=True) if path else None
             if size is None:
                 continue                               # not here any more: nothing to clear
             moved += 1
@@ -14838,13 +14888,16 @@ def _harvest_cleanup_report(folder, rows, finals_ok, dataset):
         blocked.append("not every final is copied and read back yet")
     if unverified:
         blocked.append(f"{unverified:,} of its {n:,} files here are not verified on the archive yet")
+    if unreadable:
+        blocked.append(f"{len(unreadable):,} of its files here could not be read, so nothing is known about them")
     if dataset is None:
         blocked.append("the To process list does not know this project")
     elif dataset.get("status") != "done":
         blocked.append(f"the To process list has it as '{OBS_STATE_WORDS.get(dataset.get('status'), dataset.get('status'))}', not Done")
     elif dataset.get("new_frames_since_final"):
         blocked.append("new frames have arrived since its finished picture")
-    return {"subs": n, "subsBytes": b, "subsNotVerified": unverified, "gathered": moved, "previews": riders,
+    return {"subs": n, "subsBytes": b, "subsNotVerified": unverified, "subsUnreadable": len(unreadable),
+            "gathered": moved, "previews": riders,
             "regenerable": regen, "regenerableBytes": sum(x["bytes"] for x in regen), "blockedBy": blocked,
             "wouldClear": bool(not blocked and (n or regen))}
 
