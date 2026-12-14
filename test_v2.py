@@ -10234,6 +10234,24 @@ check("SF12 (1.18.1) ...a pull straight after a wipe, before any scan, is refuse
                   "otherSize": "wrong", "darks": "match", "darksGone": "wiped", "darksNew": "wiped",
                   "darksGoneOtherSize": "wrong", "darksGoneNoSize": "wrong", "off": "wrong"},
       json.dumps(_w3, default=str)[:500] + _w4o[-600:] + json.dumps(_wv))
+_w5 = SFW.run("--starfront-scan", extra_env=SFP_DAY_ENV)
+_w5o = _w5.stdout + _w5.stderr
+_w5st = json.load(open(os.path.join(SFW.state, "starfront-status.json"), encoding="utf-8"))
+_w5al = sfp_alarms(SFW)["alarms"]
+_w5home = os.listdir(SFW.sfdest) if os.path.isdir(SFW.sfdest) else []      # before the pull: nothing of IC 443 is home
+_w6 = sfp_pull(SFW, "IC 443")
+_w6home = os.listdir(SFW.sfdest) if os.path.isdir(SFW.sfdest) else []
+check("SF12 (1.18.1) ...and the alarm that other device raised clears by itself at the next scan of the emptied "
+      "telescope at its own size (exit 0, 'taken as your telescope', no alarm, no deviceMismatch left), which also "
+      "notes when it was seen emptied (device.wipedSeenAt) and keeps the remembered fingerprint; and the pull that was "
+      "refused before that scan now brings IC 443 home (format, scan, pull: no command in between)",
+      lambda: _w5.returncode == 0 and "taken as your telescope" in _w5o and "new: IC 443, 1 .fit file" in _w5o
+      and _w5al == [] and "deviceMismatch" not in _w5st
+      and bool(_w5st["device"].get("wipedSeenAt")) and _w5st["device"].get("totalBytes") == 111500000000
+      and "darkHash" in _w5st["device"]
+      and not any(n.startswith("IC 443") for n in _w5home)
+      and _w6.get("ok") is True and _w6.get("copied") == 1 and any(n.startswith("IC 443") for n in _w6home),
+      _w5o[-900:] + json.dumps(_w5st.get("device")) + json.dumps([_w5al, _w5home, _w6home, _w6], default=str)[:700])
 # ── Chain HF, 1.19.0: the finals harvest (copies only) and the clean-up report (reads only) ──
 print("\n── Chain HF, 1.19.0: finished projects' finals into Final Astro Images; nothing deleted ──")
 HF = sfp_env("HF", darks=0)
@@ -10420,6 +10438,284 @@ check("HF (1.19.1) a final whose exact bytes are already somewhere in Final Astr
       and not os.path.exists(os.path.join(HF.finals, "S50 Pro", "Twice"))
       and _hf_t == ["LDN1295", "Giraffe Nebula", "LDN1295"],
       _h8o[-1200:] + json.dumps(_hf_t))
+# ── Chain HF2 (the review of 1.19.x): the harvest's edges, one rule of the engine each ──
+print("\n── Chain HF2: the harvest's edges (grace, names, links, folders, the copy itself, the report, the nightly) ──")
+HG = sfp_env("HG", darks=0)
+HG.finals = os.path.join(HG.root, "finals")
+for _d in ("S50 Pro at Starfront", "_old S50 Pro at Starfront", "S30 Pro", "S30 Pro prints", "S50 and S30 together",
+           os.path.join("S50 Pro", "Nested")):
+    os.makedirs(os.path.join(HG.finals, _d))
+HG.env.update({"ASTRO_FINALS_DIR": HG.finals})
+HG_SF = ("ZWO Seestar S50 Pro (Starfront)", "Seestar S50 Pro (Starfront)")
+_hg_rows = {}
+_hg_soon = time.strftime("%Y-%m-%d", time.localtime(time.time() + 2 * 86400))     # a night after any final saved today
+def hg_project(landing, name, cam=HG_SF, n=2, finals=("final.jpg",), night="2026-11-05", tweak=None):
+    """A project folder in a landing folder: n frames in the ledger (verified on the archive unless tweaked) and its finals."""
+    proj = os.path.join(landing, name)
+    day = os.path.join(proj, f"{name}_sub Day 1")
+    os.makedirs(day)
+    for i in range(n):
+        fn = f"Light_{name}_30.0s_IRCUT_{night.replace('-', '')}-21{i:02d}00.fit"
+        data = f"{name}{i}".encode() * 10
+        with open(os.path.join(day, fn), "wb") as f:
+            f.write(data)
+        r = {"filename": fn, "target": name, "displayName": name, "night": night, "sourceType": "sub",
+             "exposureSeconds": 30.0, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "device": "seestar",
+             "camera": cam[0], "scope": cam[1], "dest": day,
+             "archiveLocation": f"X/{name}/{name}_sub Day 1/{fn}", "archiveVerifiedAt": "2026-11-07T04:00:00Z"}
+        if tweak:
+            tweak(i, r)
+        _hg_rows[f"{name}/{fn}"] = r
+    for fin in finals:
+        hf_final(os.path.join(proj, f"{name} {fin}"), f"picture of {name} as {fin}".encode())
+    return proj
+_hg_ldn = hg_project(HG.sfdest, "LDN 1295")
+hg_project(HG.sfdest, "_old M 81")                                   # a folder set aside with '_': never a project
+hg_project(HG.sfdest, "Finale", finals=())                           # its FRAMES have 'final' in their names; no picture
+_hg_ic = hg_project(HG.sfdest, "IC 443", finals=("final.jpg", "final.tif"))
+os.utime(os.path.join(_hg_ic, "IC 443 final.tif"), None)             # one old final, one saved just now
+def _hg_unproven(i, r):
+    if i == 0: r.pop("archiveVerifiedAt")
+    if i == 1: r.pop("archiveLocation")
+    if i == 2: r["size"] += 1
+hg_project(HG.sfdest, "M 31", n=3, tweak=_hg_unproven)
+hg_project(HG.sfdest, "Zed 9")                                       # a name the contract does not know
+hg_project(HG.sfdest, "M 33", night=_hg_soon)                        # frames from after its finished picture
+hg_project(HG.sfdest, "NGC 7000", cam=("ZWO Mystery Scope", "Mystery Scope"))       # a telescope the contract does not know
+def _hg_two(i, r):
+    if i == 1: r.update({"camera": "ZWO Seestar S30 Pro", "scope": "Seestar S30 Pro"})
+hg_project(HG.sfdest, "M 42", tweak=_hg_two)                         # frames from two telescopes in one folder
+os.makedirs(os.path.join(HG.sfdest, "NoRows"))
+hf_final(os.path.join(HG.sfdest, "NoRows", "NoRows final.jpg"), b"whose frames?")
+hg_project(HG.sdest30, "M 1", cam=("ZWO Seestar S30 Pro", "Seestar S30 Pro"))        # two folders name the S30 Pro
+_hg_m13 = hg_project(HG.sdest50, "M 13", cam=("ZWO Seestar S50", "Seestar S50"))     # only a shared folder names the S50
+shutil.copy2(os.path.join(_hg_m13, "M 13 final.jpg"), os.path.join(_hg_m13, "M 13 final copy.jpg"))   # the same bytes twice
+hg_project(HG.dest, "M 51", cam=("ZWO ASI585MC Air", "Askar FRA400"))                # an ASIAir project: not harvested yet
+HG.hand = os.path.join(HG.root, "pdrive")
+def hg_hand(name, telescope=None, frames=(), final=True):
+    d = os.path.join(HG.hand, name)
+    os.makedirs(d)
+    for src in frames:
+        shutil.copy(src, d)
+    if final:
+        hf_final(os.path.join(d, f"{name} final.jpg"), f"by hand: {name}".encode())
+    if telescope is not None:
+        with open(os.path.join(d, "_telescope.txt"), "w") as f:
+            f.write(telescope)
+    return d
+_hg_f_ldn = os.path.join(_hg_ldn, "LDN 1295_sub Day 1", "Light_LDN 1295_30.0s_IRCUT_20261105-210000.fit")
+_hg_f_m13 = os.path.join(_hg_m13, "M 13_sub Day 1", "Light_M 13_30.0s_IRCUT_20261105-210000.fit")
+hg_hand("Hand", frames=(_hg_f_ldn,))
+hg_hand("_archive", telescope="S50 Pro")
+hg_hand("$RECYCLE.BIN", telescope="S50 Pro")
+hg_hand("Deep", telescope="S50 Pro/Nested")
+hg_hand("Dot", telescope=".")
+hg_hand("Mixed", frames=(_hg_f_ldn, _hg_f_m13))
+_hg_str = hg_hand("Stranger")
+with open(os.path.join(_hg_str, "Light_unknown.fit"), "wb") as f:
+    f.write(b"a frame no ledger knows")
+_hg_links = True
+try:                                                                 # links and junctions are never followed
+    os.makedirs(os.path.join(HG.root, "elsewhere", "inner"))
+    hf_final(os.path.join(HG.root, "elsewhere", "inner", "an older final.jpg"), b"behind a link")
+    hf_final(os.path.join(HG.root, "elsewhere", "Linked project final.jpg"), b"a linked project")
+    os.symlink(os.path.join(HG.root, "elsewhere", "inner"), os.path.join(_hg_ldn, "linked"), target_is_directory=True)
+    os.symlink(os.path.join(HG.root, "elsewhere"), os.path.join(HG.sfdest, "Linked project"), target_is_directory=True)
+    os.symlink(os.path.join(HG.finals, "S50 Pro"), os.path.join(HG.finals, "Linked finals"), target_is_directory=True)
+    hg_hand("ToLink", telescope="Linked finals")
+except (OSError, NotImplementedError):
+    _hg_links = False
+os.makedirs(HG.state, exist_ok=True)
+with open(os.path.join(HG.state, "ledger.json"), "w") as f:
+    json.dump({"version": 1, "calibration": {}, "files": _hg_rows}, f)
+_hg_env = {"ASTRO_HARVEST_ROOTS": HG.hand}
+def hg_last():
+    try:
+        d = json.load(open(os.path.join(HG.state, "harvest-last.json"), encoding="utf-8"))
+    except (OSError, ValueError):
+        d = {}
+    return {e["project"]: e for e in d.get("projects", [])}
+def hg_ds(tid):
+    try:
+        pj = json.load(open(os.path.join(HG.state, "projects.json"), encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return next((d for p in pj.get("projects", []) for d in p.get("datasets", []) if str(d.get("key", "")).startswith(tid + "|")), {})
+def hg_said(out, name):
+    """The lines a run printed under one project's heading."""
+    lines, got, on = out.splitlines(), [], False
+    for ln in lines:
+        if re.search(r"\[\d+/\d+\] ", ln):
+            on = f"] {name}: " in ln
+        elif on or f"  {name}: a clean-up " in ln:      # 1.19.2: the clean-up lines come after every copy
+            got.append(ln)
+    return "\n".join(got)
+def hg_under(*parts):
+    p = os.path.join(HG.finals, *parts)
+    return sorted(os.listdir(p)) if os.path.isdir(p) else None
+def hg_exact(top):
+    """Every file under top with its size, its date and its bytes' hash: 'unchanged' means all three."""
+    return sorted((os.path.relpath(os.path.join(dp, fn), top), os.path.getsize(os.path.join(dp, fn)),
+                   os.stat(os.path.join(dp, fn)).st_mtime_ns, hashlib.sha256(open(os.path.join(dp, fn), "rb").read()).hexdigest())
+                  for dp, _dn, fns in os.walk(top) for fn in fns)
+_hg_before = (hg_exact(os.path.join(HG.root, "dest")), hg_exact(HG.hand))
+_g0 = HG.run("--projects")
+_hg_ds0 = hg_ds("LDN1295")
+_g1 = HG.run("--harvest-finals", extra_env=_hg_env)
+_g1o = _g1.stdout + _g1.stderr
+_hg1 = hg_last()
+_hg_ds1, _hg_ds1z = hg_ds("LDN1295"), hg_ds("M33")
+check("HF2 the grace period is counted from the NEWEST final (IC 443: one old, one saved just now, is left alone and "
+      "neither is copied); a frame the ledger knows is never a final, whatever its name (Finale's frames, 'final' in "
+      "every one, make no project); a project folder with a final and no frame in the ledger, one from a telescope the "
+      "contract does not know, and one with frames from two telescopes are each left alone with their OWN reason",
+      lambda: "IC 443: left alone. A final was saved in the last 24 hours" in _g1o and hg_under("S50 Pro at Starfront", "IC 443") is None
+      and "Finale" not in _g1o and hg_under("S50 Pro at Starfront", "Finale") is None
+      and "NoRows: left alone. The ledger has no frame in this folder" in _g1o
+      and "NGC 7000: left alone. Its frames are from a telescope the contract does not know." in _g1o
+      and "M 42: left alone. Its frames are from more than one telescope, or from one the contract does not know." in _g1o
+      and hg_under("S50 Pro at Starfront", "NGC 7000") is None and hg_under("S50 Pro at Starfront", "M 42") is None,
+      _g1o[-2500:])
+check("HF2 names set aside with '_' (and '$' in a hand-made root) are never projects: in a landing folder, in a "
+      "hand-made root (even with a _telescope.txt), and a '_' folder under Final Astro Images is never a telescope's "
+      "folder (LDN 1295 goes to the one that counts, not 'more than one folder'); an ASIAir landing folder is not harvested",
+      lambda: "_old M 81" not in _g1o and "_archive" not in _g1o and "RECYCLE" not in _g1o and "M 51" not in _g1o
+      and hg_under("S50 Pro at Starfront", "LDN 1295") == ["LDN 1295 final.jpg"]
+      and hg_under("_old S50 Pro at Starfront") == [] and hg_under("S50 Pro") == ["Nested"]
+      and not any("M 51" in n or "_old" in n or "_archive" in n for _dp, dns, fns in os.walk(os.path.join(HG.finals, "S50 Pro at Starfront")) for n in dns + fns),
+      _g1o[-2500:])
+check("HF2 two folders under Final Astro Images that both name the telescope: the project is left alone and both are "
+      "named, nothing goes into either; a folder shared by telescopes is used when it is the only one that names this "
+      "one (M 13 on the S50); and the same bytes twice in one project are copied once (the second is 'already there')",
+      lambda: "M 1: left alone. More than one folder under" in _g1o and "S30 Pro, S30 Pro prints" in _g1o
+      and hg_under("S30 Pro") == [] and hg_under("S30 Pro prints") == []
+      and len(hg_under("S50 and S30 together", "M 13")) == 1
+      and sorted(x["did"] for x in _hg1["M 13"]["finals"]) == ["copied", "there"],
+      _g1o[-2500:] + json.dumps(_hg1.get("M 13"))[:600])
+check("HF2 by hand: a _telescope.txt may only name a folder DIRECTLY under Final Astro Images (a path inside one, and "
+      "'.', are refused and nothing lands there); frames from two telescopes, or frames no ledger knows, leave the "
+      "folder alone with the reason; a good one is copied, marked byHand, and gets no clean-up report",
+      lambda: "Deep: left alone." in _g1o and "names 'S50 Pro/Nested', which is not a folder directly under" in _g1o
+      and hg_under("S50 Pro", "Nested") == [] and "Dot: left alone." in _g1o and hg_under("Dot") is None
+      and "Mixed: left alone. Its frames are from more than one telescope" in _g1o
+      and "Stranger: left alone. None of its frames is in this computer's ledger" in _g1o
+      and hg_under("S50 Pro at Starfront", "Hand") == ["Hand final.jpg"]
+      and _hg1["Hand"].get("byHand") is True and _hg1["Hand"].get("cleanup", 0) is None
+      and _hg1["LDN 1295"].get("byHand") is False,
+      _g1o[-2500:])
+if _hg_links:
+    check("HF2 links are never followed: a final behind a linked folder inside a project is not copied, a linked "
+          "project folder is not a project, and a _telescope.txt that names a link under Final Astro Images is refused",
+          lambda: "an older final" not in _g1o and "Linked project" not in _g1o
+          and not any("older final" in n or "Linked project" in n for _dp, _dn, fns in os.walk(HG.finals) for n in fns)
+          and "ToLink: left alone." in _g1o and hg_under("S50 Pro") == ["Nested"],
+          _g1o[-2500:])
+else:
+    skip("HF2 links are never followed (this account cannot make a link)")
+check("HF2 the clean-up report's gates, one at a time: a frame counts as verified only with BOTH its archive place and "
+      "its verified date and the ledger's size (M 31: 3 of 3 not verified); a project the To process list has as not "
+      "Done is blocked with that word; one the list does not know (Zed 9) is blocked for that; and (1.19.2) the "
+      "reports are worked out AFTER the list is rebuilt, so LDN 1295, not Done before this run, is clear in it",
+      lambda: _hg1["M 31"]["cleanup"]["subs"] == 3 and _hg1["M 31"]["cleanup"]["subsNotVerified"] == 3
+      and _hg_ds0.get("status") not in (None, "done")
+      and _hg1["LDN 1295"]["cleanup"]["blockedBy"] == [] and _hg1["LDN 1295"]["cleanup"]["wouldClear"] is True
+      and _hg1["Zed 9"]["cleanup"]["blockedBy"] == ["the To process list does not know this project"]
+      and _hg1["M 31"]["cleanup"]["wouldClear"] is False and _hg1["Zed 9"]["cleanup"]["wouldClear"] is False,
+      json.dumps({k: v.get("cleanup") for k, v in _hg1.items()})[:1800])
+_g2 = HG.run("--harvest-finals", extra_env=_hg_env)
+_g2o = _g2.stdout + _g2.stderr
+_hg2 = hg_last()
+_hg_after = (hg_exact(os.path.join(HG.root, "dest")), hg_exact(HG.hand))
+check("HF2 after a --projects, a harvest that copied and one that did not, every file in every landing folder and "
+      "every hand-made folder is as it was: the same names, sizes, DATES and BYTES (not only the same sizes)",
+      lambda: _hg_after == _hg_before and len(_hg_before[0]) > 20 and len(_hg_before[1]) > 8, "")
+hf_final(os.path.join(_hg_ldn, "LDN 1295 final print.tif"), b"one more, not copied yet")
+_g3 = HG.run("--harvest-finals", "--dry-run", extra_env=_hg_env)
+_g3o = _g3.stdout + _g3.stderr
+check("HF2 the copy rebuilds the To process list by itself (LDN 1295 was not Done before the run and is Done after "
+      "it); the next run then says what a clean-up WOULD free for it (2 frames, all verified; wouldClear) and still "
+      "deletes nothing; M 33, whose frames came after its picture, is Done and blocked for the new frames; and with a "
+      "final not copied yet (a dry run) the report says that stands in the way",
+      lambda: _hg_ds1.get("status") == "done"
+      and _hg2["LDN 1295"]["cleanup"]["wouldClear"] is True and _hg2["LDN 1295"]["cleanup"]["blockedBy"] == []
+      and _hg2["LDN 1295"]["cleanup"]["subs"] == 2 and "a clean-up would free" in hg_said(_g2o, "LDN 1295")
+      and "2 files the importer landed, all verified on the archive. (Report only: nothing is deleted.)" in hg_said(_g2o, "LDN 1295")
+      and "a clean-up would free" not in hg_said(_g2o, "M 33") and "a clean-up would free" not in hg_said(_g2o, "Zed 9")
+      and _hg_ds1z.get("status") == "done"
+      and _hg2["M 33"]["cleanup"]["blockedBy"] == ["new frames have arrived since its finished picture"]
+      and "would copy: LDN 1295 final print.tif" in hg_said(_g3o, "LDN 1295") and "a clean-up would free" not in hg_said(_g3o, "LDN 1295")
+      and "a clean-up would not touch it yet: not every final is copied and read back yet" in hg_said(_g3o, "LDN 1295")
+      and os.path.isfile(os.path.join(_hg_ldn, "LDN 1295_sub Day 1", os.path.basename(_hg_f_ldn))),
+      (hg_said(_g2o, "LDN 1295") + " | " + hg_said(_g2o, "M 33") + " | " + hg_said(_g3o, "LDN 1295") + json.dumps([_hg_ds0.get("status"), _hg_ds1.get("status"), _hg_ds1z.get("status"), _hg_ds1z.get("new_frames_since_final")])))
+_hg_c = probe(HG.env,
+    f"d = os.path.join({HG.finals!r}, 'S50 Pro', 'Nested')\n"
+    f"src = os.path.join({HG.root!r}, 'c final.jpg')\n"
+    "open(src, 'wb').write(b'the new picture')\n"
+    "out = {}\n"
+    # 1. the same name and the same bytes there, with no index to lean on: nothing to do, no v2
+    "open(os.path.join(d, 'c final.jpg'), 'wb').write(b'the new picture')\n"
+    "out['same'] = m._harvest_copy(src, d, 'c final.jpg', False, index={})\n"
+    "out['sameDir'] = sorted(os.listdir(d))\n"
+    # 2. a file that appears under the chosen name between the look and the write is never written over
+    "open(os.path.join(d, 'r final.jpg'), 'wb').write(b'someone else got there first')\n"
+    "real = m.os.path.exists\n"
+    "m.os.path.exists = lambda p: False if str(p).endswith('r final.jpg') else real(p)\n"
+    "try:\n"
+    "    out['race'] = m._harvest_copy(src, d, 'r final.jpg', False, index={})\n"
+    "finally:\n"
+    "    m.os.path.exists = real\n"
+    "out['raceBytes'] = open(os.path.join(d, 'r final.jpg'), 'rb').read().decode()\n"
+    # 3. a copy that reads back differently is a failure, said so, and the next run writes a fresh one beside it
+    "real_copy = m._copy_new\n"
+    "m._copy_new = lambda s, t: open(t, 'xb').write(b'damaged on the way')\n"
+    "out['bad'] = m._harvest_copy(src, d, 'b final.jpg', False, index={})\n"
+    "m._copy_new = real_copy\n"
+    "out['again'] = m._harvest_copy(src, d, 'b final.jpg', False, index={})\n"
+    "out['dir'] = sorted(os.listdir(d))\n"
+    "print(json.dumps(out))\n")
+check("HF2 the copy itself: the same name with the same bytes is 'there' even without the index (no v2 written); a "
+      "file that turns up under the name between the look and the write is NOT written over (that file's bytes "
+      "stand); a copy that reads back differently is 'failed' with the reason and left as a .harvest-partial, never "
+      "under the picture's name, so the next run writes the picture under its real name",
+      lambda: _hg_c["same"]["did"] == "there" and _hg_c["same"]["as"].endswith("c final.jpg") and _hg_c["sameDir"] == ["c final.jpg"]
+      and _hg_c["race"]["as"] != "r final.jpg" and _hg_c["raceBytes"] == "someone else got there first"
+      and _hg_c["bad"]["did"] == "failed" and "read back differently" in _hg_c["bad"]["why"] and _hg_c["bad"]["partial"].endswith(".harvest-partial")
+      and _hg_c["again"]["did"] == "copied" and _hg_c["again"]["as"] == "b final.jpg"
+      and sum(n.endswith(".harvest-partial") for n in _hg_c["dir"]) == 1
+      and [n for n in _hg_c["dir"] if not n.endswith(".harvest-partial")] == ["b final.jpg", "c final.jpg", "r final v2.jpg", "r final.jpg"],
+      json.dumps(_hg_c)[:1500])
+# the nightly: the harvest is a step of --pc-nightly, only with Final Astro Images there, and a project left alone is not a failed night
+HFN = pl_pc_env("HFN", {"a": pl_snap_row("M 31", "M 31", "2026-09-01", "aa" * 32)})
+HFN.env.update(PCX)
+os.makedirs(os.path.join(HFN.archive, "S30P"), exist_ok=True)
+HFN.hand = os.path.join(HFN.root, "pdrive")
+os.makedirs(os.path.join(HFN.hand, "Elephant")); os.makedirs(os.path.join(HFN.hand, "No telescope"))
+hf_final(os.path.join(HFN.hand, "Elephant", "ET final.jpg"), b"the trunk")
+with open(os.path.join(HFN.hand, "Elephant", "_telescope.txt"), "w") as f:
+    f.write("S50 Pro")
+hf_final(os.path.join(HFN.hand, "No telescope", "NT final.jpg"), b"whose?")
+_hfn_env = {"ASTRO_HARVEST_ROOTS": HFN.hand}
+_n0 = HFN.run("--pc-nightly", "--max-minutes", "0", extra_env=_hfn_env)          # Final Astro Images is not there
+_hfn0 = pc_json(HFN.archive, "nightly-status.json")
+os.makedirs(os.path.join(HFN.root, "finals", "S50 Pro"))
+_n1 = HFN.run("--pc-nightly", "--max-minutes", "0", extra_env=_hfn_env)
+_hfn1 = pc_json(HFN.archive, "nightly-status.json")
+_n2 = HFN.run("--pc-nightly", "--max-minutes", "0", extra_env=_hfn_env)
+_hfn2 = pc_json(HFN.archive, "nightly-status.json")
+_hfn_al = probe(HFN.env, "print(json.dumps([a['kind'] for a in m.active_alarms()]))\n")
+check("HF2 --pc-nightly: with no Final Astro Images folder there is no harvest step and the night is clean; with it, "
+      "the harvest runs after the first publish and before the hash, copies the final, and the list is published "
+      "again (publish-harvest); a project left alone (no telescope known) is said and does NOT fail the step or the "
+      "night (ok, exit 0, no alarm); a night with nothing new to copy has the step and no second publish",
+      lambda: _n0.returncode == 0 and _hfn0.get("ok") is True and "harvest" not in _hfn0["steps"]
+      and _n1.returncode == 0 and _hfn1.get("ok") is True and _hfn1["steps"]["harvest"]["ok"] is True
+      and [s for s in _hfn1["steps"] if s in ("publish", "harvest", "publish-harvest", "hash")] == ["publish", "harvest", "publish-harvest", "hash"]
+      and open(os.path.join(HFN.root, "finals", "S50 Pro", "Elephant", "ET final.jpg"), "rb").read() == b"the trunk"
+      and "No telescope: left alone." in _n1.stdout + _n1.stderr
+      and _n2.returncode == 0 and _hfn2.get("ok") is True and _hfn2["steps"]["harvest"]["ok"] is True
+      and "publish-harvest" not in _hfn2["steps"] and _hfn2.get("failedRuns") == 0 and _hfn_al == [],
+      f"{_n0.returncode} {_hfn0.get('steps')} | {_n1.returncode} {_hfn1.get('steps')} | {_hfn2.get('steps')} {_hfn_al} "
+      + (_n1.stdout + _n1.stderr)[-700:])
 # 1.19.2: what the eight reviewers of 14 Dec found in the harvest, each held by a check
 HG = sfp_env("HG", darks=0)
 HG.finals = os.path.join(HG.root, "finals")

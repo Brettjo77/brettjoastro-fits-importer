@@ -205,6 +205,7 @@ The panel covers day-to-day use; everything is also scriptable:
 |---|---|
 | `--scan-only` | Read-only scan, machine-readable tagged output (used by the watcher) |
 | `--report` | The backup report: safe-to-clear / unverified / new, per camera |
+| `--harvest-finals [--dry-run]` | Copy each finished project's finals (a file with "final" in its name) into Final Astro Images, read back; report what a clean-up would free. Copies only |
 | `--status [--json]` | The status line: everything safe, or how many frames are only on this computer (no lock, no camera needed) |
 | `--baseline` | Mark everything currently on the camera(s) as imported, without copying |
 | `--reconcile` | Upgrade baseline entries to *verified* by SHA-comparing camera ↔ disk |
@@ -241,7 +242,7 @@ The panel covers day-to-day use; everything is also scriptable:
 1074 end-to-end checks run the real engine and the real panel against simulated cameras (hand-built minimal FITS files, every device layout, crash/rename/mosaic/Milky-Way/cleanup/consent/interruption/multi-Seestar scenarios — including that the destination preview must equal the folders the import then actually creates, that a folder holding any unproven file is never offered as SAFE, and that the panel refuses foreign-origin requests):
 
 ```bash
-python3 test_v2.py     # 961 engine checks (chain W1 simulates the Windows drive layer)
+python3 test_v2.py     # 972 engine checks (chain W1 simulates the Windows drive layer)
 python3 test_app.py    # 281 panel checks (boots the real HTTP server)
 # on Windows:  py -3 -X utf8 selftest.py   then the two suites above with  py -3 -X utf8
 ```

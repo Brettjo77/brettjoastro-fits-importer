@@ -14261,7 +14261,7 @@ def _is_link(path):
 # onto a name that is not there, is the ONLY rename in this section, and there is no delete, move or overwrite at all:
 # a test in test_v2 reads this section's source for exactly that.
 HARVEST_FINAL_MARKER = _env_text("ASTRO_HARVEST_FINAL_MARKER", "final")
-HARVEST_FINAL_EXTS = (".fit", ".fits", ".fts", ".xisf", ".jpg", ".jpeg", ".tif", ".tiff")
+HARVEST_FINAL_EXTS = (".fit", ".fits", ".fts", ".xisf", ".jpg", ".jpeg", ".png", ".tif", ".tiff")
 HARVEST_REGENERABLE = ("cosmetized", "debayered", "logs", "registered")
 HARVEST_PIX_DIR = "PIX"
 HARVEST_LAST_FILE = "harvest-last.json"
@@ -14385,9 +14385,9 @@ def _harvest_walk(folder, prune_regenerable=False):
         for d in sorted(dns):
             if _is_link(os.path.join(dirpath, d)):
                 continue
-            if prune_regenerable and d.casefold() in HARVEST_REGENERABLE \
+            if prune_regenerable and d.casefold() in HARVEST_REGENERABLE + ("master",) \
                     and os.path.basename(dirpath).casefold() == HARVEST_PIX_DIR.casefold():
-                continue
+                continue                               # nor PIX/master: 'masterLight_final_integration' is a master
             keep.append(d)
         dns[:] = keep
         for fn in sorted(fns):
@@ -14626,7 +14626,12 @@ def _harvest_copy(src, dst_dir, name, dry_run, index=None, hashes=None):
     extra = {"stub": shorter} if shorter else {}
     if dry_run:
         return {"did": "would-copy", "as": cand, "sha256": sha, **extra}
-    part = os.path.join(dst_dir, f"{cand}.{os.getpid()}{HARVEST_PARTIAL_EXT}")
+    k = 0                                              # a name no leftover holds (a process number can come round again)
+    while True:
+        part = os.path.join(dst_dir, f"{cand}.{os.getpid()}{'-' + str(k) if k else ''}{HARVEST_PARTIAL_EXT}")
+        if not os.path.lexists(_win_long(part)):
+            break
+        k += 1
     try:
         if not os.path.isdir(_win_long(os.path.dirname(dst_dir))):
             return {"did": "failed", "as": cand, "why": f"{os.path.dirname(dst_dir)} is not there any more", **extra}
@@ -14904,6 +14909,11 @@ def _run_harvest_locked(state, dry_run, now, res):
             f"{res['copied']:,} final{'' if res['copied'] == 1 else 's'} copied · {res['there']:,} already there · "
             f"{res['skipped']:,} project{'' if res['skipped'] == 1 else 's'} left alone · {res['failed']:,} failed"
             + (f" · {res['busy']:,} left for the next run" if res["busy"] else ""))
+    would = sum(1 for e in res["projects"] for f in e.get("finals") or [] if f.get("did") == "would-copy")
+    if dry_run:
+        line = line.replace(f"{res['copied']:,} final{'' if res['copied'] == 1 else 's'} copied",
+                            f"{would:,} final{'' if would == 1 else 's'} would be copied")
+        res["wouldCopy"] = would
     (success if res["ok"] else warn)(("Dry run. " if dry_run else "") + line + ". Nothing of yours was deleted, moved or changed.")
     res["summary"] = line
     res["harvested"] = len(done)
@@ -21612,8 +21622,10 @@ def main():
                         "with --rebuild-verify: queue the copies and clear the alarm")
     p.add_argument("--harvest-finals", action="store_true",
                    help="copy each finished project's finals (a file with 'final' in its name, in a Seestar project "
-                        "folder) into Final Astro Images/<telescope>/<project>/, read back; and report what a "
-                        "clean-up would free. Copies only: nothing is deleted. With --dry-run nothing is copied")
+                        "folder or a hand-made one under ASTRO_HARVEST_ROOTS) into Final Astro Images/<telescope>/"
+                        "<project>/, read back; and report what a clean-up would free. A final saved in the last 24 "
+                        "hours waits for the next run. Copies only: nothing is deleted. With --dry-run nothing is "
+                        "copied. Exit 1 only when a copy failed")
     p.add_argument("--project-mark", nargs="+", metavar="ARG",
                    help="DATASET MARK [PICTURE]: done / not-done, printed / not-printed, or link / unlink a "
                         "picture in Final Astro Images (its path inside that folder) as the dataset's finished picture")
@@ -21713,7 +21725,8 @@ def main():
     p.add_argument("--explain-cal", action="store_true")
     p.add_argument("--loose-cal", action="store_true")
     p.add_argument("--no-checksum", action="store_true")
-    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--dry-run", action="store_true",
+                   help="with a command that copies or changes things: show what it would do, and do nothing")
     p.add_argument("--verbose", action="store_true")
     p.add_argument("--all", action="store_true")
     # 1.7.0: the archive PC's own jobs, and the Mac's side of them
@@ -21776,7 +21789,7 @@ def main():
                         "computer (a frame saved lately still refuses one); 'off' ends it now")
     p.add_argument("--starfront-accept-device", action="store_true",
                    help="Starfront: forget the telescope the importer remembers, so the next scan "
-                        "remembers the one it finds (after a replaced or wiped unit)")
+                        "remembers the one it finds (after a replaced unit; a telescope you formatted is recognised by itself)")
     args = p.parse_args()
     VERBOSE = args.verbose
 
