@@ -1,5 +1,47 @@
 # Changelog
 
+## 1.19.2 (2026-12-14): eight reviewers before the install
+
+Brett, before installing 1.18.1 to 1.19.1: "spin up a ton of agents and just go and check all the logic". Eight reviewers went through it: the harvest's code line by line; the harvest run for real against a copy of his layout; a safety audit of every place the new code can write; the formatted-telescope rule through three full cycles; names and the target list; Windows behaviour; the tests (the code broken on purpose to see whether a test notices); and every tab in a browser. **None found a way for anything to be deleted, overwritten, moved or misfiled.** What they did find is fixed here.
+
+**The finals copy**
+- **A picture another program has open no longer stops everything.** It is "left for the next run", the other projects carry on, and the night job does not raise an alarm for it. One project that cannot be read never costs the others.
+- **A copy can never sit half-written under a picture's name.** Each is written as `<name>.<number>.harvest-partial`, read back, and only then given its real name. If a copy is cut short (a full disk, the drive dropping), what is left is plainly not a picture, and the next run says it is there and is yours to delete. This is the one rename in the harvest: of the file it has just written, onto a name that is free.
+- **It remembers what it has read.** A steady night re-read every final twice, and far more when pictures share a size (180 same-size finals: 86 GB of reading a night). Hashes are now remembered by path, size and date, so a night with nothing new reads nothing.
+- **`_telescope.txt` works however Windows saves it** (PowerShell's `>` writes UTF-16; Notepad may add a marker), in any letter case, and is matched against the real folders under Final Astro Images. A value such as `C:` can no longer point outside that folder.
+- **Hand-made roots:** a root in quotes works, `P:` means `P:\`, a root that is not there is said, and Final Astro Images, the landing folders, the archive and the state folder are never offered as projects.
+- **Not finals:** an empty file (a save that failed, said), a link, and frames under `PIX\registered` and the other regenerable folders.
+- **One at a time:** a second harvest started while one runs stops at once (two at once could write a picture twice).
+- **A grace of 0 in config.json is 0** (it read as 24). A final dated in the future says so.
+- **`--harvest-finals` exits 0 when projects were only left alone**; 1 means a copy failed.
+- **The clean-up report is truer:** it finds frames Collect Lights has gathered into `lights`, counts per-sub JPEG previews apart (they are never sent to the archive, and used to block it for ever), and is worked out after the list knows about tonight's copies. Still a report: nothing is deleted.
+
+**Names**
+- **A finals folder named for two telescopes** ("FRA400 or 107PHQ") marked BOTH projects Done from one picture. It now marks neither and lists the picture as "could be either", as a shared archive folder always did. A file name that names one telescope still decides.
+- **"Texas" means the Starfront Seestar** ("S50 Pro (Texas)" read as the home S50 Pro). **"PHQ107"** is the 107PHQ. **"Elephant"** is the Elephant's Trunk. A five-word name ("Seestar S50 Pro at Starfront") is read whole. A folder named as the archive root ("ZWO Askar Scopes") is accepted for the Askars.
+- **If your target list was edited by hand,** the installer keeps yours and leaves the new one beside it as `.new`. The importer now says so, and what the new one adds, in its warnings.
+
+**A formatted telescope**
+- **A format takes the dark library too.** 1.18.1 only trusted a telescope whose dark library was already empty, so the refusal would have come back once the Seestar had built darks. Same address and same storage size is the rule, whatever the darks were or are.
+- **A project name used again after a format** starts clean: the earlier batch's pull record no longer sits beside files that are not home.
+- **An empty telescope:** Pull everything says "the last scan found the telescope empty", not "there is no scan"; the sunrise pull says "nothing to pull". A pull refused only because the telescope changed since the scan makes the sunrise pull scan again and try once more, without using up one of its three tries.
+
+**Pages**
+- Done rows' thumbnails were squashed to a sliver. Link a picture: long file names ran into the next tile.
+- "Mark ready" then "Undo" left a false "1 note about this list".
+- Observatory: Data checks printed `[object Object]` and a raw time; Footprints drew nothing for the Starfront Seestar; hours could differ by 0.1 inside one row.
+- "Worked out" said the date twice; frame counts read "1,120"; the Ledger said "landed on the Mac" on the PC; the Safari tip showed on the PC.
+
+**Test mode** now confines `ASTRO_HARVEST_ROOTS` like every other path.
+
+Not changed, for Brett to decide: a computer in dark mode shows a light Observatory inside a dark panel; the Starfront page keeps every earlier batch as a "no longer on the Seestar" row; hours for a project name used again count the current batch only.
+
+Tests: chain HG (6) and one more SF12 check; the HF checks that pinned the old behaviour were changed with it.
+
+Mac / Windows: the same on both.
+
+1242 end-to-end checks (961 engine + 281 panel). On Linux here: engine 955 passed, 4 skipped, the two Mac/PC-only owner lines; panel 281 passed.
+
 ## 1.19.1 (2026-12-14): the Giraffe, folders made by hand, and no second copy
 
 The first dry run on the PC found Helix but not the Giraffe Nebula Brett had just finished: its folder, `P:\LDN 1295`, was made by hand, and the importer's list of targets had no LDN 1295.

@@ -2416,7 +2416,7 @@ button.primary:hover:not(:disabled){color:var(--accent-ink);filter:brightness(1.
 }
 .ad-calmiss{color:var(--warn,#c65b32)}
 /* ── Archive tab (Astro Desk, 1.6.0) ── */
-.ad-cols{display:grid;grid-template-columns:minmax(380px,5fr) minmax(400px,6fr);gap:18px}
+.ad-cols{display:grid;grid-template-columns:minmax(380px,1fr) minmax(400px,1fr);gap:18px}
 /* 1.17.0: the To process tab after the review of 5 Dec 2026 */
 #tab-archive button:focus-visible,#tab-archive a:focus-visible,#tab-archive input:focus-visible,#tab-archive select:focus-visible,#tab-archive summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 #deskProjects .tname a:focus-visible,#deskDetail .ad-file .nm a:focus-visible{outline-offset:-2px}
@@ -2438,7 +2438,8 @@ button.primary:hover:not(:disabled){color:var(--accent-ink);filter:brightness(1.
 .ad-row .tnote{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:0;font-size:12.5px;line-height:1.4}
 .ad-row .tstats{flex:none;text-align:right}
 .ad-row .tstats .small{white-space:nowrap}
-.ad-row .ad-thumb{width:46px;height:46px}
+.ad-row .ad-thumb{width:46px;height:46px;padding:0}
+#deskProjects .ad-row>button.ad-thumb{padding:0}
 .ad-row .ad-fin{margin-top:0;gap:0 12px;line-height:1.4}
 .ad-row .ad-fin .ad-mark,.ad-row .ad-fin .ad-marked{margin:0;padding:0}
 .ad-row .ad-fin .ad-marked{display:inline-flex;font-size:12.5px}
@@ -2446,6 +2447,7 @@ button.primary:hover:not(:disabled){color:var(--accent-ink);filter:brightness(1.
 .ad-row .ad-fin button{font-size:12.5px}
 .ad-worked button{margin-left:6px;padding:2px 9px;font-size:12.5px;border-radius:8px}
 .ad-stages{gap:4px}.ad-hereonly{margin-left:auto}
+.ad-head select{max-width:150px}.ad-head .ad-search{flex:1 1 120px;min-width:110px}
 #deskProjects details.ad-sec{margin-top:6px}#deskProjects .ad-sec .eyebrow{margin-bottom:0}
 .ad-back{display:none;margin-bottom:10px}
 .ad-state2{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;margin:8px 0 2px;padding:8px 12px;border-radius:10px;background:var(--surface2);border:1px solid var(--line);font-size:13px}
@@ -2538,7 +2540,8 @@ details.ad-sec[open]>summary::before{content:"▾ "}
 #finPick{position:fixed;inset:0;background:rgba(10,12,24,.55);z-index:50;display:flex;align-items:center;justify-content:center;padding:20px}
 #finPick .box{background:var(--card,#fff);border-radius:14px;max-width:880px;width:100%;max-height:86vh;display:flex;flex-direction:column;padding:16px 18px}
 #finPick h3{margin:0 0 4px}#finPick .grid{overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-top:10px;padding:2px}
-#finPick .pic{display:flex;flex-direction:column;gap:4px;padding:6px;border:1px solid var(--line);border-radius:10px;background:none;cursor:pointer;text-align:left;font-size:12.5px}
+#finPick .pic b,#finPick .pic small{overflow-wrap:anywhere}
+#finPick .pic{min-width:0;display:flex;flex-direction:column;gap:4px;padding:6px;border:1px solid var(--line);border-radius:10px;background:none;cursor:pointer;text-align:left;font-size:12.5px}
 #finPick .pic:hover,#finPick .pic:focus-visible{border-color:var(--accent)}
 #finPick .pic .ad-thumb{width:100%;height:110px;cursor:inherit}#finPick .pic small{color:var(--ink2)}
 #deskProjects .ad-sec:first-of-type{margin-top:8px}
@@ -2981,7 +2984,7 @@ button.linkbtn:disabled{opacity:.5;cursor:default}
 </div>
 
 <div class="foot">Engine: astro-import.py (backup-first, ASIAir + Seestar) · the ASIAir is never modified · the Seestar is only cleared with your Yes (SAFE: backed up and verified) or a typed DISCARD ·
-tip: Safari → File → Add to Dock turns this into a Dock app</div>
+<span id="macTip">tip: Safari → File → Add to Dock turns this into a Dock app</span></div>
 </div>
 <script>
 const $=s=>document.querySelector(s);
@@ -3579,7 +3582,7 @@ function projectsHtml(pj, opts){
           fin=bits.join("");
         }
         const nights=d.nights?d.nights+" night"+(d.nights===1?"":"s"):"";
-        const frames=d.frames?` · ${d.frames} frames`:"";
+        const frames=d.frames?` · ${Number(d.frames).toLocaleString("en-GB")} frames`:"";
         const btn=d.archive_rel?(archDown?`<button type="button" disabled title="The archive isn't reachable from this ${esc(SIDES.here||"computer")} now. Mount it, then press Refresh now.">Archive unavailable</button>`
             :`<button type="button" data-xopen="${esc(d.archive_rel)}" aria-label="Open ${esc(r.name)} in ${esc(pj.opener||"Finder")}">${label}</button>`)
           :(locs.length?`<span class="ad-nowhere">${!locs.includes("chillblast_archive")?"not shipped to the archive yet":"no folder on the archive"}</span>`:"");
@@ -3627,7 +3630,7 @@ function projectsHtml(pj, opts){
   const none=q?`<p class="ad-note">No project matches “${esc(find)}”${pick||opts.hereOnly?" with these filters":""}. The search looks at names, catalogue codes and scopes.</p>`
     :(rows.length?`<p class="ad-note">${opts.hereOnly?`Nothing of ${pick?esc(pick):"any scope"} is on this ${esc(SIDES.here)} now. Untick the box to see what is on the archive.`:"Nothing is waiting to process."}</p>`:"");
   return head+stages+`<div class="ad-note" id="deskProjMsg" aria-live="polite"></div>`+warns+(body||none)+tail
-    +`<div class="ad-note ad-worked">Worked out ${when?esc(fmtNight(when)):"at an unknown time"}${whenFull?` (${esc(whenFull)})`:""}${snapNote?` from ${snapNote}`:""}.${pub} <button type="button" id="deskRefresh" title="Works the list out again from your records. It only reads them and writes this one list.">Refresh now</button></div>`+legend;
+    +`<div class="ad-note ad-worked">Worked out ${whenFull?esc(whenFull):(when?esc(fmtNight(when)):"at an unknown time")}${snapNote?` from ${snapNote}`:""}.${pub} <button type="button" id="deskRefresh" title="Works the list out again from your records. It only reads them and writes this one list.">Refresh now</button></div>`+legend;
 }
 let PJ=null, deskScopeSel="", deskHereOnly=false, deskFind="", projSel=null, deskBackY=0;
 let deskSecs={}, deskJust=null;      // 1.18.0: which sections are open; the project a mark was just set on {key, words}
@@ -3798,6 +3801,7 @@ function loadObservatory(){
 // note above it must not keep saying "Working it out…" (1.7.1 review). A
 // late observatory-ready message still overwrites this.
 $("#obsFrame").addEventListener("load",()=>{ setTimeout(()=>{ if($("#obsNote").textContent==="Working it out…") $("#obsNote").textContent="See the note in the frame."; }, 600); });
+try{ if(!/Mac|iPhone|iPad/.test(navigator.platform||"")){ const mt=$("#macTip"); if(mt) mt.style.display="none"; } }catch(e){}
 $("#logToggle").addEventListener("click",()=>{ logOpen=$("#logcard").classList.contains("quiet"); renderLogState(LOGLINES); });
 $("#obsRefresh").addEventListener("click",async()=>{
   const b=$("#obsRefresh"); b.disabled=true; $("#obsNote").textContent="Rebuilding from your records…";

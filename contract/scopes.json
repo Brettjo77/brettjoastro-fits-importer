@@ -30,6 +30,8 @@
    },
    "aliases": [
     "107 PHQ",
+    "PHQ107",
+    "PHQ 107",
     "Askar107"
    ]
   },
@@ -109,6 +111,13 @@
     "S50 Pro at Starfront",
     "S50P at Starfront",
     "Seestar S50 Pro at Starfront",
+    "Texas",
+    "S50 Pro Texas",
+    "S50P Texas",
+    "Seestar S50 Pro Texas",
+    "Seestar S50P Texas",
+    "S50 Pro in Texas",
+    "S50P in Texas",
     "Starfront"
    ],
    "note": "The hosted S50 Pro in Texas (1.10.0). The importer knows this unit by the share it came from (STARFRONT_SHARE), never from a FITS header, and names its frames with this camera name; its archive root is its own, so nothing shares the home S50P folders or their Day numbering."
