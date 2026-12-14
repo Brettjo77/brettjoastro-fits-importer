@@ -10231,6 +10231,126 @@ check("SF12 (1.18.1) ...a pull straight after a wipe, before any scan, is refuse
       and _wv == {"wiped": "wiped", "wipedEmpty": "wiped", "still": "match", "noSize": "wrong", "noSizeRemembered": "wrong",
                   "otherSize": "wrong", "darks": "match", "darksGone": "wrong", "off": "wrong"},
       json.dumps(_w3, default=str)[:500] + _w4o[-600:] + json.dumps(_wv))
+# ── Chain HF, 1.19.0: the finals harvest (copies only) and the clean-up report (reads only) ──
+print("\n── Chain HF, 1.19.0: finished projects' finals into Final Astro Images; nothing deleted ──")
+HF = sfp_env("HF", darks=0)
+HF.finals = os.path.join(HF.root, "finals")
+os.makedirs(os.path.join(HF.finals, "S50 Pro at Starfront"))
+os.makedirs(os.path.join(HF.finals, "S50 Pro"))
+HF.env.update({"ASTRO_FINALS_DIR": HF.finals})
+_hf_old = time.time() - 3 * 86400
+def hf_project(name, n=3, verified=True, finals=("final.jpg", "final.tif", "final.fit"), fresh=False, cam=True):
+    proj = os.path.join(HF.sfdest, name)
+    day = os.path.join(proj, f"{name}_sub Day 1")
+    os.makedirs(day)
+    rows = {}
+    for i in range(n):
+        fn = f"Light_{name}_30.0s_IRCUT_20261105-21{i:02d}00.fit"
+        with open(os.path.join(day, fn), "wb") as f:
+            f.write(f"{name}{i}".encode() * 10)
+        r = {"filename": fn, "target": name, "displayName": name, "night": "2026-11-05", "sourceType": "sub",
+             "exposureSeconds": 30.0, "size": os.path.getsize(os.path.join(day, fn)),
+             "sha256": hashlib.sha256(f"{name}{i}".encode() * 10).hexdigest(), "device": "seestar",
+             "camera": "ZWO Seestar S50 Pro (Starfront)" if cam else "ZWO Mystery Scope",
+             "scope": "Seestar S50 Pro (Starfront)" if cam else "Mystery Scope", "dest": day}
+        if verified:
+            r.update({"archiveLocation": f"S50P-Starfront/{name}/{name}_sub Day 1/{fn}", "archiveVerifiedAt": "2026-11-07T04:00:00Z"})
+        rows[f"{name}/{fn}"] = r
+    for fin in finals:
+        fp = os.path.join(proj, f"{name} {fin}")
+        with open(fp, "wb") as f:
+            f.write(f"picture of {name} as {fin}".encode())
+        if not fresh:
+            os.utime(fp, (_hf_old, _hf_old))
+    return proj, rows
+_hf_rows = {}
+_hf_ldn, r = hf_project("LDN 1295"); _hf_rows.update(r)
+for d in ("cosmetized", "registered", "master"):
+    os.makedirs(os.path.join(_hf_ldn, "PIX", d))
+    with open(os.path.join(_hf_ldn, "PIX", d, "x.xisf"), "wb") as f:
+        f.write(b"x" * 100)
+os.makedirs(os.path.join(_hf_ldn, "registered"))                       # the same name outside PIX: never counted
+_hf_m33, r = hf_project("M 33", finals=()); _hf_rows.update(r)          # not finished: no final
+_hf_ic, r = hf_project("IC 443", fresh=True); _hf_rows.update(r)         # a final saved just now: still changing
+_hf_x, r = hf_project("NGC 7000", cam=False); _hf_rows.update(r)         # a telescope the contract does not know
+_hf_un, r = hf_project("M 81", verified=False, finals=("final.jpg",)); _hf_rows.update(r)
+os.makedirs(HF.state, exist_ok=True)
+with open(os.path.join(HF.state, "ledger.json"), "w") as f:
+    json.dump({"version": 1, "calibration": {}, "files": _hf_rows}, f)
+def hf_tree(top):
+    return sorted((os.path.relpath(os.path.join(dp, fn), top), os.path.getsize(os.path.join(dp, fn)))
+                  for dp, _dn, fns in os.walk(top) for fn in fns)
+_hf_before = hf_tree(HF.sfdest)
+_h1 = HF.run("--harvest-finals", "--dry-run")
+_h1o = _h1.stdout + _h1.stderr
+check("HF (1.19.0) a dry run names each finished project and what it would copy where, leaves the unfinished one "
+      "(M 33) unsaid, and copies nothing (Final Astro Images unchanged, no harvest-last.json)",
+      lambda: _h1o.count("would copy:") == 4 and "LDN 1295 final.tif" in _h1o and "S50 Pro at Starfront" in _h1o
+      and "M 33" not in _h1o and hf_tree(HF.finals) == [] and not os.path.exists(os.path.join(HF.state, "harvest-last.json"))
+      and "Nothing was deleted or moved" in _h1o,
+      _h1o[-1500:])
+_h2 = HF.run("--harvest-finals")
+_h2o = _h2.stdout + _h2.stderr
+_hf_to = os.path.join(HF.finals, "S50 Pro at Starfront", "LDN 1295")
+_hf_last = json.load(open(os.path.join(HF.state, "harvest-last.json"))) if os.path.exists(os.path.join(HF.state, "harvest-last.json")) else {}
+_hf_ldn_e = next((e for e in _hf_last.get("projects", []) if e["project"] == "LDN 1295"), {})
+_hf_m81_e = next((e for e in _hf_last.get("projects", []) if e["project"] == "M 81"), {})
+check("HF (1.19.0) the run copies LDN 1295's three finals (FITS, JPEG, TIFF) into Final Astro Images/<the Starfront "
+      "telescope's folder>/LDN 1295/, byte for byte, and M 81's one; a project whose final was saved inside the grace "
+      "period and one from a telescope the contract does not know are left alone, each with its reason (exit 1)",
+      lambda: _h2.returncode == 1 and sorted(os.listdir(_hf_to)) == ["LDN 1295 final.fit", "LDN 1295 final.jpg", "LDN 1295 final.tif"]
+      and all(open(os.path.join(_hf_to, n), "rb").read() == open(os.path.join(_hf_ldn, n), "rb").read() for n in os.listdir(_hf_to))
+      and os.listdir(os.path.join(HF.finals, "S50 Pro at Starfront", "M 81")) == ["M 81 final.jpg"]
+      and os.listdir(os.path.join(HF.finals, "S50 Pro")) == []
+      and "IC 443: left alone. A final was saved in the last 24 hours" in _h2o
+      and "NGC 7000: left alone." in _h2o and "does not know" in _h2o
+      and _hf_last.get("copied") == 4 and _hf_last.get("skipped") == 2 and _hf_last.get("failed") == 0,
+      _h2o[-1800:])
+check("HF (1.19.0) NOTHING on the processing disk is deleted, moved or changed by the harvest: every sub, every final, "
+      "PIX/master and the regenerable folders are as they were, file for file",
+      lambda: hf_tree(HF.sfdest) == _hf_before, "")
+check("HF (1.19.0) the clean-up is only reported: for LDN 1295 its 3 frames (all verified on the archive) and the two "
+      "regenerable folders under PIX, never PIX/master nor a 'registered' folder outside PIX; for M 81, whose frames "
+      "are not verified on the archive, it says that stands in the way; every line says nothing is deleted",
+      lambda: _hf_ldn_e["cleanup"]["subs"] == 3 and _hf_ldn_e["cleanup"]["subsNotVerified"] == 0
+      and [x["name"] for x in _hf_ldn_e["cleanup"]["regenerable"]] == ["cosmetized", "registered"]
+      and _hf_ldn_e["cleanup"]["regenerableBytes"] == 200
+      and _hf_m81_e["cleanup"]["wouldClear"] is False
+      and any("not verified on the archive" in b for b in _hf_m81_e["cleanup"]["blockedBy"])
+      and _h2o.count("(Report only: nothing is deleted.)") == 2,
+      json.dumps(_hf_last)[:1500])
+_h3 = HF.run("--harvest-finals")
+with open(os.path.join(_hf_ldn, "LDN 1295 final.jpg"), "wb") as f:
+    f.write(b"a reprocessed picture")
+os.utime(os.path.join(_hf_ldn, "LDN 1295 final.jpg"), (_hf_old, _hf_old))
+_hf_first = open(os.path.join(_hf_to, "LDN 1295 final.jpg"), "rb").read()
+_h4 = HF.run("--harvest-finals")
+_h5 = HF.run("--harvest-finals")
+check("HF (1.19.0) a second run copies nothing ('4 already there'); a final saved again with other bytes is written "
+      "beside the first as '… v2.jpg', the first untouched (nothing on the archive side is ever overwritten); and the "
+      "run after that copies nothing again",
+      lambda: "0 finals copied · 4 already there" in _h3.stdout + _h3.stderr
+      and open(os.path.join(_hf_to, "LDN 1295 final.jpg"), "rb").read() == _hf_first
+      and open(os.path.join(_hf_to, "LDN 1295 final v2.jpg"), "rb").read() == b"a reprocessed picture"
+      and "1 final copied · 3 already there" in _h4.stdout + _h4.stderr
+      and "0 finals copied · 4 already there" in _h5.stdout + _h5.stderr and len(os.listdir(_hf_to)) == 4,
+      (_h3.stdout + _h4.stdout + _h5.stdout + _h5.stderr)[-1500:])
+shutil.rmtree(os.path.join(HF.finals, "S50 Pro at Starfront", "M 81"))
+os.rename(os.path.join(HF.finals, "S50 Pro at Starfront"), os.path.join(HF.finals, "_parked"))
+_h6 = HF.run("--harvest-finals")
+_h7 = HF.run("--harvest-finals", extra_env={"ASTRO_FINALS_DIR": os.path.join(HF.root, "not-there")})
+_hf_src = open(SCRIPT, encoding="utf-8").read()
+_hf_sec = _hf_src[_hf_src.index("# ── 1.19.0: the finals harvest"):_hf_src.index("def _final_target(contract, stem, subs):")]
+check("HF (1.19.0) with no folder for that telescope under Final Astro Images the project is left alone and told how "
+      "to make one (no folder is guessed or made); with Final Astro Images not there the run stops before looking at "
+      "any project; and the harvest's own code holds no delete, move or rename call at all",
+      lambda: _h6.returncode == 1 and "LDN 1295: left alone. No folder under" in _h6.stdout + _h6.stderr
+      and "Make one there" in _h6.stdout + _h6.stderr
+      and sorted(os.listdir(HF.finals)) == ["S50 Pro", "_parked"]
+      and _h7.returncode == 1 and "Final Astro Images isn't there" in _h7.stdout + _h7.stderr
+      and "Looking for finished pictures" not in _h7.stdout
+      and not re.search(r"os\.(remove|unlink|rmdir|rename|replace)\(|shutil\.(rmtree|move)\(", _hf_sec),
+      (_h6.stdout + _h6.stderr + _h7.stdout + _h7.stderr)[-1200:])
 _scu = probe(SFC.env,
     "inv = {'MyWorks/A_sub/a1.fit': {'size': 10, 'project': 'A', 'part': 'subs', 'kind': 'fit'},\n"
     "       'MyWorks/A_sub/a1.jpg': {'size': 3, 'project': 'A', 'part': 'subs', 'kind': 'jpg'},\n"

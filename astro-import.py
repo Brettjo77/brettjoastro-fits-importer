@@ -57,7 +57,7 @@ from collections import defaultdict, deque
 from datetime import date, datetime, timedelta, timezone
 
 # One version for every platform (1.5.0: the Windows 11 edition joins the Mac).
-VERSION = "1.18.1"
+VERSION = "1.19.0"
 IS_WINDOWS = os.name == "nt"
 IS_MAC = sys.platform == "darwin"
 PLATFORM = "windows" if IS_WINDOWS else ("mac" if IS_MAC else "linux")
@@ -8764,6 +8764,11 @@ def run_pc_nightly(mount=None, max_minutes=None):
     # ...and published in this PC's own _verify folder, so the Mac's panel can
     # show the complete list (only the PC sees the masters and the finals)
     step("publish", lambda: publish_projects(mount) > 0)
+    # 1.19.0: finished projects' finals into Final Astro Images (copies only), then the list again when any went
+    if FINALS_DIR and os.path.isdir(FINALS_DIR):      # no finals folder on this PC: nothing to harvest, and no failed step
+        hv = step("harvest", lambda: run_harvest_finals(State()))
+        if isinstance(hv, dict) and hv.get("copied"):
+            step("publish-harvest", lambda: publish_projects(mount) > 0)
     step("hash", lambda: run_hash(mount, max_minutes=minutes, rolling=True))
     if isinstance(out.get("hash"), dict) and out["hash"].get("hashed"):
         step("inventory2", lambda: run_inventory(mount))
@@ -14223,6 +14228,280 @@ def _is_link(path):
     the former)."""
     isj = getattr(os.path, "isjunction", None)
     return os.path.islink(path) or bool(isj and isj(path))
+
+# ── 1.19.0: the finals harvest (Brett's spec of 14 Dec 2026, "P: processing workflow", step 2 of its delivery order) ──
+# A project folder in a Seestar landing folder that holds a file with "final" in its name has its finals COPIED into
+# Final Astro Images/<the telescope's folder>/<project>/, each read back and compared. Nothing is deleted anywhere:
+# the clean-up of subs and PixInsight's regenerable folders is only REPORTED here (what would go, and what stands in
+# the way), until Brett agrees it as a named exception to rule 7. A source check in test_v2 reads this section for
+# os.remove / os.unlink / shutil.rmtree / os.rmdir / os.rename / os.replace: there are none.
+HARVEST_FINAL_MARKER = _env_text("ASTRO_HARVEST_FINAL_MARKER", "final")
+HARVEST_FINAL_EXTS = (".fit", ".fits", ".fts", ".xisf", ".jpg", ".jpeg", ".tif", ".tiff")
+HARVEST_REGENERABLE = ("cosmetized", "debayered", "logs", "registered")
+HARVEST_PIX_DIR = "PIX"
+HARVEST_LAST_FILE = "harvest-last.json"
+HARVEST_SCHEMA = "harvest/1"
+_HARVEST_SEESTAR_ROOTS = ("SEESTAR_DEST_S30", "SEESTAR_DEST_S30_ORIG", "SEESTAR_DEST_S50", "SEESTAR_DEST_S50PRO",
+                          "SEESTAR_DEST_S50PRO_STARFRONT")
+
+def harvest_grace_hours():
+    try:
+        v = float(os.environ.get("ASTRO_HARVEST_GRACE_HOURS") or _CONFIG.get("ASTRO_HARVEST_GRACE_HOURS") or 24)
+    except (TypeError, ValueError):
+        v = 24.0
+    return max(0.0, v)
+
+def harvest_project_folders():
+    """[(landing folder, project folder)] for every folder directly inside a
+    Seestar landing folder that is there: one per target. Names that start
+    with '_' or '.' and links are left out."""
+    out, seen = [], set()
+    for key, _what, folder in import_roots():
+        if key not in _HARVEST_SEESTAR_ROOTS or not folder or not os.path.isdir(folder):
+            continue
+        real = os.path.normcase(os.path.realpath(folder))
+        if real in seen:
+            continue
+        seen.add(real)
+        try:
+            names = sorted(os.listdir(folder))
+        except OSError:
+            continue
+        for n in names:
+            full = os.path.join(folder, n)
+            if n.startswith(("_", ".")) or not os.path.isdir(full) or _is_link(full):
+                continue
+            out.append((folder, full))
+    return out
+
+def _harvest_walk(folder):
+    """Every file under a project folder as (path, dirs between), never through a link or junction."""
+    for dirpath, dns, fns in os.walk(folder):
+        dns[:] = sorted(d for d in dns if not _is_link(os.path.join(dirpath, d)))
+        for fn in sorted(fns):
+            yield os.path.join(dirpath, fn), fn
+
+def harvest_finals_in(folder, known_names=()):
+    """The finished pictures in a project folder: a file whose NAME holds the
+    marker ('final', any case) and whose extension is a picture's or a FITS.
+    A frame the ledger knows by that name is never one."""
+    marker = (HARVEST_FINAL_MARKER or "final").casefold()
+    known = {str(n).casefold() for n in known_names}
+    out = []
+    for full, fn in _harvest_walk(folder):
+        low = fn.casefold()
+        if fn.startswith((".", "~$")) or marker not in os.path.splitext(low)[0] or not low.endswith(HARVEST_FINAL_EXTS):
+            continue
+        if low in known:
+            continue
+        try:
+            st = os.stat(full)
+        except OSError:
+            continue
+        out.append({"path": full, "name": fn, "bytes": st.st_size, "mtime": st.st_mtime})
+    return out
+
+def harvest_scope_folder(contract, sid):
+    """The folder under Final Astro Images that is this telescope's: the one
+    first-level folder whose name names that scope and no other. Returns
+    (folder name, None) or (None, why). Never guessed and never made here."""
+    try:
+        names = sorted(d for d in os.listdir(FINALS_DIR)
+                       if os.path.isdir(os.path.join(FINALS_DIR, d)) and not d.startswith((".", "_"))
+                       and not _is_link(os.path.join(FINALS_DIR, d)))
+    except OSError as e:
+        return None, f"Final Astro Images could not be listed ({e})"
+    hits = [d for d in names if _rigs_in(d, contract) == [sid]]
+    if len(hits) == 1:
+        return hits[0], None
+    scope = next((x for x in contract["scopes"] if x.get("id") == sid), {})
+    if not hits:
+        return None, (f"no folder under {FINALS_DIR} is named for the {scope.get('name') or sid}. Make one there "
+                      f"(for example '{scope.get('name') or sid}') and the next run will use it")
+    return None, f"more than one folder under {FINALS_DIR} names the {scope.get('name') or sid}: {', '.join(hits)}"
+
+def _harvest_copy(src, dst_dir, name, dry_run):
+    """One final into dst_dir, never over anything. Same name and the same
+    bytes there already: nothing to do. Same name, other bytes: the new one
+    is written beside it as '<stem> v2<ext>' (v3 …). Returns
+    {"did": copied|there|would-copy|failed, "as": name, "why"?}."""
+    sha = sha256_of(src)
+    stem, ext = os.path.splitext(name)
+    n = 1
+    while True:
+        cand = name if n == 1 else f"{stem} v{n}{ext}"
+        dst = os.path.join(dst_dir, cand)
+        if not os.path.exists(dst):
+            break
+        try:
+            if os.path.isfile(dst) and os.path.getsize(dst) == os.path.getsize(src) and sha256_of(dst) == sha:
+                return {"did": "there", "as": cand, "sha256": sha}
+        except OSError as e:
+            return {"did": "failed", "as": cand, "why": f"the copy already there could not be read ({e})"}
+        n += 1
+        if n > 99:
+            return {"did": "failed", "as": name, "why": "99 versions of this name are there already"}
+    if dry_run:
+        return {"did": "would-copy", "as": cand, "sha256": sha}
+    try:
+        os.makedirs(dst_dir, exist_ok=True)
+        _copy_new(src, dst)
+        if sha256_of(dst) != sha:
+            return {"did": "failed", "as": cand, "sha256": sha,
+                    "why": "the copy read back differently from the original (it was left there under that name; "
+                           "the next run writes a fresh one beside it)"}
+    except OSError as e:
+        return {"did": "failed", "as": cand, "why": str(e)}
+    return {"did": "copied", "as": cand, "sha256": sha}
+
+def _harvest_cleanup_report(folder, rows, finals_ok, dataset):
+    """What a clean-up of this project WOULD remove, and what stands in its
+    way. Reads only. Subs: the ledger's frames in this folder that are there
+    now. Regenerable: the four PixInsight folders directly under PIX."""
+    subs_n = subs_b = unverified = 0
+    for r in rows:
+        path = os.path.join(r["dest"], r["filename"])
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            continue                                   # not here any more: nothing to clear
+        subs_n += 1
+        subs_b += size
+        if not (r.get("archiveLocation") and r.get("archiveVerifiedAt")) or (r.get("size") not in (None, size)):
+            unverified += 1
+    regen = []
+    pix = next((os.path.join(folder, d) for d in sorted(os.listdir(folder))
+                if d.casefold() == HARVEST_PIX_DIR.casefold() and os.path.isdir(os.path.join(folder, d))
+                and not _is_link(os.path.join(folder, d))), None)
+    if pix:
+        for d in sorted(os.listdir(pix)):
+            full = os.path.join(pix, d)
+            if d.casefold() in HARVEST_REGENERABLE and os.path.isdir(full) and not _is_link(full):
+                regen.append({"name": d, "bytes": sum(os.path.getsize(f) for f, _n in _harvest_walk(full))})
+    blocked = []
+    if not finals_ok:
+        blocked.append("not every final is copied and read back yet")
+    if unverified:
+        blocked.append(f"{unverified:,} of its {subs_n:,} frames here are not verified on the archive yet")
+    if dataset is None:
+        blocked.append("the To process list does not know this project")
+    else:
+        if dataset.get("status") != "done":
+            blocked.append(f"the To process list has it as '{OBS_STATE_WORDS.get(dataset.get('status'), dataset.get('status'))}', not Done")
+        elif dataset.get("new_frames_since_final"):
+            blocked.append("new frames have arrived since its finished picture")
+    return {"subs": subs_n, "subsBytes": subs_b, "subsNotVerified": unverified, "regenerable": regen,
+            "regenerableBytes": sum(x["bytes"] for x in regen), "blockedBy": blocked,
+            "wouldClear": bool(not blocked and (subs_n or regen))}
+
+def run_harvest_finals(state, dry_run=False, now=None):
+    """--harvest-finals [--dry-run]: copy each finished project's finals into
+    Final Astro Images, and say what a clean-up would free. Copies only: this
+    command deletes, moves and renames nothing, on any disk."""
+    now = now if now is not None else time.time()
+    res = {"schema": HARVEST_SCHEMA, "ok": True, "at": _utc_iso(), "dryRun": bool(dry_run), "finalsDir": FINALS_DIR or None,
+           "graceHours": harvest_grace_hours(), "projects": [], "copied": 0, "there": 0, "skipped": 0, "failed": 0}
+    if not FINALS_DIR or not os.path.isdir(FINALS_DIR):
+        warn(f"Final Astro Images isn't there ({FINALS_DIR or 'no folder is set: ASTRO_FINALS_DIR'}). Nothing was "
+             f"looked at and nothing was copied.")
+        res["ok"] = False
+        res["why"] = "Final Astro Images isn't there"
+        return res
+    contract = load_contract()
+    files = (state.ledger or {}).get("files") or {}
+    by_dest = {}
+    for r in files.values():
+        if isinstance(r, dict) and isinstance(r.get("dest"), str) and isinstance(r.get("filename"), str):
+            by_dest.setdefault(os.path.normcase(os.path.normpath(r["dest"])), []).append(r)
+    pj = load_projects() or {}
+    datasets = [d for p in (pj.get("projects") or []) for d in (p.get("datasets") or []) if isinstance(d, dict)]
+    folders = harvest_project_folders()
+    info(f"Looking for finished pictures ('{HARVEST_FINAL_MARKER}' in the file name) in {len(folders):,} project "
+         f"folder{'' if len(folders) == 1 else 's'}{' (dry run: nothing is copied)' if dry_run else ''}...")
+    for i, (_root, folder) in enumerate(folders, 1):
+        name = os.path.basename(folder)
+        base = os.path.normcase(os.path.normpath(folder))
+        rows = [r for d, rs in by_dest.items() if d == base or d.startswith(base + os.sep) for r in rs]
+        finals = harvest_finals_in(folder, known_names=[r["filename"] for r in rows])
+        if not finals:
+            continue                                   # not finished: said nowhere, touched nowhere
+        entry = {"project": name, "folder": folder, "finals": [], "skipped": None}
+        res["projects"].append(entry)
+        info(f"[{i}/{len(folders)}] {name}: {len(finals)} final{'' if len(finals) == 1 else 's'}")
+
+        def skip(why):
+            entry["skipped"] = why
+            res["skipped"] += 1
+            warn(f"  {name}: left alone. {why[0].upper()}{why[1:]}.")
+        newest = max(f["mtime"] for f in finals)
+        if now - newest < harvest_grace_hours() * 3600:
+            skip(f"a final was saved in the last {harvest_grace_hours():g} hours, so it may still be changing")
+            continue
+        if not rows:
+            skip("the ledger has no frame in this folder, so its telescope is not known")
+            continue
+        sids = sorted({(resolve_scope(contract, r) or {}).get("id") or "" for r in rows})
+        if "" in sids or len(sids) != 1:
+            skip("its frames are from more than one telescope, or from one the contract does not know"
+                 if len(sids) != 1 else "its frames are from a telescope the contract does not know")
+            continue
+        sid = sids[0]
+        sub, why = harvest_scope_folder(contract, sid)
+        if not sub:
+            skip(why)
+            continue
+        dst_dir = os.path.join(FINALS_DIR, sub, name)
+        entry.update({"scope": sid, "to": dst_dir})
+        all_ok = True
+        for f in sorted(finals, key=lambda x: x["name"].casefold()):
+            got = _harvest_copy(f["path"], dst_dir, f["name"], dry_run)
+            entry["finals"].append({"name": f["name"], "bytes": f["bytes"], **got})
+            if got["did"] == "copied":
+                res["copied"] += 1
+                success(f"  copied and read back: {f['name']}" + (f" (as {got['as']})" if got["as"] != f["name"] else "")
+                        + f" → {os.path.join(sub, name)}")
+            elif got["did"] == "there":
+                res["there"] += 1
+            elif got["did"] == "would-copy":
+                all_ok = False
+                info(f"  would copy: {f['name']}" + (f" (as {got['as']})" if got["as"] != f["name"] else "")
+                     + f" ({human_size(f['bytes'])}) → {os.path.join(sub, name)}")
+            else:
+                all_ok = False
+                res["failed"] += 1
+                res["ok"] = False
+                error(f"  NOT copied: {f['name']}: {got.get('why')}")
+        targets = {}
+        for r in rows:
+            t, _how = resolve_target(contract, r.get("displayName") or r.get("target"))
+            if t is not None and not r.get("wideField"):
+                targets[t["id"]] = targets.get(t["id"], 0) + 1
+        tid = max(targets, key=targets.get) if targets else None
+        ds = next((d for d in datasets if tid and str(d.get("key") or "").startswith(f"{tid}|{sid}|")), None)
+        rep = entry["cleanup"] = _harvest_cleanup_report(folder, rows, all_ok, ds)
+        if rep["wouldClear"]:
+            info(f"  a clean-up would free {human_size(rep['subsBytes'] + rep['regenerableBytes'])} here: "
+                 f"{rep['subs']:,} frames, all verified on the archive"
+                 + (f", and {', '.join(x['name'] for x in rep['regenerable'])} under {HARVEST_PIX_DIR}" if rep["regenerable"] else "")
+                 + ". (Report only: nothing is deleted.)")
+        else:
+            info(f"  a clean-up would not touch it yet: {'; '.join(rep['blockedBy']) or 'nothing to clear'}. "
+                 f"(Report only: nothing is deleted.)")
+    done = [e for e in res["projects"] if not e["skipped"]]
+    line = (f"{len(res['projects']):,} finished project{'' if len(res['projects']) == 1 else 's'} found · "
+            f"{res['copied']:,} final{'' if res['copied'] == 1 else 's'} copied · {res['there']:,} already there · "
+            f"{res['skipped']:,} project{'' if res['skipped'] == 1 else 's'} left alone · {res['failed']:,} failed")
+    (success if res["ok"] else warn)(("Dry run. " if dry_run else "") + line + ". Nothing was deleted or moved.")
+    res["summary"] = line
+    if not dry_run:
+        try:
+            _atomic_write_json(os.path.join(STATE_DIR, HARVEST_LAST_FILE), res)
+        except OSError as e:
+            warn(f"{HARVEST_LAST_FILE} could not be written: {e}")
+        if res["copied"]:
+            run_projects(state)                        # the new pictures can mark their projects Done
+    res["harvested"] = len(done)
+    return res
 
 def _final_target(contract, stem, subs):
     """The contract target a finished picture is of: by any catalogue code or
@@ -20880,6 +21159,10 @@ def main():
     p.add_argument("--apply", action="store_true",
                    help="with --adopt-archive: write the ledger; with --rejoin-verify: do the join; "
                         "with --rebuild-verify: queue the copies and clear the alarm")
+    p.add_argument("--harvest-finals", action="store_true",
+                   help="copy each finished project's finals (a file with 'final' in its name, in a Seestar project "
+                        "folder) into Final Astro Images/<telescope>/<project>/, read back; and report what a "
+                        "clean-up would free. Copies only: nothing is deleted. With --dry-run nothing is copied")
     p.add_argument("--project-mark", nargs="+", metavar="ARG",
                    help="DATASET MARK [PICTURE]: done / not-done, printed / not-printed, or link / unlink a "
                         "picture in Final Astro Images (its path inside that folder) as the dataset's finished picture")
@@ -21179,6 +21462,10 @@ def main():
     if args.targets_draft:
         run_targets_draft(state)
         return
+    if getattr(args, "harvest_finals", False):
+        reload()
+        got = run_harvest_finals(state, dry_run=args.dry_run)
+        sys.exit(0 if got.get("ok") and not got.get("skipped") else 1)
     if getattr(args, "project_mark", None):
         pm = args.project_mark
         if len(pm) not in (2, 3):

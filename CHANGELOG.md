@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.19.0 (2026-12-14): finished pictures go to Final Astro Images by themselves
+
+Step 2 of Brett's "P: processing workflow" spec (14 Dec 2026), after a review of it against what the importer already does. This release copies and reports. **It deletes nothing.**
+
+- **`--harvest-finals`** looks in each Seestar landing folder for project folders that hold a file with **final** in its name (FITS, XISF, JPEG or TIFF). It copies each one into `Final Astro Images\<that telescope's folder>\<project>\`, reads the copy back and compares it. The originals stay where they are.
+- **It runs by itself each night on the PC**, straight after the night check, and can be run by hand. `--dry-run` shows what it would copy and copies nothing.
+- **Nothing in Final Astro Images is ever written over.** The same picture already there is skipped. A picture saved again under the same name is written beside the first as "… v2", "… v3".
+- **It waits 24 hours** after the newest final was saved (`ASTRO_HARVEST_GRACE_HOURS`), so it does not copy a picture you are still working on.
+- **It never guesses the telescope.** The ledger says which telescope a project's frames came from. The folder under Final Astro Images must already exist and be named for that telescope ("S50 Pro at Starfront" now counts as the Starfront Seestar's; before, that name read as either S50 Pro). No folder, two telescopes in one project, or a telescope the importer does not know: the project is left alone and the run says why.
+- **A copied final marks its project Done** the usual way, because Final Astro Images is where the importer already looks.
+- **The clean-up is a report only.** For each finished project it says what a clean-up would free (the frames, and `cosmetized`, `debayered`, `logs` and `registered` under `PIX`, never `PIX\master`) and what stands in the way: frames not yet verified on the archive, a project the To process list does not have as Done, or new frames since its final. The report is in `harvest-last.json` in the state folder. Switching the clean-up on is a later release and needs Brett's agreement to a new exception to rule 7.
+- Not in this release: ASIAir projects, receipts for the harvest, and a line on the panel.
+- Tests: chain HF (6), including a check that the harvest's code holds no delete, move or rename call.
+
+Mac / Windows: the command works on both; the nightly run is the PC's, as the night job is.
+
+1232 end-to-end checks (951 engine + 281 panel). On Linux here: engine 945 passed, 4 skipped, the two Mac/PC-only owner lines; panel 281 passed.
+
 ## 1.18.1 (2026-12-10): a formatted telescope is still your telescope
 
 On 9 Dec 2026 the Starfront Seestar went onto the observatory's cable (station mode off; its address changed, set with `STARFRONT_SEESTAR_IP` in config.json). Brett formats its storage after each batch, and its dark library has been empty every time it was looked at, so each format made the scan stop and ask for `--starfront-accept-device`, and the sunrise pull waited behind that.
