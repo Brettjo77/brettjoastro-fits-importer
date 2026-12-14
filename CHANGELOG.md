@@ -10,7 +10,8 @@ Brett, before installing 1.18.1 to 1.19.1: "spin up a ton of agents and just go 
 - **It remembers what it has read.** A steady night re-read every final twice, and far more when pictures share a size (180 same-size finals: 86 GB of reading a night). Hashes are now remembered by path, size and date, so a night with nothing new reads nothing.
 - **`_telescope.txt` works however Windows saves it** (PowerShell's `>` writes UTF-16; Notepad may add a marker), in any letter case, and is matched against the real folders under Final Astro Images. A value such as `C:` can no longer point outside that folder.
 - **Hand-made roots:** a root in quotes works, `P:` means `P:\`, a root that is not there is said, and Final Astro Images, the landing folders, the archive and the state folder are never offered as projects.
-- **Not finals:** an empty file (a save that failed, said), a link, and frames under `PIX\registered` and the other regenerable folders.
+- **Not finals:** an empty file (a save that failed, said), a link, and anything under `PIX\master`, `PIX\registered` and the other regenerable folders (a master called "masterLight_final_integration" was being taken for a finished picture). A PNG named final is one now.
+- **Which finals make a project Done:** a picture (JPEG, TIFF or PNG) whose name or folder names the object. A FITS or XISF final is copied too but does not by itself mark the project Done; the guide now says so.
 - **One at a time:** a second harvest started while one runs stops at once (two at once could write a picture twice).
 - **A grace of 0 in config.json is 0** (it read as 24). A final dated in the future says so.
 - **`--harvest-finals` exits 0 when projects were only left alone**; 1 means a copy failed.
@@ -36,11 +37,11 @@ Brett, before installing 1.18.1 to 1.19.1: "spin up a ton of agents and just go 
 
 Not changed, for Brett to decide: a computer in dark mode shows a light Observatory inside a dark panel; the Starfront page keeps every earlier batch as a "no longer on the Seestar" row; hours for a project name used again count the current batch only.
 
-Tests: chain HG (6) and one more SF12 check; the HF checks that pinned the old behaviour were changed with it.
+Tests: chain HG (6), chain HF2 (10, written by the test reviewer after breaking the code 63 ways and finding 16 breaks no check noticed), two more SF12 checks; the HF checks that pinned the old behaviour were changed with it.
 
 Mac / Windows: the same on both.
 
-1242 end-to-end checks (961 engine + 281 panel). On Linux here: engine 955 passed, 4 skipped, the two Mac/PC-only owner lines; panel 281 passed.
+1253 end-to-end checks (972 engine + 281 panel). On Linux here: engine 966 passed, 4 skipped, the two Mac/PC-only owner lines; panel 281 passed.
 
 ## 1.19.1 (2026-12-14): the Giraffe, folders made by hand, and no second copy
 
