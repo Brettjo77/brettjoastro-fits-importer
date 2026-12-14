@@ -9401,7 +9401,7 @@ def run_discard(state, target_name, night=None, reason="", dry_run=False):
                     [x for x in dds if os.path.isdir(os.path.join(root, x))]:
                 if (os.path.realpath(root) + os.sep).startswith(real_mw + os.sep) \
                         and os.path.realpath(root) != real_mw:
-                    shutil.rmtree(root, ignore_errors=True)
+                    _remove_emptied_folder(root, fns)
     state._dirty = True
     state.history_event("discarded", device="seestar", target=t["name"], displayName=disp,
                         frames=deleted, bytes=deleted_bytes, night=night,
@@ -12541,7 +12541,7 @@ def run_seestar_import(state, scan_s, args, only_targets=None):
 
 
 def _seestar_unproven_files(state, vol, dirs, exempt_superseded=True, camera=None,
-                            collect=None):
+                            collect=None, rehash=False):
     """Files under `dirs` (on-camera paths) that the ledger cannot PROVE are
     backed up — the every-file SAFE rule. Proven means: a verified ledger row
     for THIS camera (1.4.3, H1), at the file's current size, written from
@@ -12558,7 +12558,15 @@ def _seestar_unproven_files(state, vol, dirs, exempt_superseded=True, camera=Non
 
     `collect`, if a list, receives the path of every file judged proven or
     exempt — the SAFE clear deletes exactly those (H3). Returns
-    (unproven_names, proven_bytes)."""
+    (unproven_names, proven_bytes).
+
+    `rehash` (1.19.3, the check at the moment of deletion): size and time say
+    a file LOOKS like the one that was copied; rule 2 wants those bytes. Each
+    file a ledger row proves is read again from the camera and its hash must
+    be the row's. No recorded hash, a different one, or a file that cannot be
+    read: not proven. (Found by review, 14 Dec 2026: a file changed at the
+    same size, its time moved by a whole quarter-hour, kept or never
+    recorded, was cleared.)"""
     if camera is None:
         try:
             camera = seestar_model(vol)[1]
@@ -12566,6 +12574,9 @@ def _seestar_unproven_files(state, vol, dirs, exempt_superseded=True, camera=Non
             camera = None
     unproven, proven_bytes = [], 0
     twin_cache = {}
+    # the read before a delete is slow on a full night: a bar Brett can watch
+    reread = {"n": 0, "of": sum(len(fns) for d in dirs if d and os.path.isdir(d)
+                                for _r, _d, fns in os.walk(d)) if rehash else 0}
 
     def ok(p, size):
         nonlocal proven_bytes
@@ -12629,9 +12640,56 @@ def _seestar_unproven_files(state, vol, dirs, exempt_superseded=True, camera=Non
                 if e is None or not e.get("verifiedAtImport") or e.get("size") != size \
                         or _camera_changed(e, mtime):
                     unproven.append(fn)
+                elif rehash and not _camera_bytes_are(p, e):
+                    unproven.append(fn)
                 else:
                     ok(p, size)
+                if rehash:
+                    reread["n"] += 1
+                    show_progress(min(reread["n"], reread["of"]), reread["of"], label="Checking")
     return unproven, proven_bytes
+
+
+def _camera_bytes_are(path, e):
+    """Read the camera's file now: are these the bytes the ledger row was
+    written from? False with no recorded hash, and when it cannot be read."""
+    want = e.get("sha256") if isinstance(e, dict) else None
+    if not want:
+        return False
+    try:
+        return sha256_of(path) == want
+    except OSError:
+        return False
+
+
+def _remove_emptied_folder(root, litter):
+    """Take away a camera folder the clear or the discard has just emptied:
+    the macOS litter that was listed in it (._*, .DS_Store), by name, and
+    then the folder with os.rmdir, which refuses a folder that holds
+    anything. Never a recursive removal: a frame that arrived after the
+    folder was listed stays, and so does the folder (1.19.3; found by review,
+    14 Dec 2026). True when the folder is gone."""
+    for f in litter:
+        if f.startswith("._") or f == ".DS_Store":
+            try:
+                os.remove(os.path.join(root, f))
+            except OSError:
+                pass
+    _test_late_frame(root)
+    try:
+        os.rmdir(root)
+        return True
+    except OSError:
+        return False
+
+
+def _test_late_frame(root):
+    """A test only: with ASTRO_TEST_LATE_FRAME set (test mode), a frame of
+    that name lands in the folder in the moment before it is removed."""
+    name = os.environ.get("ASTRO_TEST_LATE_FRAME") if TEST_ROOT else None
+    if name:
+        with open(os.path.join(root, os.path.basename(name)), "wb") as f:
+            f.write(b"a frame that arrived late")
 
 
 def _jpeg_twin_proven(state, vol, root, fn, cache=None, camera=None):
@@ -12734,12 +12792,15 @@ def seestar_safe_cleanup(state, scan_s, cleanup_candidates):
     cleared = 0
     for label, dirs, _b, exempt_sup in safe:
         todo = []
+        info(f"Reading {label} again on the Seestar before deleting, to be sure every file is "
+             f"the one that was backed up…")
         unproven, _pb = _seestar_unproven_files(state, vol, dirs,
                                                 exempt_superseded=exempt_sup,
-                                                camera=camera, collect=todo)
+                                                camera=camera, collect=todo, rehash=True)
         if unproven:
             warn(f"NOT SAFE any more — {label}: {len(unproven)} file(s) changed or "
-                 f"appeared since the check ({unproven[0]}). Folder left untouched.")
+                 f"appeared since the check, or are not the bytes that were backed up "
+                 f"({unproven[0]}). Folder left untouched.")
             continue
         bad = [p for p in todo
                if not os.path.realpath(p).startswith(real_mw + os.sep) or os.path.islink(p)]
@@ -12766,7 +12827,7 @@ def seestar_safe_cleanup(state, scan_s, cleanup_candidates):
                 if all(f.startswith("._") or f == ".DS_Store" for f in fns) and \
                         not [x for x in os.listdir(root)
                              if os.path.isdir(os.path.join(root, x))]:
-                    shutil.rmtree(root, ignore_errors=True)
+                    _remove_emptied_folder(root, fns)
         # flag exactly the rows whose files were just deleted (this camera only)
         gone = {_rel(p, vol) for p in removed}
         for rp, e in state.ledger["files"].items():

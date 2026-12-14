@@ -1648,6 +1648,56 @@ mac = os.path.join(H4.sdest50p, "M 27 - Dumbbell Nebula", os.path.basename(stk))
 check("S22 ...the import copies the NEW bytes before the SAFE clear",
       os.path.isfile(mac) and open(mac, "rb").read() == bytes(data), r.stdout[-300:])
 
+# C4 (1.19.3) — the clear reads every file again at the moment of deletion: a
+# camera file whose BYTES are not the ones the ledger row was written from is
+# never deleted, whatever its size and time say (review of 14 Dec 2026)
+def c4_case(tag, shift, change=True, legacy=False):
+    """Import one sub (clear declined), change the camera's copy, add a second
+    sub so the next import ends by offering the clear, answer Yes. Returns
+    (the changed file's path, the second run)."""
+    e = s22_env(tag)
+    a = s22_sub(e, "M 27", "20260923-213000", "Seestar S50 Pro", tag)
+    e.run("--no-ship", stdin="n\n", extra_env=Y22)
+    st = os.stat(a)
+    if change:
+        d = bytearray(open(a, "rb").read()); d[-200:] = b"\x55" * 200   # same size, other bytes
+        open(a, "wb").write(bytes(d))
+    os.utime(a, (st.st_atime, st.st_mtime + shift))
+    if legacy:
+        led = e.ledger()
+        for row in led["files"].values():
+            row.pop("cameraMtime", None); row.pop("cameraMtimeNs", None)
+        with open(os.path.join(e.state, "ledger.json"), "w") as f:
+            json.dump(led, f)
+    s22_sub(e, "M 27", "20260923-213100", "Seestar S50 Pro", tag)
+    return a, e.run("--no-ship", stdin="y\n", extra_env=Y22)
+a, r = c4_case("C4a", 0, change=False)
+check("C4 control: an unchanged folder is still cleared on Yes",
+      not os.path.exists(a) and "Cleared" in r.stdout, r.stdout[-400:])
+for tag, shift, legacy, what in (("C4b", 900, False, "its time moved by a whole quarter-hour"),
+                                 ("C4c", 0, False, "its time kept"),
+                                 ("C4d", 12345, True, "a row from before camera times were recorded")):
+    a, r = c4_case(tag, shift, legacy=legacy)
+    check(f"C4 a camera file changed at the same size, {what}, is NOT deleted",
+          os.path.exists(a) and "NOT SAFE any more" in r.stdout and "Cleared" not in r.stdout,
+          r.stdout[-500:])
+
+# C5 (1.19.3) — an emptied camera folder is removed with a call that refuses a
+# folder holding anything: a frame that lands after the listing stays
+C5 = s22_env("C5")
+c5a = s22_sub(C5, "M 27", "20260923-213000", "Seestar S50 Pro", "C5")
+r = C5.run("--no-ship", stdin="y\n", extra_env=dict(Y22, ASTRO_TEST_LATE_FRAME="Light_M 27_10.0s_IRCUT_20260923-235959.fit"))
+c5late = os.path.join(C5.myworks, "M 27_sub", "Light_M 27_10.0s_IRCUT_20260923-235959.fit")
+check("C5 a frame that arrives as the emptied folder is removed survives (no recursive removal)",
+      os.path.isfile(c5late) and not os.path.exists(c5a), r.stdout[-400:])
+C5d = s22_env("C5d")
+s20_target(C5d, "M 101", ["20260923-210000"])
+r = C5d.run("--discard", "M 101", stdin="DISCARD\n",
+            extra_env=dict(Y20, ASTRO_TEST_LATE_FRAME="20260923-235959.fit"))
+c5dl = os.path.join(C5d.myworks, "M 101_sub", "20260923-235959.fit")
+check("C5 ...and the same after a discard",
+      os.path.isfile(c5dl) and "Discarded" in r.stdout, r.stdout[-400:])
+
 # H2 — a ledger-writing command waits for the lock (it never saves over an import)
 H2 = s22_env("S22f")
 H2.add_seestar_stack("M 8", 10, "20260923-220000", creator="Seestar S50 Pro")
