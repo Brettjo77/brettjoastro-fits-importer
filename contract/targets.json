@@ -1353,6 +1353,18 @@
    "constellation": "Cassiopeia"
   },
   {
+   "id": "LDN1295",
+   "name": "Giraffe Nebula",
+   "codes": [
+    "LDN 1295"
+   ],
+   "aliases": [
+    "Giraffe Nebula",
+    "Giraffe"
+   ],
+   "type": "Dark nebula"
+  },
+  {
    "id": "M109",
    "name": "Vacuum Cleaner Galaxy",
    "codes": [

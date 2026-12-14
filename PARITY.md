@@ -171,6 +171,7 @@ The same keys on both, in `config.json` next to the ledger:
 | `STARFRONT_TZ`, `STARFRONT_LAT`, `STARFRONT_LON` | the site's zone (tzdata must be installed) and position | — | `America/Chicago`, 31.54733, -99.38273 |
 | `STARFRONT_DEFAULT_HOURS` | a project's target unless `--starfront-target` set one | — | 20 |
 | `STARFRONT_VPN_MODE`, `STARFRONT_VPN_TUNNEL`, `STARFRONT_SEESTAR_IP` | `on-demand` (the scan starts the tunnel service when it is down), `always` or `never`; the WireGuard tunnel name (service `WireGuardTunnel$<name>`); the host probed on port 445 | — | `on-demand`, `BrettJohnson-B15`, `10.15.10.212` |
+| `ASTRO_HARVEST_ROOTS` | 1.19.1: folders of project folders made by hand that `--harvest-finals` also looks in (`;` between several); only a final directly in a project folder counts there | the same | none |
 | `ASTRO_HARVEST_GRACE_HOURS`, `ASTRO_HARVEST_FINAL_MARKER` | 1.19.0, `--harvest-finals`: how long after the newest final was saved before it is copied; the word in a file name that makes it a final | the same | 24, `final` |
 | `STARFRONT_TRUST_WIPED` | 1.18.1: an emptied telescope (empty dark library, same storage size, none of the last scan's files) at the address set is taken as the same unit; false asks for `--starfront-accept-device` every time | — (PC only) | true |
 | `STARFRONT_VPN_ALERT_HOURS` | one push after the tunnel has been down this long, one on recovery | — | 12 |

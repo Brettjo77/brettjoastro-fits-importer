@@ -57,7 +57,7 @@ from collections import defaultdict, deque
 from datetime import date, datetime, timedelta, timezone
 
 # One version for every platform (1.5.0: the Windows 11 edition joins the Mac).
-VERSION = "1.19.0"
+VERSION = "1.19.1"
 IS_WINDOWS = os.name == "nt"
 IS_MAC = sys.platform == "darwin"
 PLATFORM = "windows" if IS_WINDOWS else ("mac" if IS_MAC else "linux")
@@ -14244,6 +14244,16 @@ HARVEST_SCHEMA = "harvest/1"
 _HARVEST_SEESTAR_ROOTS = ("SEESTAR_DEST_S30", "SEESTAR_DEST_S30_ORIG", "SEESTAR_DEST_S50", "SEESTAR_DEST_S50PRO",
                           "SEESTAR_DEST_S50PRO_STARFRONT")
 
+HARVEST_TELESCOPE_FILE = "_telescope.txt"
+HARVEST_SAMPLE = 3                 # frames of a hand-made project folder hashed to find its telescope in the ledger
+HARVEST_INDEX_CAP = 20000          # files of Final Astro Images indexed by size for the 'already there' check
+
+def harvest_extra_roots():
+    """1.19.1: folders of project folders made BY HAND (ASTRO_HARVEST_ROOTS, several with ';'), e.g. P:\\ before
+    the workbench is moved there. Only a final lying directly in a project folder counts in these."""
+    raw = os.environ.get("ASTRO_HARVEST_ROOTS") or _CONFIG.get("ASTRO_HARVEST_ROOTS") or ""
+    return [os.path.expanduser(x.strip()) for x in str(raw).split(";") if x.strip()]
+
 def harvest_grace_hours():
     try:
         v = float(os.environ.get("ASTRO_HARVEST_GRACE_HOURS") or _CONFIG.get("ASTRO_HARVEST_GRACE_HOURS") or 24)
@@ -14272,6 +14282,22 @@ def harvest_project_folders():
             if n.startswith(("_", ".")) or not os.path.isdir(full) or _is_link(full):
                 continue
             out.append((folder, full))
+    for folder in harvest_extra_roots():               # by hand (1.19.1): marked None, so the caller knows
+        real = os.path.normcase(os.path.realpath(folder))
+        if real in seen or not os.path.isdir(folder):
+            continue
+        seen.add(real)
+        try:
+            names = sorted(os.listdir(folder))
+        except OSError:
+            continue
+        for n in names:
+            full = os.path.join(folder, n)
+            if n.startswith(("_", ".", "$")) or not os.path.isdir(full) or _is_link(full):
+                continue
+            if any(os.path.normcase(os.path.realpath(full)) == os.path.normcase(os.path.realpath(p)) for _r, p in out):
+                continue
+            out.append((None, full))
     return out
 
 def _harvest_walk(folder):
@@ -14281,14 +14307,22 @@ def _harvest_walk(folder):
         for fn in sorted(fns):
             yield os.path.join(dirpath, fn), fn
 
-def harvest_finals_in(folder, known_names=()):
+def harvest_finals_in(folder, known_names=(), top_only=False):
     """The finished pictures in a project folder: a file whose NAME holds the
     marker ('final', any case) and whose extension is a picture's or a FITS.
     A frame the ledger knows by that name is never one."""
     marker = (HARVEST_FINAL_MARKER or "final").casefold()
     known = {str(n).casefold() for n in known_names}
     out = []
-    for full, fn in _harvest_walk(folder):
+    if top_only:                                       # a hand-made folder: only what lies directly in it
+        try:
+            walk = [(os.path.join(folder, fn), fn) for fn in sorted(os.listdir(folder))
+                    if os.path.isfile(os.path.join(folder, fn))]
+        except OSError:
+            walk = []
+    else:
+        walk = _harvest_walk(folder)
+    for full, fn in walk:
         low = fn.casefold()
         if fn.startswith((".", "~$")) or marker not in os.path.splitext(low)[0] or not low.endswith(HARVEST_FINAL_EXTS):
             continue
@@ -14312,6 +14346,8 @@ def harvest_scope_folder(contract, sid):
     except OSError as e:
         return None, f"Final Astro Images could not be listed ({e})"
     hits = [d for d in names if _rigs_in(d, contract) == [sid]]
+    if not hits:                                       # a folder shared by scopes ('ZWO FRA400 or 107PHQ'), when it is the only one
+        hits = [d for d in names if sid in _rigs_in(d, contract)]
     if len(hits) == 1:
         return hits[0], None
     scope = next((x for x in contract["scopes"] if x.get("id") == sid), {})
@@ -14320,12 +14356,75 @@ def harvest_scope_folder(contract, sid):
                       f"(for example '{scope.get('name') or sid}') and the next run will use it")
     return None, f"more than one folder under {FINALS_DIR} names the {scope.get('name') or sid}: {', '.join(hits)}"
 
-def _harvest_copy(src, dst_dir, name, dry_run):
+def harvest_finals_index():
+    """{size: [path]} of every file in Final Astro Images (links never followed), for the 'these exact bytes are
+    there already, under another name or in another folder' check (1.19.1)."""
+    idx, n = {}, 0
+    for dirpath, dns, fns in os.walk(FINALS_DIR):
+        dns[:] = [d for d in dns if not _is_link(os.path.join(dirpath, d))]
+        for fn in fns:
+            n += 1
+            if n > HARVEST_INDEX_CAP:
+                return idx
+            full = os.path.join(dirpath, fn)
+            try:
+                idx.setdefault(os.path.getsize(full), []).append(full)
+            except OSError:
+                pass
+    return idx
+
+def harvest_hand_scope(folder, finals, sha_index, contract):
+    """The telescope of a project folder made by hand. First `_telescope.txt` in it (the name of that telescope's
+    folder under Final Astro Images: Brett's word); else a few of its frames are hashed and looked up in this
+    computer's ledger. Returns (scope id or None, folder name or None, why)."""
+    tf = os.path.join(folder, HARVEST_TELESCOPE_FILE)
+    if os.path.isfile(tf):
+        try:
+            with open(tf, encoding="utf-8", errors="replace") as f:
+                want = f.read(300).strip().strip('"')
+        except OSError as e:
+            return None, None, f"{HARVEST_TELESCOPE_FILE} could not be read ({e})"
+        if want and os.sep not in want and "/" not in want and not want.startswith((".", "_")) \
+                and os.path.isdir(os.path.join(FINALS_DIR, want)) and not _is_link(os.path.join(FINALS_DIR, want)):
+            return None, want, None
+        return None, None, (f"{HARVEST_TELESCOPE_FILE} names '{want}', which is not a folder directly under {FINALS_DIR}")
+    skip = {f["path"] for f in finals}
+    sids, tried = set(), 0
+    for full, fn in _harvest_walk(folder):
+        if full in skip or not fn.lower().endswith((".fit", ".fits", ".fts")):
+            continue
+        tried += 1
+        try:
+            row = sha_index.get(sha256_of(full))
+        except OSError:
+            row = None
+        if row is not None:
+            sids.add((resolve_scope(contract, row) or {}).get("id") or "")
+        if tried >= HARVEST_SAMPLE:
+            break
+    if not tried:
+        return None, None, (f"it holds no frames to tell its telescope by. Put a file named {HARVEST_TELESCOPE_FILE} in it "
+                            f"holding the name of that telescope's folder under Final Astro Images")
+    if len(sids) != 1 or "" in sids:
+        return None, None, (f"the {tried} frame{'' if tried == 1 else 's'} looked at "
+                            + ("are not in this computer's ledger" if not sids else "are from more than one telescope, or one the contract does not know")
+                            + f". Put a file named {HARVEST_TELESCOPE_FILE} in it holding the name of that telescope's "
+                              f"folder under Final Astro Images")
+    return next(iter(sids)), None, None
+
+def _harvest_copy(src, dst_dir, name, dry_run, index=None):
     """One final into dst_dir, never over anything. Same name and the same
     bytes there already: nothing to do. Same name, other bytes: the new one
     is written beside it as '<stem> v2<ext>' (v3 …). Returns
     {"did": copied|there|would-copy|failed, "as": name, "why"?}."""
     sha = sha256_of(src)
+    try:                                               # the same bytes anywhere in Final Astro Images: there already
+        for other in (index or {}).get(os.path.getsize(src), []):
+            if os.path.isfile(other) and sha256_of(other) == sha:
+                return {"did": "there", "as": _rel(other, FINALS_DIR).replace("\\", "/"), "sha256": sha,
+                        "elsewhere": os.path.normcase(os.path.dirname(other)) != os.path.normcase(dst_dir)}
+    except OSError:
+        pass
     stem, ext = os.path.splitext(name)
     n = 1
     while True:
@@ -14416,13 +14515,16 @@ def run_harvest_finals(state, dry_run=False, now=None):
     pj = load_projects() or {}
     datasets = [d for p in (pj.get("projects") or []) for d in (p.get("datasets") or []) if isinstance(d, dict)]
     folders = harvest_project_folders()
+    index = harvest_finals_index()
+    sha_index = None
     info(f"Looking for finished pictures ('{HARVEST_FINAL_MARKER}' in the file name) in {len(folders):,} project "
          f"folder{'' if len(folders) == 1 else 's'}{' (dry run: nothing is copied)' if dry_run else ''}...")
     for i, (_root, folder) in enumerate(folders, 1):
         name = os.path.basename(folder)
         base = os.path.normcase(os.path.normpath(folder))
-        rows = [r for d, rs in by_dest.items() if d == base or d.startswith(base + os.sep) for r in rs]
-        finals = harvest_finals_in(folder, known_names=[r["filename"] for r in rows])
+        by_hand = _root is None
+        rows = [] if by_hand else [r for d, rs in by_dest.items() if d == base or d.startswith(base + os.sep) for r in rs]
+        finals = harvest_finals_in(folder, known_names=[r["filename"] for r in rows], top_only=by_hand)
         if not finals:
             continue                                   # not finished: said nowhere, touched nowhere
         entry = {"project": name, "folder": folder, "finals": [], "skipped": None}
@@ -14437,31 +14539,48 @@ def run_harvest_finals(state, dry_run=False, now=None):
         if now - newest < harvest_grace_hours() * 3600:
             skip(f"a final was saved in the last {harvest_grace_hours():g} hours, so it may still be changing")
             continue
-        if not rows:
-            skip("the ledger has no frame in this folder, so its telescope is not known")
-            continue
-        sids = sorted({(resolve_scope(contract, r) or {}).get("id") or "" for r in rows})
-        if "" in sids or len(sids) != 1:
-            skip("its frames are from more than one telescope, or from one the contract does not know"
-                 if len(sids) != 1 else "its frames are from a telescope the contract does not know")
-            continue
-        sid = sids[0]
-        sub, why = harvest_scope_folder(contract, sid)
-        if not sub:
-            skip(why)
-            continue
+        entry["byHand"] = by_hand
+        if by_hand:
+            if sha_index is None:
+                sha_index = {r["sha256"]: r for r in files.values() if isinstance(r, dict) and isinstance(r.get("sha256"), str)}
+            sid, sub, why = harvest_hand_scope(folder, finals, sha_index, contract)
+            if why:
+                skip(why)
+                continue
+            if sub is None:
+                sub, why = harvest_scope_folder(contract, sid)
+                if not sub:
+                    skip(why)
+                    continue
+        else:
+            if not rows:
+                skip("the ledger has no frame in this folder, so its telescope is not known")
+                continue
+            sids = sorted({(resolve_scope(contract, r) or {}).get("id") or "" for r in rows})
+            if "" in sids or len(sids) != 1:
+                skip("its frames are from more than one telescope, or from one the contract does not know"
+                     if len(sids) != 1 else "its frames are from a telescope the contract does not know")
+                continue
+            sid = sids[0]
+            sub, why = harvest_scope_folder(contract, sid)
+            if not sub:
+                skip(why)
+                continue
         dst_dir = os.path.join(FINALS_DIR, sub, name)
         entry.update({"scope": sid, "to": dst_dir})
         all_ok = True
         for f in sorted(finals, key=lambda x: x["name"].casefold()):
-            got = _harvest_copy(f["path"], dst_dir, f["name"], dry_run)
+            got = _harvest_copy(f["path"], dst_dir, f["name"], dry_run, index=index)
             entry["finals"].append({"name": f["name"], "bytes": f["bytes"], **got})
             if got["did"] == "copied":
+                index.setdefault(f["bytes"], []).append(os.path.join(dst_dir, got["as"]))
                 res["copied"] += 1
                 success(f"  copied and read back: {f['name']}" + (f" (as {got['as']})" if got["as"] != f["name"] else "")
                         + f" → {os.path.join(sub, name)}")
             elif got["did"] == "there":
                 res["there"] += 1
+                if got.get("elsewhere"):
+                    info(f"  already in Final Astro Images as {got['as']}: {f['name']} is not copied again")
             elif got["did"] == "would-copy":
                 all_ok = False
                 info(f"  would copy: {f['name']}" + (f" (as {got['as']})" if got["as"] != f["name"] else "")
@@ -14471,6 +14590,11 @@ def run_harvest_finals(state, dry_run=False, now=None):
                 res["failed"] += 1
                 res["ok"] = False
                 error(f"  NOT copied: {f['name']}: {got.get('why')}")
+        if by_hand:
+            entry["cleanup"] = None
+            info("  (a folder made by hand: its clean-up is not reported. The importer reports that for the folders it "
+                 "lands frames in.)")
+            continue
         targets = {}
         for r in rows:
             t, _how = resolve_target(contract, r.get("displayName") or r.get("target"))

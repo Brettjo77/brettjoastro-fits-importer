@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.19.1 (2026-12-14): the Giraffe, folders made by hand, and no second copy
+
+The first dry run on the PC found Helix but not the Giraffe Nebula Brett had just finished: its folder, `P:\LDN 1295`, was made by hand, and the importer's list of targets had no LDN 1295.
+
+- **LDN 1295 is the Giraffe Nebula** in the importer's list of targets now (on Brett's word; 131 targets). Its frames are counted, and a final named for it marks it Done.
+- **Project folders made by hand.** Add `"ASTRO_HARVEST_ROOTS": "P:\\"` to config.json (several folders with `;`) and the harvest also looks at each folder directly inside it. In these, only a final lying **directly in the project folder** counts, so a folder of old pictures with "final" somewhere deep inside it is never taken for a project.
+- **Which telescope?** For a hand-made folder the harvest hashes up to three of its frames and looks them up in this computer's ledger. If that can't tell (no frames there, or frames this computer never imported), put a file named `_telescope.txt` in the folder, holding the name of that telescope's folder under Final Astro Images. A name that is not a folder directly under Final Astro Images is refused.
+- **No second copy.** A final whose exact bytes are already anywhere in Final Astro Images, under any name, is not copied again; the run says where it already is.
+- **A folder shared by two telescopes** under Final Astro Images (the two Askars') is used when it is the only one naming that telescope, so ASIAir finals can be copied too. The clean-up report stays Seestar-only, and is not given for hand-made folders.
+- Still copies only: nothing is deleted, moved or renamed.
+- Tests: chain HF (9, was 6).
+
+Mac / Windows: the same on both.
+
+1235 end-to-end checks (954 engine + 281 panel). On Linux here: engine 948 passed, 4 skipped, the two Mac/PC-only owner lines; panel 281 passed.
+
 ## 1.19.0 (2026-12-14): finished pictures go to Final Astro Images by themselves
 
 Step 2 of Brett's "P: processing workflow" spec (14 Dec 2026), after a review of it against what the importer already does. This release copies and reports. **It deletes nothing.**

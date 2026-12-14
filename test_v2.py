@@ -10351,6 +10351,68 @@ check("HF (1.19.0) with no folder for that telescope under Final Astro Images th
       and "Looking for finished pictures" not in _h7.stdout
       and not re.search(r"os\.(remove|unlink|rmdir|rename|replace)\(|shutil\.(rmtree|move)\(", _hf_sec),
       (_h6.stdout + _h6.stderr + _h7.stdout + _h7.stderr)[-1200:])
+# 1.19.1: project folders made by hand (P:\LDN 1295 before the workbench is moved), the same bytes already there, the Giraffe
+os.makedirs(os.path.join(HF.finals, "S50 Pro at Starfront"))
+HF.hand = os.path.join(HF.root, "pdrive")
+_hf_g = os.path.join(HF.hand, "LDN 1295")
+os.makedirs(os.path.join(_hf_g, "lights")); os.makedirs(os.path.join(_hf_g, "deep"))
+for fn in sorted(os.listdir(os.path.join(_hf_ldn, "LDN 1295_sub Day 1"))):
+    shutil.copy(os.path.join(_hf_ldn, "LDN 1295_sub Day 1", fn), os.path.join(_hf_g, "lights", fn))
+def hf_final(path, data):
+    with open(path, "wb") as f:
+        f.write(data)
+    os.utime(path, (_hf_old, _hf_old))
+hf_final(os.path.join(_hf_g, "Giraffe_Nebula_Final_V1.jpg"), b"the giraffe")
+hf_final(os.path.join(_hf_g, "deep", "an old final.jpg"), b"not at the top of the folder")
+os.makedirs(os.path.join(HF.hand, "Mac Transfer", "old", "pics"))
+hf_final(os.path.join(HF.hand, "Mac Transfer", "old", "pics", "M27 Final Image.jpg"), b"deep inside a folder that is no project")
+_hf_e = os.path.join(HF.hand, "Elephant"); os.makedirs(_hf_e)
+hf_final(os.path.join(_hf_e, "ET_09_SHO_final.jpg"), b"the trunk")
+_hf_d = os.path.join(HF.hand, "Twice"); os.makedirs(_hf_d)
+hf_final(os.path.join(_hf_d, "Twice final.jpg"), b"saved to the finals folder by hand already")
+hf_final(os.path.join(HF.finals, "S50 Pro", "Another name.jpg"), b"saved to the finals folder by hand already")
+with open(os.path.join(_hf_d, "_telescope.txt"), "w") as f:
+    f.write("S50 Pro\n")
+_hf_hand_env = {"ASTRO_HARVEST_ROOTS": HF.hand}
+_hf_hand_before = hf_tree(HF.hand)
+_h8 = HF.run("--harvest-finals", extra_env=_hf_hand_env)
+_h8o = _h8.stdout + _h8.stderr
+_hf_hand_after = hf_tree(HF.hand)
+with open(os.path.join(_hf_e, "_telescope.txt"), "w") as f:
+    f.write("S50 Pro")
+_h9 = HF.run("--harvest-finals", extra_env=_hf_hand_env)
+_h9o = _h9.stdout + _h9.stderr
+with open(os.path.join(_hf_e, "_telescope.txt"), "w") as f:
+    f.write("../outside")
+hf_final(os.path.join(_hf_e, "ET_10_final.jpg"), b"another")
+_h10 = HF.run("--harvest-finals", extra_env=_hf_hand_env)
+_hf_t = probe(HF.env, "c = m.load_contract()\nt, how = m.resolve_target(c, 'LDN 1295')\nt2, _ = m.resolve_target(c, 'Giraffe Nebula')\n"
+                      "print(json.dumps([t and t['id'], t and t['name'], t2 and t2['id']]))\n")
+check("HF (1.19.1) a project folder made by hand (ASTRO_HARVEST_ROOTS): its telescope is found by hashing a few of its "
+      "frames and looking them up in the ledger, and the final lying directly in it is copied to that telescope's "
+      "folder; a 'final' deeper inside it, and a folder whose only finals are deep inside (Mac Transfer), are not "
+      "touched or mentioned; nothing in the hand-made folders changes",
+      lambda: os.listdir(os.path.join(HF.finals, "S50 Pro at Starfront", "LDN 1295")).count("Giraffe_Nebula_Final_V1.jpg") == 1
+      and open(os.path.join(HF.finals, "S50 Pro at Starfront", "LDN 1295", "Giraffe_Nebula_Final_V1.jpg"), "rb").read() == b"the giraffe"
+      and "an old final.jpg" not in _h8o and "Mac Transfer" not in _h8o
+      and not any("M27" in n or "old final" in n for _dp, _dn, fns in os.walk(HF.finals) for n in fns)
+      and "Giraffe_Nebula_Final_V1.jpg" in _h8o and _hf_hand_after == _hf_hand_before,
+      _h8o[-1800:])
+check("HF (1.19.1) a hand-made folder with no frames to tell by is left alone and told to put a _telescope.txt in it; "
+      "with that file naming a folder directly under Final Astro Images its final is copied there; a _telescope.txt "
+      "that points outside is refused and nothing more is copied",
+      lambda: "Elephant: left alone." in _h8o and "_telescope.txt" in _h8o
+      and os.listdir(os.path.join(HF.finals, "S50 Pro", "Elephant")) == ["ET_09_SHO_final.jpg"]
+      and "copied and read back: ET_09_SHO_final.jpg" in _h9o
+      and "Elephant: left alone." in _h10.stdout + _h10.stderr and "is not a folder directly under" in _h10.stdout + _h10.stderr
+      and not os.path.exists(os.path.join(HF.root, "outside")),
+      (_h9o + _h10.stdout + _h10.stderr)[-1500:])
+check("HF (1.19.1) a final whose exact bytes are already somewhere in Final Astro Images, under another name, is not "
+      "copied again and the run says where it is; and the contract knows LDN 1295 as the Giraffe Nebula",
+      lambda: "already in Final Astro Images as S50 Pro/Another name.jpg: Twice final.jpg is not copied again" in _h8o
+      and not os.path.exists(os.path.join(HF.finals, "S50 Pro", "Twice"))
+      and _hf_t == ["LDN1295", "Giraffe Nebula", "LDN1295"],
+      _h8o[-1200:] + json.dumps(_hf_t))
 _scu = probe(SFC.env,
     "inv = {'MyWorks/A_sub/a1.fit': {'size': 10, 'project': 'A', 'part': 'subs', 'kind': 'fit'},\n"
     "       'MyWorks/A_sub/a1.jpg': {'size': 3, 'project': 'A', 'part': 'subs', 'kind': 'jpg'},\n"
