@@ -4361,11 +4361,12 @@ def run_unbaseline(state, target_name):
             removed += 1
     state.save_ledger()
     state.history_event("unbaseline", target=target_name, frames=removed, kept=kept)
-    success(f"Set aside {removed} unverified baseline entries for '{target_name}' (kept in the ledger's history)"
+    success(f"Removed {removed} unverified baseline entries for '{target_name}'"
             + (f" — kept {kept} verified (reconciled) entries."
                if kept else " (real imports untouched)."))
     if removed:
-        info("Those files now count as NEW — the next import copies them properly.")
+        info("Those files now count as NEW — the next import copies them properly. "
+             "(The entries themselves are kept in the ledger's history.)")
     state.publish_mirror()
 
 def run_reconcile(state, deep=True):
