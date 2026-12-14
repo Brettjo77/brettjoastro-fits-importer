@@ -1,5 +1,44 @@
 # Changelog
 
+## 1.19.3 (2026-12-14): the outside review
+
+Another reviewer read 1.19.2 and listed 24 findings. Each was checked here against a throw-away copy of the importer: 21 were real, 2 are deliberate choices that stay (the one-hour scan freshness; per-machine partial names), 1 was not a fault. Brett's decisions: fix them; read every camera file again before a Seestar clear; keep both copies when a camera re-saves a stack; keep un-baselined rows; keep the Starfront set-aside, for the importer's own proven copy only; "final" in the name stays the rule for a finished picture.
+
+**Clearing a camera**
+- **The clear reads every file again first.** At the moment of deletion each file on the Seestar is read and its hash compared with the ledger row. A file whose bytes are not the ones that were backed up is not deleted, whatever its size and date say. This takes about as long as the copy did, with a progress bar.
+- **A frame saved while the clear runs is never taken with the folder.** The emptied folder is removed only if it is really empty (macOS litter aside); before, the whole folder was removed with whatever had arrived in it.
+- **Discard checks again before deleting:** the same camera, and each file still the one that was recorded a moment before (same size and time, inside the camera).
+
+**Copies**
+- **A copy never replaces a file that is already there.** The same bytes there are taken as the copy. Different bytes are left exactly as they are, the frame is not recorded, and its camera copy can never be cleared.
+- **A stack the camera re-saved under the same name is kept beside the earlier one** as `<name>__r2.fit` (then `__r3` ...), on the home Seestars and from Starfront, the way the archive already files such a pair. The ledger row names the copy it proves.
+- **Merging Days refuses when two frames would land on one name** (also names that differ only in letter case), before anything moves, and never moves a file over another.
+- **Commands with no preview refuse `--dry-run`** instead of doing the real thing: `--merge-days`, `--renumber-day`, `--set-filter`, `--unbaseline`, `--skip-target`, `--unskip-target`.
+
+**Starfront**
+- **"Safe" needs an archive count.** A project whose archive count is missing or behind its file list reads "not counted yet", never Safe.
+- **The set-aside moves only the importer's own copy**, proven by the ledger row's size and hash. Any other file at that place is yours and is left where it is; the message now says what was done, not what was meant.
+- **A wide-field frame that cannot be put where its header says** is not recorded under the guessed target: a taken name gets a free one beside it, and a move that fails leaves the frame on the telescope, listed under Problems.
+- **Hours are flagged when they are incomplete:** subs with no exposure known make the figure a lower bound ("hours incomplete", with the count), and hours with no night known are in the total.
+- **Recent pulls:** a second read that proved nothing (a Mac's read can be answered from memory) says "Second read proved nothing here (0 of 6)", not "read again from the telescope".
+- **The share guard goes by the place, not its spelling:** the telescope's share under a drive letter, a link or another host name is refused like the share itself.
+
+**The finals harvest**
+- **A remembered hash never proves a copy.** Before a project is called clear, its finals and their copies in Final Astro Images are read in that run (with a progress bar); a copy that no longer matches blocks the report and is said.
+- **A hand-made folder with two telescopes' frames is left alone** whichever frames come first: every frame's ledger rows are looked at before any is read.
+- **A folder holding two objects** is "would clear" only when every one of them is Done.
+- **A frame that is there and cannot be read** blocks the clean-up report (it used to vanish from the count).
+- **A root set inside a landing folder or the archive** is refused and said.
+- **The one rename cannot replace a file** that appears at that instant (on a Mac it could, in a gap of microseconds).
+
+**The ledger and the lock**
+- **Un-baselining keeps the row** (rule 4): it leaves the working list and is kept whole, dated, under `unbaselined` in the ledger.
+- **A lock file made this instant is "starting", not stale;** a job removes its own lock and never another job's.
+
+**Mac / Windows:** the same on both. "Never over a file" is asked of the disk itself: Windows' rename refuses a taken name; on the Mac a hard link does, with a look-then-rename only on disks that have no hard links (exFAT). `pc/set-archive-rights.ps1` is now stored the way the others are, so a fresh checkout no longer shows it as changed.
+
+COUNTS_LINE
+
 ## 1.19.2 (2026-12-14): eight reviewers before the install
 
 Brett, before installing 1.18.1 to 1.19.1: "spin up a ton of agents and just go and check all the logic". Eight reviewers went through it: the harvest's code line by line; the harvest run for real against a copy of his layout; a safety audit of every place the new code can write; the formatted-telescope rule through three full cycles; names and the target list; Windows behaviour; the tests (the code broken on purpose to see whether a test notices); and every tab in a browser. **None found a way for anything to be deleted, overwritten, moved or misfiled.** What they did find is fixed here.

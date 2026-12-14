@@ -57,7 +57,7 @@ from collections import defaultdict, deque
 from datetime import date, datetime, timedelta, timezone
 
 # One version for every platform (1.5.0: the Windows 11 edition joins the Mac).
-VERSION = "1.19.2"
+VERSION = "1.19.3"
 IS_WINDOWS = os.name == "nt"
 IS_MAC = sys.platform == "darwin"
 PLATFORM = "windows" if IS_WINDOWS else ("mac" if IS_MAC else "linux")
@@ -2715,9 +2715,48 @@ def sha256_of(path, bufsize=8*1024*1024):
     return h.hexdigest()
 
 
-def copy_file_verified(src, dst, checksum=True, partial_suffix=".partial", progress=None):
+class DestinationTaken(IOError):
+    """A different file already stands where a verified copy was to go. The
+    file there is left exactly as it is (1.19.3, C3)."""
+
+def rename_new(src, dst):
+    """Give `src` the name `dst` only if nothing is there: never over a file.
+    Windows' rename refuses an existing name by itself. Elsewhere a hard link
+    does (it fails when the name is taken) and the old name is then dropped;
+    a disk with no hard links (exFAT, some shares) gets a look and a rename,
+    the best it offers. Raises FileExistsError when the name is taken."""
+    if IS_WINDOWS:
+        os.rename(src, dst)             # FileExistsError when dst is there
+        return
+    try:
+        os.link(src, dst)
+    except FileExistsError:
+        raise
+    except OSError:
+        if os.path.lexists(dst):
+            raise FileExistsError(errno.EEXIST, "a file of that name is already there", dst)
+        os.rename(src, dst)
+        return
+    os.remove(src)
+
+def _same_file_there(dst, sha, size, ref):
+    """Is the file at `dst` the bytes just copied? (`ref`: a file holding
+    those bytes, read when the copy was made without a checksum.)"""
+    try:
+        if os.path.islink(dst) or not os.path.isfile(dst) or os.path.getsize(dst) != size:
+            return False
+        return _hash_dest_uncached(dst) == (sha or sha256_of(ref))
+    except OSError:
+        return False
+
+def copy_file_verified(src, dst, checksum=True, partial_suffix=".partial", progress=None,
+                       replace=False):
     """Copy src→dst crash-safely: write .partial, verify, rename.
     Returns (sha256_or_None, size). Raises on failure (partial removed).
+    A file already at dst is never replaced (1.19.3, C3): the same bytes
+    there are taken as the copy (nothing is written over them), other bytes
+    raise DestinationTaken and stay as they are. `replace=True` is only for
+    a caller's own temporary name (a `.moving` or `.refill` it made itself).
     The ship names its partials per machine, so two computers filing the same
     frame into the archive can never write into one .partial.
     `progress` (the Starfront pull, 1.11): called with the bytes of each
@@ -2749,7 +2788,22 @@ def copy_file_verified(src, dst, checksum=True, partial_suffix=".partial", progr
             dst_sha = _hash_dest_uncached(partial)
             if dst_sha != sha:
                 raise IOError("checksum mismatch after copy")
-        os.replace(partial, dst)
+        if replace:
+            os.replace(partial, dst)
+        else:
+            taken = os.path.lexists(dst)
+            if not taken:
+                try:
+                    rename_new(partial, dst)
+                except FileExistsError:
+                    taken = True                # it appeared while we copied
+            if taken:
+                if _same_file_there(dst, sha, size, partial):
+                    os.remove(partial)
+                    return sha, size
+                raise DestinationTaken(
+                    f"a different file named {os.path.basename(dst)} is already in "
+                    f"{os.path.dirname(dst)}; it was left as it is and nothing was copied over it")
         preserve_creation_time(src, dst)
         return sha, size
     except Exception:
@@ -2758,6 +2812,37 @@ def copy_file_verified(src, dst, checksum=True, partial_suffix=".partial", progr
         except OSError:
             pass
         raise
+
+RESAVED_TRIES = 9
+
+def copy_verified_keep_both(src, dst, **kw):
+    """copy_file_verified for a file a Seestar re-saves under one name (a
+    stack and its JPG). When a DIFFERENT file already stands at dst, both are
+    kept (Brett, 14 Dec 2026): the earlier one stays as it is and this one is
+    filed beside it as `<name>__r2<ext>` (then __r3 ... ), the way the archive
+    files such a pair. Returns (sha, size, the path it was filed at)."""
+    try:
+        sha, size = copy_file_verified(src, dst, **kw)
+        return sha, size, dst
+    except DestinationTaken as first:
+        stem, ext = os.path.splitext(dst)
+        for k in range(2, RESAVED_TRIES + 1):
+            cand = f"{stem}__r{k}{ext}"
+            try:
+                sha, size = copy_file_verified(src, cand, **kw)
+                return sha, size, cand
+            except DestinationTaken:
+                continue
+        raise first
+
+def resaved_row(f, filed):
+    """The scan's file facts, for the ledger row of a copy that was filed
+    under another name than the camera's (copy_verified_keep_both): the row's
+    `filename` is the name on this computer, `cameraFilename` the camera's."""
+    name = os.path.basename(filed)
+    if name == f["filename"]:
+        return f, None
+    return dict(f, filename=name), {"cameraFilename": f["filename"], "resavedBeside": f["filename"]}
 
 _SETFILE = shutil.which("SetFile") if IS_MAC else None   # Xcode's tool; absent on many Macs
 
@@ -10008,7 +10093,7 @@ def _mv_copy_one(it, first_of_link):
             pass
     moving = new + ".moving"
     _confine(moving, "--move-workbench")
-    sha, _size = copy_file_verified(old, moving, checksum=True)
+    sha, _size = copy_file_verified(old, moving, checksum=True, replace=True)
     try:
         st = os.stat(old)
         if st.st_size != it["size"] or st.st_mtime_ns != it["mtimeNs"]:
@@ -10789,7 +10874,7 @@ def run_refill_library(state, apply=False):
             if not linked:
                 if not t["src"]:
                     raise IOError("this computer's own copy does not match the ledger, and the archive has none")
-                sha, _size = copy_file_verified(t["src"], tmp, checksum=True)
+                sha, _size = copy_file_verified(t["src"], tmp, checksum=True, replace=True)
                 if sha != t["sha256"]:
                     os.remove(tmp)                         # the copy this run made, never the archive's file
                     raise IOError("the archive's copy does not match the fingerprint in the ledger")
@@ -12134,12 +12219,16 @@ def run_seestar_import(state, scan_s, args, only_targets=None):
                         or _camera_changed(state.file_entry(best["relpath"], camera),
                                            best.get("mtime")):
                     try:
-                        sha, _sz = copy_file_verified(best["path"], dst, checksum=checksum)
-                        _seestar_ledger_add(state, best, vol, camera, "stack",
+                        sha, _sz, filed = copy_verified_keep_both(best["path"], dst, checksum=checksum)
+                        best_row, ex_ = resaved_row(best, filed)
+                        _seestar_ledger_add(state, best_row, vol, camera, "stack",
                                             t["name"], display, dest_project_dir, sha,
-                                            day=day, night=night or None, sub_count=n)
+                                            day=day, night=night or None, sub_count=n, extra=ex_)
                         stacks_copied += 1
                         success(f"Copied stacked .fit for {night or 'unknown night'} ({n} subs)")
+                        if ex_:
+                            info(f"An earlier, different {best['filename']} is already there and was "
+                                 f"left as it is; this one is filed beside it as {os.path.basename(filed)}")
                     except Exception as e:
                         warn(f"Stacked copy failed: {e}")
                 # The stack's JPG rides along VERIFIED and LEDGERED — an
@@ -12153,11 +12242,12 @@ def run_seestar_import(state, scan_s, args, only_targets=None):
                               "size": os.path.getsize(jpg)}
                         if state.is_imported(jf["relpath"], jf["size"], camera) != "yes" \
                                 or not os.path.isfile(jdst):
-                            sha, _sz = copy_file_verified(jpg, jdst, checksum=checksum)
+                            sha, _sz, filed = copy_verified_keep_both(jpg, jdst, checksum=checksum)
+                            jf, ex_ = resaved_row(jf, filed)
                             _seestar_ledger_add(state, jf, vol, camera, "stack-jpg",
                                                 t["name"], display,
                                                 dest_project_dir, sha, day=day,
-                                                night=night or None, sub_count=n)
+                                                night=night or None, sub_count=n, extra=ex_)
                     except Exception as e:
                         warn(f"Stack JPG copy failed: {e}")
                 # An archived stack this one CONTINUES (same session, later,
@@ -12286,18 +12376,20 @@ def run_seestar_import(state, scan_s, args, only_targets=None):
                     continue
                 try:
                     os.makedirs(wdir, exist_ok=True)
-                    sha, _sz = copy_file_verified(sf["path"], kdst, checksum=checksum)
-                    _seestar_ledger_add(state, sf, vol, camera, "mw-stack", t["name"], display, wdir, sha,
-                                        extra=wide_field_extra(obj))
+                    sha, _sz, kdst = copy_verified_keep_both(sf["path"], kdst, checksum=checksum)
+                    sf_row, ex_ = resaved_row(sf, kdst)
+                    _seestar_ledger_add(state, sf_row, vol, camera, "mw-stack", t["name"], display, wdir, sha,
+                                        extra={**wide_field_extra(obj), **(ex_ or {})})
                     success(f"Copied the wide-field stack → {os.path.basename(kdst)}")
                     kjpg = os.path.splitext(sf["path"])[0] + ".jpg"
                     if os.path.isfile(kjpg):
                         jf = {"path": kjpg, "relpath": _rel(kjpg, vol), "filename": os.path.basename(kjpg),
                               "size": os.path.getsize(kjpg)}
-                        sha, _sz = copy_file_verified(kjpg, os.path.join(wdir, jf["filename"]),
-                                                      checksum=checksum)
+                        sha, _sz, jfiled = copy_verified_keep_both(kjpg, os.path.join(wdir, jf["filename"]),
+                                                                   checksum=checksum)
+                        jf, ex_ = resaved_row(jf, jfiled)
                         _seestar_ledger_add(state, jf, vol, camera, "mw-jpg", t["name"], display, wdir, sha,
-                                            extra=wide_field_extra(obj))
+                                            extra={**wide_field_extra(obj), **(ex_ or {})})
                     state.save_ledger()
                 except Exception as e:
                     warn(f"Wide-field stack copy failed: {e}")
@@ -12411,9 +12503,13 @@ def run_seestar_import(state, scan_s, args, only_targets=None):
                 if not os.path.isfile(kdst) or \
                         state.is_imported(keeper["relpath"], keeper["size"], camera) != "yes":
                     try:
-                        sha, _sz = copy_file_verified(keeper["path"], kdst, checksum=checksum)
+                        sha, _sz, kfiled = copy_verified_keep_both(keeper["path"], kdst, checksum=checksum)
                         _seestar_ledger_add(state, keeper, vol, camera, "mw-stack",
-                                            t["name"], display, dest_project_dir, sha, day=day)
+                                            t["name"], display, dest_project_dir, sha, day=day,
+                                            extra=({"resavedBeside": os.path.basename(kdst),
+                                                    "filedAs": os.path.basename(kfiled)}
+                                                   if kfiled != kdst else None))
+                        kdst = kfiled
                         success(f"Copied stacked keeper → {os.path.basename(kdst)}")
                     except Exception as e:
                         warn(f"Keeper copy failed: {e}")
@@ -12426,10 +12522,13 @@ def run_seestar_import(state, scan_s, args, only_targets=None):
                               "size": os.path.getsize(kjpg)}
                         if state.is_imported(jf["relpath"], jf["size"], camera) != "yes" \
                                 or not os.path.isfile(kjdst):
-                            sha, _sz = copy_file_verified(kjpg, kjdst, checksum=checksum)
+                            sha, _sz, kjfiled = copy_verified_keep_both(kjpg, kjdst, checksum=checksum)
                             _seestar_ledger_add(state, jf, vol, camera, "mw-jpg",
                                                 t["name"], display,
-                                                dest_project_dir, sha, day=day)
+                                                dest_project_dir, sha, day=day,
+                                                extra=({"resavedBeside": os.path.basename(kjdst),
+                                                        "filedAs": os.path.basename(kjfiled)}
+                                                       if kjfiled != kjdst else None))
                     except Exception as e:
                         warn(f"MW JPG copy failed: {e}")
             if verified:
@@ -14653,14 +14752,20 @@ class _HarvestHashes:
         d = _read_json_file(self.path) if load else {}
         self.known = d.get("hashes") if isinstance(d, dict) and isinstance(d.get("hashes"), dict) else {}
         self.used, self.read = {}, 0
+        self.read_now = set()             # keys whose bytes were really read in THIS run (M1, 1.19.3)
 
-    def sha(self, path):
+    def sha(self, path, fresh=False):
+        """`fresh`: the file is read now unless this run has already read it. A remembered hash says what the
+        file was when it was last read; it is good enough to skip a copy, never to call a copy proven."""
         st = os.stat(_win_long(path))
         key = f"{os.path.normcase(os.path.abspath(path))}|{st.st_size}|{st.st_mtime_ns}"
-        got = self.known.get(key)
+        got = self.known.get(key) if not fresh or key in self.read_now else None
+        if key in self.read_now and isinstance(self.used.get(key), str):
+            got = self.used[key]
         if not isinstance(got, str):
             got = sha256_of(_win_long(path))
             self.read += st.st_size
+            self.read_now.add(key)
         self.used[key] = got
         return got
 
@@ -14668,7 +14773,9 @@ class _HarvestHashes:
         """A copy this run has just written and read back: its hash is known without another read."""
         try:
             st = os.stat(_win_long(path))
-            self.used[f"{os.path.normcase(os.path.abspath(path))}|{st.st_size}|{st.st_mtime_ns}"] = sha
+            key = f"{os.path.normcase(os.path.abspath(path))}|{st.st_size}|{st.st_mtime_ns}"
+            self.used[key] = sha
+            self.read_now.add(key)
         except OSError:
             pass
 
@@ -14716,6 +14823,21 @@ def harvest_hand_scope(folder, finals, files, contract, hashes):
                 and (r.get("camera") or r.get("scope")):
             by_name.setdefault((r["filename"].casefold(), r.get("size")), []).append(r)
     skip = {f["path"] for f in finals}
+    # M2 (1.19.3): first EVERY frame in the folder, by name and size alone (nothing is read): rows of more than
+    # one telescope anywhere in it mean the folder is mixed, however its first few frames hash
+    seen = set()
+    for full, fn in _harvest_walk(folder):
+        if full in skip or not fn.lower().endswith((".fit", ".fits", ".fts")):
+            continue
+        try:
+            for r in by_name.get((fn.casefold(), os.path.getsize(full))) or ():
+                seen.add((resolve_scope(contract, r) or {}).get("id") or "")
+        except OSError:
+            continue
+    if len(seen) > 1:
+        return None, None, ("its frames are from more than one telescope, or one the contract does not know"
+                            f". Put a file named {HARVEST_TELESCOPE_FILE} in it holding the name of that "
+                            f"telescope's folder under Final Astro Images")
     sids, hit, looked = set(), 0, 0
     for full, fn in _harvest_walk(folder):
         if full in skip or not fn.lower().endswith((".fit", ".fits", ".fts")):
@@ -14730,11 +14852,12 @@ def harvest_hand_scope(folder, finals, files, contract, hashes):
             sha = hashes.sha(full)
         except OSError:
             continue
-        row = next((r for r in cands if r["sha256"] == sha), None)
-        if row is None:
+        rows = [r for r in cands if r["sha256"] == sha]
+        if not rows:
             continue
         hit += 1
-        sids.add((resolve_scope(contract, row) or {}).get("id") or "")
+        for row in rows:        # EVERY row of these bytes: two telescopes' rows are "more than one" (M2, 1.19.3)
+            sids.add((resolve_scope(contract, row) or {}).get("id") or "")
         if hit >= HARVEST_SAMPLE:
             break
     advice = (f". Put a file named {HARVEST_TELESCOPE_FILE} in it holding the name of that telescope's folder under "
@@ -14812,11 +14935,15 @@ def _harvest_copy(src, dst_dir, name, dry_run, index=None, hashes=None):
             return {"did": "failed", "as": cand, "sha256": sha, "partial": os.path.basename(part), **extra,
                     "why": f"the copy read back differently from the original. It was left as {os.path.basename(part)} "
                            f"(not a picture; yours to delete) and the next run copies it afresh"}
-        if os.path.lexists(_win_long(dst)):
+        try:
+            # the one rename: this run's own new file, onto a name that is free AT the rename itself, not at a
+            # look a moment before (M5, 1.19.3: on a Mac a plain rename would have replaced a file that appeared
+            # between the look and the rename)
+            rename_new(_win_long(part), _win_long(dst))
+        except FileExistsError:
             return {"did": "failed", "as": cand, "partial": os.path.basename(part), **extra,
                     "why": f"another program made {cand} while this copy ran; the copy was left as "
                            f"{os.path.basename(part)} (not a picture; yours to delete)"}
-        os.rename(_win_long(part), _win_long(dst))     # the one rename: this run's own new file, onto a free name
         hashes.put(dst, sha)
     except OSError as e:
         left = os.path.basename(part) if os.path.lexists(_win_long(part)) else None
@@ -14824,7 +14951,7 @@ def _harvest_copy(src, dst_dir, name, dry_run, index=None, hashes=None):
                 "why": str(e) + (f". An unfinished copy was left as {left} (not a picture; yours to delete)" if left else "")}
     return {"did": "copied", "as": cand, "sha256": sha, **extra}
 
-def _harvest_cleanup_report(folder, rows, finals_ok, dataset):
+def _harvest_cleanup_report(folder, rows, finals_ok, dataset, also=None):
     """What a clean-up of this project WOULD remove, and what stands in its way. Reads only, and an unreadable
     folder is counted as nothing, never a crash. Files: the ledger's files of this folder that are here now, where
     the import put them or gathered into lights/ since (found by name and size, as the ship finds them). Per-sub
@@ -14897,6 +15024,7 @@ def _harvest_cleanup_report(folder, rows, finals_ok, dataset):
         blocked.append(f"the To process list has it as '{OBS_STATE_WORDS.get(dataset.get('status'), dataset.get('status'))}', not Done")
     elif dataset.get("new_frames_since_final"):
         blocked.append("new frames have arrived since its finished picture")
+    blocked.extend(also or [])
     return {"subs": n, "subsBytes": b, "subsNotVerified": unverified, "subsUnreadable": len(unreadable),
             "gathered": moved, "previews": riders,
             "regenerable": regen, "regenerableBytes": sum(x["bytes"] for x in regen), "blockedBy": blocked,
@@ -15004,9 +15132,14 @@ def _run_harvest_locked(state, dry_run, now, res):
                  f"{'is' if len(left) == 1 else 'are'} in {os.path.join(sub, name)} ({', '.join(left[:3])}"
                  f"{'…' if len(left) > 3 else ''}). Not pictures; yours to delete.")
         all_ok = True
+        pairs = []                                     # (the final here, its copy in Final Astro Images)
         for f in sorted(finals, key=lambda x: x["name"].casefold()):
             got = _harvest_copy(f["path"], dst_dir, f["name"], dry_run, index=index, hashes=hashes)
             entry["finals"].append({"name": f["name"], "bytes": f["bytes"], **got})
+            if got["did"] == "there":
+                pairs.append((f["path"], os.path.join(FINALS_DIR, *got["as"].split("/"))))
+            elif got["did"] == "copied":
+                pairs.append((f["path"], os.path.join(dst_dir, got["as"])))
             if got.get("stub"):
                 warn(f"  {got['stub']} in {os.path.join(sub, name)} is a cut-off copy from an earlier run (shorter than "
                      f"{f['name']} and the same as its beginning). It is not the picture; yours to delete.")
@@ -15032,7 +15165,7 @@ def _run_harvest_locked(state, dry_run, now, res):
                 res["failed"] += 1
                 res["ok"] = False
                 error(f"  NOT copied: {f['name']}: {got.get('why')}")
-        pending.append((entry, folder, rows, all_ok, sid, by_hand))
+        pending.append((entry, folder, rows, all_ok, sid, by_hand, pairs))
 
     for i, (root, folder) in enumerate(folders, 1):
         try:
@@ -15058,20 +15191,68 @@ def _run_harvest_locked(state, dry_run, now, res):
     datasets = [d for p in (pj.get("projects") or []) if isinstance(p, dict)
                 for d in (p.get("datasets") or []) if isinstance(d, dict)]
     custom = getattr(state, "custom_names", None)
-    for entry, folder, rows, all_ok, sid, by_hand in pending:
+    for entry, folder, rows, all_ok, sid, by_hand, pairs in pending:
         if by_hand:
             entry["cleanup"] = None
             continue
         try:
-            targets = {}
+            targets, names, unknown = {}, {}, 0
             for r in rows:
+                if r.get("wideField") or _is_unshipped_rider(r):
+                    continue
                 t, _how = resolve_target(contract, r.get("displayName") or r.get("target"),
                                          custom if isinstance(custom, dict) else None)
-                if t is not None and not r.get("wideField"):
-                    targets[t["id"]] = targets.get(t["id"], 0) + 1
+                if t is None:
+                    unknown += 1
+                    continue
+                targets[t["id"]] = targets.get(t["id"], 0) + 1
+                names[t["id"]] = r.get("displayName") or r.get("target") or t["id"]
             tid = max(targets, key=targets.get) if targets else None
             ds = next((d for d in datasets if tid and str(d.get("key") or "").startswith(f"{tid}|{sid}|")), None)
-            rep = entry["cleanup"] = _harvest_cleanup_report(folder, rows, all_ok, ds)
+            # M6 (1.19.3): EVERY object with frames in this folder must be Done, in every one of its datasets on
+            # this telescope: the report counts all the folder's frames, so one finished object cannot speak
+            # for another that is still being worked on
+            also = []
+            for other in sorted(targets):
+                theirs = [d for d in datasets if str(d.get("key") or "").startswith(f"{other}|{sid}|")]
+                if other != tid and not theirs:
+                    also.append(f"it also holds {targets[other]:,} frame{'' if targets[other] == 1 else 's'} of "
+                                f"{names[other]}, which the To process list does not know")
+                for d in theirs:
+                    if d is ds:
+                        continue
+                    if d.get("status") != "done" or d.get("new_frames_since_final"):
+                        also.append(f"it also holds frames of {names[other]}, which is "
+                                    f"'{OBS_STATE_WORDS.get(d.get('status'), d.get('status'))}'"
+                                    + (" with new frames since its picture" if d.get("status") == "done" else "")
+                                    + ", not Done")
+            if unknown:
+                also.append(f"{unknown:,} of its files have a target name the contract does not know")
+            rep = entry["cleanup"] = _harvest_cleanup_report(folder, rows, all_ok, ds, also=also)
+            if rep["wouldClear"] and pairs:
+                # M1 (1.19.3): a remembered hash skips a copy; it never proves one. Before a project is called
+                # clear, each final and its copy are READ in this run (once: a copy made tonight already was)
+                total = sum(os.path.getsize(_win_long(a)) + os.path.getsize(_win_long(b)) for a, b in pairs)
+                info(f"  {entry['project']}: reading its {len(pairs):,} final{'' if len(pairs) == 1 else 's'} and "
+                     f"{'its copy' if len(pairs) == 1 else 'their copies'} again ({human_size(total)}) before "
+                     f"calling it clear...")
+                bad = []
+                for k, (a, b) in enumerate(pairs, 1):
+                    try:
+                        if hashes.sha(a, fresh=True) != hashes.sha(b, fresh=True):
+                            bad.append(os.path.basename(b))
+                    except OSError:
+                        bad.append(os.path.basename(b))
+                    show_progress(k, len(pairs), label="Finals")
+                rep["finalsRead"] = len(pairs) - len(bad)
+                if bad:
+                    rep["blockedBy"].append(
+                        f"{len(bad):,} of its finals did not read the same as "
+                        f"{'its copy' if len(bad) == 1 else 'their copies'} in Final Astro Images "
+                        f"({', '.join(bad[:3])}{'…' if len(bad) > 3 else ''}): read both and keep the good one")
+                    rep["wouldClear"] = False
+                    res["ok"] = False
+                    error(f"  {entry['project']}: {rep['blockedBy'][-1]}.")
         except Exception as e:
             entry["cleanup"] = None
             warn(f"  {entry['project']}: its clean-up report could not be worked out ({e}).")
@@ -16819,6 +17000,63 @@ def sf_dark_root(path):
     m = re.search(r"(^|[\\/])darklibrary(?=$|[\\/])", p, re.I)
     return p[:m.end()] if m else None
 
+_SF_PLACE = {"roots": {}, "dirs": {}}
+
+def sf_same_place(path, root):
+    """Is `path` inside `root` by what the disk says, whatever either is
+    called? (H9, 1.19.3: the guard compared spellings, so the share under a
+    drive letter, a link or a host name in place of its address passed.) Each
+    folder above `path` that exists is compared with the share's folder as the
+    same file (volume and file number), and the resolved paths are compared
+    too. A share that cannot be reached gives no answer here (False): the
+    spelling check still stands. The share's identity is asked at most once a
+    minute and a folder's answer is remembered for the run."""
+    now = time.monotonic()
+    got = _SF_PLACE["roots"].get(root)
+    if got is None or now - got[0] > 60:
+        try:
+            st = os.stat(root)
+            ident = (st.st_dev, st.st_ino) if st.st_ino else None
+        except OSError:
+            ident = None
+        try:
+            real = os.path.normcase(os.path.realpath(root))
+        except OSError:
+            real = None
+        got = _SF_PLACE["roots"][root] = (now, ident, real)
+    _t, ident, real = got
+    try:
+        rp = os.path.normcase(os.path.realpath(path))
+        if real and (rp == real or rp.startswith(real.rstrip("\\/") + os.sep)):
+            return True
+    except OSError:
+        pass
+    if ident is None:
+        return False
+    d = os.path.abspath(path)
+    seen = []
+    while True:
+        key = (root, os.path.normcase(d))
+        hit = _SF_PLACE["dirs"].get(key)
+        if hit is None:
+            try:
+                st = os.stat(d)
+                hit = bool(st.st_ino) and (st.st_dev, st.st_ino) == ident
+                seen.append(key)
+            except OSError:
+                hit = False                  # not there (yet): look above it; never remembered
+        if hit:
+            for k in seen:
+                _SF_PLACE["dirs"][k] = True
+            return True
+        up = os.path.dirname(d)
+        if up == d:
+            break
+        d = up
+    for k in seen:
+        _SF_PLACE["dirs"][k] = False
+    return False
+
 def sf_guard_write(path, deleting=False):
     """Every Starfront write asks here first. Refused (StarfrontRefused):
     any path on the telescope's share or the roof share, whatever the write
@@ -16830,7 +17068,7 @@ def sf_guard_write(path, deleting=False):
         raise StarfrontRefused("refused: no path was given")
     for root, what in ((STARFRONT_SHARE, "the telescope's share"),
                        (STARFRONT_ROOF_SHARE, "the observatory's roof share")):
-        if root and sf_inside(p, root):
+        if root and (sf_inside(p, root) or sf_same_place(p, root)):
             raise StarfrontRefused(f"refused: {p} is on {what}, and nothing is ever written, renamed "
                                    f"or deleted there")
     if deleting and sf_in_darklibrary(p):
@@ -16860,8 +17098,19 @@ def _sf_local_move(src, dst):
     if os.path.lexists(dst):
         raise FileExistsError(errno.EEXIST, "a file is already there", dst)
     _sf_local_makedirs(os.path.dirname(dst))
-    os.rename(src, dst)
+    rename_new(src, dst)                # never over a file, even one that appears this instant
     return dst
+
+def sf_is_own_copy(path, row):
+    """Is the file at `path` the copy this importer made, by the ledger row's
+    own size and hash? Only such a file may be set aside (rule 7's third
+    named exception); anything else there is Brett's and is never moved."""
+    try:
+        return (isinstance(row, dict) and bool(row.get("sha256"))
+                and os.path.getsize(path) == row.get("size")
+                and sha256_of(path) == row["sha256"])
+    except OSError:
+        return False
 
 def sf_set_aside(path, root, why_folder="starfront-mismatch"):
     """Set a local copy aside, the way the PC's sweep sets an unfinished
@@ -18022,6 +18271,8 @@ def sf_build_projects(files, inv, headers, contract, targets, tz, tonight, statu
             flags.append("unknown-name")
         nights, by_filter, by_gain = {}, {}, {}
         subs = stacks = panels = 0
+        no_exp = no_night = 0
+        loose_hours = 0.0
         gb_bytes = 0
         exps, filters, gains = set(), set(), set()
         night_first = {}                                 # night -> (stamp, rel) of the first sub
@@ -18040,6 +18291,11 @@ def sf_build_projects(files, inv, headers, contract, targets, tz, tonight, statu
             subs += 1
             exp = _sf_num(e.get("exp"))
             night = e.get("night")
+            if not exp:
+                no_exp += 1                              # its time is not in the hours at all (M8, 1.19.3)
+            elif not night:
+                no_night += 1
+                loose_hours += exp / 3600.0              # counted in the total, in no night
             if night:
                 n = nights.setdefault(night, {"night": night, "hours": 0.0, "subs": 0})
                 n["subs"] += 1
@@ -18053,7 +18309,10 @@ def sf_build_projects(files, inv, headers, contract, targets, tz, tonight, statu
                 filt = e.get("filter") or "none"
                 filters.add(filt)
                 by_filter[filt] = by_filter.get(filt, 0.0) + exp / 3600.0
-        hours = sum(n["hours"] for n in nights.values())
+        hours = sum(n["hours"] for n in nights.values()) + loose_hours
+        if no_exp:
+            # the hours shown are a LOWER bound: say so, never show them as the whole truth
+            flags.append("hours-incomplete")
         # the night's first sub carries the sanity header (read once, cached)
         clock, positions = None, {}
         for night in sorted(nights):
@@ -18085,6 +18344,10 @@ def sf_build_projects(files, inv, headers, contract, targets, tz, tonight, statu
             if ra is not None and dec is not None:
                 positions[night] = (ra, dec)
         flag_notes = {}
+        if no_exp:
+            flag_notes["hours-incomplete"] = (
+                f"{no_exp:,} of its {subs:,} subs have no exposure known yet, so the hours are at least "
+                f"{hours:.1f}, not exactly")
         if len(exps) > 1 or len(filters) > 1 or len(gains) > 1:
             flags.append("mixed-settings")
             flag_notes["mixed-settings"] = sf_mixed_words(exps, filters, gains)
@@ -18127,7 +18390,8 @@ def sf_build_projects(files, inv, headers, contract, targets, tz, tonight, statu
                "byFilter": {k: round(v, 2) for k, v in sorted(by_filter.items())},
                "byGain": {k: round(v, 2) for k, v in sorted(by_gain.items())},
                "firstNight": min(nights) if nights else None, "lastNight": max(nights) if nights else None,
-               "notifiedReadyAt": prev.get("notifiedReadyAt"), "clock": clock, "signature": signature}
+               "notifiedReadyAt": prev.get("notifiedReadyAt"), "clock": clock, "signature": signature,
+               "subsWithoutExposure": no_exp, "subsWithoutNight": no_night}
         if isinstance(prev.get("pulled"), dict):
             rec["pulled"] = prev["pulled"]
             rec["sourceRehashed"] = int(prev.get("sourceRehashed") or 0)
@@ -19291,13 +19555,35 @@ def sf_wide_confirm(it, plan):
         return
     trial = dict(it)
     plan["place"](trial, obj)
-    try:
-        _sf_local_move(it["dst"], trial["dst"])
-    except (OSError, StarfrontRefused) as e:
-        it["pairedBy"] = "time (the header said otherwise; the move failed)"
-        warn(f"{it['filename']}: its header says {obj or 'no target'}, but it could not be moved ({e}); "
-             f"left in {it['destDir']}.")
+    stem, ext = os.path.splitext(trial["dst"])
+    moved = None
+    for k in range(1, RESAVED_TRIES + 1):
+        # a name that is taken in the right folder: this frame goes beside it
+        # under a free name, never over it (M7, 1.19.3)
+        cand = trial["dst"] if k == 1 else f"{stem}__r{k}{ext}"
+        try:
+            _sf_local_move(it["dst"], cand)
+            moved = cand
+            break
+        except FileExistsError:
+            continue
+        except (OSError, StarfrontRefused) as e:
+            moved = e
+            break
+    if not isinstance(moved, str):
+        # it could not be put where its header says: it is NOT recorded under
+        # the guess (a ledger row would say a frame of one target belongs to
+        # another); the copy stays where it is, unrecorded, the file stays on
+        # the telescope, and the pull lists it as a problem
+        it["wideMoveFailed"] = (f"its header says {obj or 'no target'}, not "
+                                f"{it.get('pairedDso') or 'no target'}, and it could not be moved there "
+                                f"({moved or 'every free name is taken'}); the copy is left in "
+                                f"{it['destDir']}, not recorded")
+        warn(f"{it['filename']}: {it['wideMoveFailed']}. It stays on the telescope.")
         return
+    if moved != trial["dst"]:
+        trial["cameraFilename"] = trial["filename"]
+        trial["dst"], trial["filename"] = moved, os.path.basename(moved)
     debug(f"{it['filename']}: its header says {obj or 'no target'}, not {it.get('pairedDso') or 'no target'}: "
           f"moved to {trial['destDir']}")
     trial["pairedBy"] = "header"
@@ -19607,15 +19893,34 @@ def _sf_copy_work(job, ctx):
         if TEST_ROOT and os.environ.get("ASTRO_TEST_SF_SLOW_MS"):
             time.sleep(float(os.environ["ASTRO_TEST_SF_SLOW_MS"]) / 1000.0)    # a test: copies overlap
             ctx["last"] = time.monotonic()
-        sha, size = _sf_local_copy(job["path"], job["dst"], progress=progress)
+        dst = job["dst"]
+        was_there = os.path.lexists(dst)
+        try:
+            sha, size = _sf_local_copy(job["path"], dst, progress=progress)
+        except DestinationTaken:
+            if job.get("kind") not in ("stack", "stack-jpg"):
+                raise
+            # a stack the telescope re-saved under the same name: the earlier
+            # copy here stays as it is, this one is filed beside it (1.19.3)
+            stem, ext = os.path.splitext(dst)
+            for k in range(2, RESAVED_TRIES + 2):
+                if k > RESAVED_TRIES:
+                    raise
+                try:
+                    dst = f"{stem}__r{k}{ext}"
+                    sha, size = _sf_local_copy(job["path"], dst, progress=progress)
+                    break
+                except DestinationTaken:
+                    continue
         ctx["last"] = time.monotonic()
-        _sf_test_damage(job["dst"])
-        sha2, size2, read = hash_file_unbuffered(job["dst"])
+        _sf_test_damage(dst)
+        sha2, size2, read = hash_file_unbuffered(dst)
         ctx["last"] = time.monotonic()
     finally:
         with _SF_ACTIVE_LOCK:
             _SF_ACTIVE["now"] -= 1
-    return {"sha": sha, "size": size, "localSha": sha2, "localSize": size2, "localRead": read}
+    return {"sha": sha, "size": size, "localSha": sha2, "localSize": size2, "localRead": read, "dst": dst,
+            "wasThere": was_there and dst == job["dst"]}
 
 _SF_ACTIVE = {"now": 0, "max": 0}             # copies in flight right now, and the most at once
 _SF_ACTIVE_LOCK = threading.Lock()
@@ -20146,9 +20451,12 @@ def sf_ledger_row(state, it, plan, res):
     _seestar_ledger_add(state, it, STARFRONT_SHARE, STARFRONT_CAMERA, it["kind"], it["target"],
                         it.get("display") or plan["display"],
                         it["destDir"], res["sha"], day=it["day"], exposure=it["exp"], night=it["night"],
-                        sub_count=_stack_n(it["filename"]) if it["kind"] in ("stack", "stack-jpg") else None,
-                        extra={**wide_field_extra(it["pairedDso"]), "pairedBy": it.get("pairedBy") or "header"}
-                        if it.get("pairedDso") else None)
+                        sub_count=(_stack_n(it.get("cameraFilename") or it["filename"])
+                                   if it["kind"] in ("stack", "stack-jpg") else None),
+                        extra={**({**wide_field_extra(it["pairedDso"]), "pairedBy": it.get("pairedBy") or "header"}
+                                  if it.get("pairedDso") else {}),
+                               **({"cameraFilename": it["cameraFilename"], "resavedBeside": it["cameraFilename"]}
+                                  if it.get("cameraFilename") else {})} or None)
     row = state.file_entry(it["rel"], STARFRONT_CAMERA)
     row.update({"site": STARFRONT_SITE, "cameraMtimeNs": it["mtimeNs"], "localRehash": res["localRead"],
                 "localRehashedAt": _utc_iso(), "sourceRehashed": False})
@@ -20208,12 +20516,20 @@ def sf_source_rehash(state, plan, dest_root, workers, keep_going=None):
             return
         # the telescope's file does not read as the copy did: neither can be trusted
         local = os.path.join(e.get("dest") or "", e.get("filename") or "")
-        aside = None
+        aside, left = None, None
         try:
-            if os.path.isfile(local):
+            if not os.path.isfile(local) or os.path.islink(local):
+                left = "there is no copy of it at its place on this computer"
+            elif not sf_is_own_copy(local, e):
+                # H8 (1.19.3): only the importer's OWN copy is ever moved, and
+                # only when it is proven to be that: the size and hash of the
+                # ledger row. Any other file at that place is Brett's.
+                left = ("the file at its place on this computer is not the copy the importer made "
+                        "(another size or other bytes), so it was left where it is")
+            else:
                 aside = sf_set_aside(local, dest_root)
         except (OSError, StarfrontRefused) as ex:
-            warn(f"{it['filename']}: the local copy could not be set aside ({ex}).")
+            left = f"the local copy could not be set aside ({ex})"
         e["sourceMismatches"] = list(e.get("sourceMismatches") or []) + [{
             "at": _utc_iso(), "sourceSha256": res["sha"], "sourceSize": res["size"], "read": read,
             "copySha256": e.get("sha256"), "setAside": aside}]
@@ -20222,9 +20538,11 @@ def sf_source_rehash(state, plan, dest_root, workers, keep_going=None):
             e["setAside"] = aside
         state._dirty = True
         out["mismatch"].append(it["rel"])
-        warn(f"{it['filename']}: read again from the telescope it is not the file that was copied. The local "
-             f"copy was set aside" + (f" ({aside})" if aside else "") + ". The file stays on the telescope, and "
-             f"the importer will not clear it. Pull again to fetch it afresh.")
+        warn(f"{it['filename']}: read again from the telescope it is not the file that was copied. "
+             + (f"The importer's copy was moved (not deleted) to {aside}" if aside else
+                f"Nothing was moved: {left}")
+             + ". The file stays on the telescope, and the importer will not clear it. "
+               "Pull again to fetch it afresh.")
         state.save_ledger()
 
     def on_problem(it, ex):
@@ -20667,25 +20985,44 @@ def _sf_pull_locked(name, dry_run, rehash_only, now_utc, tz, facts):
             _sf_local_makedirs(d)
 
         def on_ok(it, res):
+            if res.get("dst") and res["dst"] != it["dst"]:          # filed beside an earlier, different stack
+                it["cameraFilename"] = it["filename"]
+                it["dst"], it["filename"] = res["dst"], os.path.basename(res["dst"])
+                info(f"{it['cameraFilename']}: an earlier, different copy is already here and was left "
+                     f"as it is; this one is filed beside it as {it['filename']}")
             if res["localSha"] != res["sha"] or res["localSize"] != res["size"] or res["size"] != it["size"]:
                 # the copy on this computer does not read back as it was written
                 # (or the telescope's file is not the size it was listed at):
                 # it is set aside, never recorded, and the telescope keeps its file
                 aside = None
+                why_ = ("the local copy did not read back the same a second time" if res["size"] == it["size"]
+                        else f"the telescope's file was {res['size']} bytes, not the {it['size']} listed")
+                if res.get("wasThere"):
+                    # a file that was already here before this pull is not a
+                    # copy this pull made: it is never moved (H8, 1.19.3)
+                    problems.append((it["rel"], f"{why_}; the file already at its place was left where it is"))
+                    warn(f"{it['filename']}: {why_}. A file was already at its place before this pull, so "
+                         f"nothing was moved and nothing was recorded; the file stays on the telescope.")
+                    state.history_event("starfront-pull-problem", file=it["rel"], why=why_, setAside=None)
+                    return
                 try:
                     aside = sf_set_aside(it["dst"], dest_root)
                 except (OSError, StarfrontRefused) as ex:
                     warn(f"{it['filename']}: the copy could not be set aside ({ex}).")
-                why_ = ("the local copy did not read back the same a second time" if res["size"] == it["size"]
-                        else f"the telescope's file was {res['size']} bytes, not the {it['size']} listed")
-                problems.append((it["rel"], f"{why_}; set aside" + (f" ({aside})" if aside else "")))
-                set_aside[0] += 1
-                warn(f"{it['filename']}: {why_}. It was set aside and not recorded; the file stays on the "
-                     f"telescope. Pull again to fetch it afresh.")
+                problems.append((it["rel"], f"{why_}; " + (f"set aside ({aside})" if aside else "NOT set aside")))
+                set_aside[0] += 1 if aside else 0
+                warn(f"{it['filename']}: {why_}. "
+                     + (f"The copy this pull made was moved (not deleted) to {aside}" if aside else
+                        "The copy could not be moved and is still in its folder")
+                     + " and was not recorded; the file stays on the telescope. Pull again to fetch it afresh.")
                 state.history_event("starfront-pull-problem", file=it["rel"], why=why_, setAside=aside)
                 return
             if it.get("pairedBy") == "time":
                 sf_wide_confirm(it, plan)                    # 1.14.1: the copy's header settles the guess
+                if it.get("wideMoveFailed"):
+                    problems.append((it["rel"], it.pop("wideMoveFailed")))
+                    state.history_event("starfront-pull-problem", file=it["rel"], why="wide-field move failed")
+                    return
             sf_ledger_row(state, it, plan, res)
             copied.append(it)
             sf_stats_done(cstats, it["size"])
@@ -21643,7 +21980,13 @@ def starfront_page_doc(now=None):
                       "drops": int(c.get("drops") or 0) + int(sc.get("drops") or 0), "problems": r.get("problems"),
                       "stopped": r.get("stopped"), "stoppedWhy": r.get("stoppedWhy"),
                       "byUser": r.get("stoppedWhy") == SF_STOP_WORDS,
-                      "check": ("later" if r.get("sourceCheckLater") else ("done" if sc.get("files") else None)),
+                      # M9 (1.19.3): "done" only when every file read WAS proven; a read that could prove
+                      # nothing (a Mac's buffered read) or only part is said as it is
+                      "check": ("later" if r.get("sourceCheckLater") else
+                                (None if not sc.get("files") else
+                                 "done" if sc.get("proven") == sc.get("files") and not sc.get("mismatch")
+                                 else "unproven")),
+                      "checkProven": sc.get("proven"), "checkFiles": sc.get("files"),
                       "rehashOnly": bool(r.get("rehashOnly")), "roofOverride": r.get("roofOverride"),
                       "seconds": r.get("seconds")})
     roof = roof_rows[-1] if roof_rows else {}

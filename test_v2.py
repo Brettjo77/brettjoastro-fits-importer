@@ -1179,10 +1179,12 @@ r = S17.run(stdin="y\n", extra_env={"ASTRO_STDIN_PROMPTS": "1"})
 led = S17.ledger()
 sent = [e for e in led["files"].values() if e.get("sourceType") == "stack"
         and e.get("target") == "M 27"]
-check("S17 changed stack re-copied atomically and re-verified",
-      os.path.getsize(sdst) == newsize and newsize > size0, r.stdout[-400:])
+sdst2 = sdst[:-4] + "__r2.fit"       # 1.19.3 (C3): the earlier copy is never replaced; the new one goes beside it
+check("S17 changed stack copied again and re-verified, beside the earlier copy (which is not replaced)",
+      os.path.isfile(sdst2) and os.path.getsize(sdst2) == newsize and newsize > size0
+      and os.path.getsize(sdst) == size0, r.stdout[-400:])
 check("S17 ledger updated to the camera's new stack bytes",
-      len(sent) == 1 and sent[0].get("size") == os.path.getsize(sdst)
+      len(sent) == 1 and sent[0].get("size") == newsize and sent[0].get("filename") == os.path.basename(sdst2)
       and sent[0].get("verifiedAtImport"), str(sent))
 check("S17 with the refreshed stack proven, Yes clears the folder",
       not os.path.isdir(os.path.join(S17.myworks, "M 27_sub"))
@@ -1683,7 +1685,8 @@ H4 = s22_env("S22e")
 H4.add_seestar_sub("M 27", "20260923-213000", creator="Seestar S50 Pro")
 stk = H4.add_seestar_stack("M 27", 1, "20260923-213500", creator="Seestar S50 Pro")
 H4.run("--no-ship", stdin="n\n", extra_env=Y22)
-data = bytearray(open(stk, "rb").read()); data[-50:] = b"R" * 50
+h4_first = open(stk, "rb").read()
+data = bytearray(h4_first); data[-50:] = b"R" * 50
 open(stk, "wb").write(bytes(data))
 later = os.path.getmtime(stk) + 1234   # not a whole quarter-hour (that reads as a DST/travel shift)
 os.utime(stk, (later, later))                       # re-saved at the end of the session
@@ -1692,8 +1695,47 @@ check("S22 a stack re-saved at the same size shows as new work (H4)",
       "ASIAIR-SCAN|COUNT|1" in r.stdout, r.stdout[:300])
 r = H4.run("--no-ship", stdin="y\n", extra_env=Y22)
 mac = os.path.join(H4.sdest50p, "M 27 - Dumbbell Nebula", os.path.basename(stk))
-check("S22 ...the import copies the NEW bytes before the SAFE clear",
-      os.path.isfile(mac) and open(mac, "rb").read() == bytes(data), r.stdout[-300:])
+mac2 = mac[:-4] + "__r2.fit"
+check("S22 ...the import copies the NEW bytes before the SAFE clear, BESIDE the earlier stack: the first "
+      "copy is not replaced (C3, 1.19.3)",
+      os.path.isfile(mac2) and open(mac2, "rb").read() == bytes(data)
+      and open(mac, "rb").read() == h4_first, r.stdout[-300:])
+h4_row = [e for e in H4.ledger()["files"].values() if e.get("sourceType") == "stack"]
+check("S22 ...and the ledger row names the copy it proves (filename = the name on this computer, "
+      "cameraFilename = the camera's, the new hash)",
+      len(h4_row) == 1 and h4_row[0]["filename"] == os.path.basename(mac2)
+      and h4_row[0].get("cameraFilename") == os.path.basename(stk)
+      and h4_row[0]["sha256"] == hashlib.sha256(bytes(data)).hexdigest(), str(h4_row))
+r = H4.run("--scan-only")
+check("S22 ...and nothing is new on the next scan (it is not copied a third time)",
+      "ASIAIR-SCAN|COUNT|0" in r.stdout or "Nothing new" in r.stdout, r.stdout[:300])
+
+# C3 (1.19.3) — a verified copy never replaces a file that is already at its
+# destination: other bytes there are left alone and the frame is NOT recorded
+# (so its camera copy can never be cleared); the same bytes are taken as the copy
+C3 = s22_env("S22c3")
+s22_sub(C3, "M 27", "20260923-213000", "Seestar S50 Pro", "c3")
+C3.run("--no-ship", stdin="n\n", extra_env=Y22)
+c3_day = os.path.join(C3.sdest50p, "M 27 - Dumbbell Nebula", "M 27_sub Day 1")
+c3_b = s22_sub(C3, "M 27", "20260923-213100", "Seestar S50 Pro", "c3")
+c3_c = s22_sub(C3, "M 27", "20260923-213200", "Seestar S50 Pro", "c3")
+c3_hand = os.path.join(c3_day, os.path.basename(c3_b))
+with open(c3_hand, "wb") as f:
+    f.write(b"a file Brett put here by hand" * 100)
+shutil.copy2(c3_c, os.path.join(c3_day, os.path.basename(c3_c)))        # the same bytes, already there
+r = C3.run("--no-ship", stdin="y\n", extra_env=Y22)
+c3_rows = {e["filename"]: e for e in C3.ledger()["files"].values()}
+check("C3 a different file already at a frame's destination is left exactly as it is; the frame is not "
+      "recorded, the import says so, and its camera copy is not cleared",
+      open(c3_hand, "rb").read() == b"a file Brett put here by hand" * 100
+      and os.path.basename(c3_b) not in c3_rows and os.path.isfile(c3_b)
+      and "left as it is" in (r.stdout + r.stderr)
+      and not [n for n in os.listdir(c3_day) if n.endswith(".partial")],
+      (r.stdout + r.stderr)[-500:] + str(sorted(c3_rows)))
+check("C3 ...and the same bytes already there are taken as the copy: recorded with their hash, verified",
+      c3_rows.get(os.path.basename(c3_c), {}).get("sha256") == hashlib.sha256(open(c3_c, "rb").read()).hexdigest()
+      if os.path.isfile(c3_c) else
+      c3_rows.get(os.path.basename(c3_c), {}).get("verifiedAtImport") is True, str(c3_rows.get(os.path.basename(c3_c))))
 
 # C4 (1.19.3) — the clear reads every file again at the moment of deletion: a
 # camera file whose BYTES are not the ones the ledger row was written from is
@@ -8397,14 +8439,15 @@ _sf2_calls = {pat: sorted({_sf2_owner(mm.start()) for mm in re.finditer(pat, _sf
 _sf2_json = re.findall(r"_write_json_file\(([^,]+),", _sf2src)
 check("SF2 the Starfront section's source holds no delete and no write aimed at a share: no os.remove, os.unlink, "
       "os.rmdir, shutil.rmtree, shutil.move, shutil.copy, os.truncate or os.utime anywhere in it; os.rename only "
-      "in _sf_local_move, os.makedirs only in _sf_local_makedirs (and for the state folder of the roof log and "
+      "in _sf_local_move (through rename_new, never over a file), os.makedirs only in _sf_local_makedirs (and for the state folder of the roof log and "
       "of the pull's statistics log, 1.10.4), the verified copy only in _sf_local_copy, each behind sf_guard_write; "
       "files opened for writing only those two logs (state folder) and the test-only damage hook; JSON written "
       "only to the state folder and the receipt",
       lambda: not any(tok in _sf2src for tok in ("os.remove(", "os.unlink(", "os.rmdir(", "os.removedirs(", "shutil.rmtree(",
                                                  "shutil.move(", "shutil.copy", "os.truncate(", "os.utime(", ".unlink(",
                                                  "send2trash", "os.walk(", "os.listdir("))
-      and _sf2_calls[r"os\.rename\("] == ["_sf_local_move"] and _sf2_calls[r"os\.replace\("] == [] and _sf2_calls[r"os\.mkdir\("] == []
+      and _sf2_calls[r"os\.rename\("] == []          # 1.19.3: the move asks rename_new, which never replaces a file
+      and "rename_new(src, dst)" in _sf2src[_sf2src.index("def _sf_local_move"):_sf2src.index("def sf_is_own_copy")] and _sf2_calls[r"os\.replace\("] == [] and _sf2_calls[r"os\.mkdir\("] == []
       and _sf2_calls[r"os\.makedirs\("] == ["_sf_local_makedirs", "read_roof", "sf_stats_say"]
       and _sf2_calls[r"copy_file_verified\("] == ["_sf_local_copy"]
       and _sf2_calls[r"\bopen\(.*[\"'](?:[wax]|r\+)b?\+?[\"']"] == ["_sf_test_damage", "read_roof", "sf_stats_say"]
@@ -8568,6 +8611,33 @@ check("SF2 ...a later pull fetches that file afresh and proves the new copy, the
       and _sm_row2["sourceRehashed"] is True and _sm_row2["clearBlocked"] == "source-mismatch"
       and _sm_row2["earlier"][0]["sha256"] == _sm_old and len(_sm_row2["sourceMismatches"]) == 1,
       json.dumps(_sm2)[:500] + json.dumps(_sm_row2)[:700])
+# H8 (1.19.3): the set-aside moves only the importer's OWN copy, proven by the
+# ledger row's size and hash. A file Brett put at that place is never moved,
+# and the message does not say that it was.
+_h8_src = os.path.join(SFR.mw, "M 82_sub", "Light_M 82_30.0s_IRCUT_20261105-210000.fit")
+_h8_led = SFR.ledger()
+_h8_key = next(k for k in _h8_led["files"] if "M 82" in k and "210000" in k)
+for _k in ("sourceRehashed", "sourceSha256", "sourceRehashedAt"):
+    _h8_led["files"][_h8_key].pop(_k, None)
+with open(os.path.join(SFR.state, "ledger.json"), "w") as f:
+    json.dump(_h8_led, f)
+_h8_local = os.path.join(_h8_led["files"][_h8_key]["dest"], _h8_led["files"][_h8_key]["filename"])
+with open(_h8_local, "wb") as f:
+    f.write(b"Brett's own file, put here by hand " * 50)
+_h8_stat = os.stat(_h8_src)
+with open(_h8_src, "r+b") as f:
+    f.seek(100); f.write(b"Y")
+os.utime(_h8_src, ns=(_h8_stat.st_atime_ns, _h8_stat.st_mtime_ns))
+_h8 = SFR.run("--starfront-pull", "M 82", "--rehash-only", extra_env=SFP_DAY_ENV)
+_h8_row = SFR.ledger()["files"][_h8_key]
+check("H8 a source mismatch where the file at the copy's place is NOT the importer's copy (other bytes): that "
+      "file is left exactly where it is, nothing goes to _Quarantine for it, the row is still blocked for a "
+      "clear, and the message says nothing was moved",
+      lambda: open(_h8_local, "rb").read() == b"Brett's own file, put here by hand " * 50
+      and _h8_row["clearBlocked"] == "source-mismatch" and _h8_row["sourceMismatches"][-1]["setAside"] is None
+      and "Nothing was moved" in _h8.stdout and "210000.fit: read again" in _h8.stdout
+      and "was moved (not deleted)" not in _h8.stdout.split("210000.fit: read again", 1)[1].split("\n", 1)[0],
+      _h8.stdout[-900:] + json.dumps(_h8_row)[:500])
 shutil.rmtree(SFR.root, ignore_errors=True)
 
 # ── the ship: each camera to its own archive root, both ways ──
@@ -10477,7 +10547,7 @@ _hf_src = open(SCRIPT, encoding="utf-8").read()
 _hf_sec = _hf_src[_hf_src.index("# ── 1.19.0: the finals harvest"):_hf_src.index("def _final_target(contract, stem, subs):")]
 check("HF (1.19.0) with no folder for that telescope under Final Astro Images the project is left alone and told how "
       "to make one (no folder is guessed or made); with Final Astro Images not there the run stops before looking at "
-      "any project; and the harvest's own code holds no delete, move or overwrite call at all, and exactly one rename: "
+      "any project; and the harvest's own code holds no delete, move or overwrite call at all, and exactly one rename (one that refuses a taken name): "
       "of the copy this run has just written, onto its real name",
       lambda: _h6.returncode == 0 and "LDN 1295: left alone. No folder under" in _h6.stdout + _h6.stderr
       and "Make one there" in _h6.stdout + _h6.stderr
@@ -10485,7 +10555,8 @@ check("HF (1.19.0) with no folder for that telescope under Final Astro Images th
       and _h7.returncode == 1 and "Final Astro Images isn't there" in _h7.stdout + _h7.stderr
       and "Looking for finished pictures" not in _h7.stdout
       and not re.search(r"os\.(remove|unlink|rmdir|replace|truncate|chmod)\(|shutil\.(rmtree|move|copy)", _hf_sec)
-      and _hf_sec.count("os.rename(") == 1 and "os.rename(_win_long(part), _win_long(dst))" in _hf_sec
+      and _hf_sec.count("os.rename(") == 0 and _hf_sec.count("rename_new(") == 1
+      and "rename_new(_win_long(part), _win_long(dst))" in _hf_sec
       and '"wb"' not in _hf_sec and "'wb'" not in _hf_sec and '"w"' not in _hf_sec,
       (_h6.stdout + _h6.stderr + _h7.stdout + _h7.stderr)[-1200:])
 # 1.19.1: project folders made by hand (P:\LDN 1295 before the workbench is moved), the same bytes already there, the Giraffe
@@ -10731,7 +10802,8 @@ check("HF2 the clean-up report's gates, one at a time: a frame counts as verifie
       lambda: _hg1["M 31"]["cleanup"]["subs"] == 3 and _hg1["M 31"]["cleanup"]["subsNotVerified"] == 3
       and _hg_ds0.get("status") not in (None, "done")
       and _hg1["LDN 1295"]["cleanup"]["blockedBy"] == [] and _hg1["LDN 1295"]["cleanup"]["wouldClear"] is True
-      and _hg1["Zed 9"]["cleanup"]["blockedBy"] == ["the To process list does not know this project"]
+      and _hg1["Zed 9"]["cleanup"]["blockedBy"][0] == "the To process list does not know this project"
+      and all("does not know" in b for b in _hg1["Zed 9"]["cleanup"]["blockedBy"])     # 1.19.3: its unknown name is said too
       and _hg1["M 31"]["cleanup"]["wouldClear"] is False and _hg1["Zed 9"]["cleanup"]["wouldClear"] is False,
       json.dumps({k: v.get("cleanup") for k, v in _hg1.items()})[:1800])
 _g2 = HG.run("--harvest-finals", extra_env=_hg_env)
@@ -10770,12 +10842,14 @@ _hg_c = probe(HG.env,
     "out['sameDir'] = sorted(os.listdir(d))\n"
     # 2. a file that appears under the chosen name between the look and the write is never written over
     "open(os.path.join(d, 'r final.jpg'), 'wb').write(b'someone else got there first')\n"
-    "real = m.os.path.exists\n"
-    "m.os.path.exists = lambda p: False if str(p).endswith('r final.jpg') else real(p)\n"
+    # (M5, 1.19.3: the test used to hide the file from os.path.exists, which the copy never asks; it hides it
+    # from lexists, the look the copy does make, so only a rename that refuses a taken name can save the file)
+    "real = m.os.path.lexists\n"
+    "m.os.path.lexists = lambda p: False if str(p).endswith('r final.jpg') else real(p)\n"
     "try:\n"
     "    out['race'] = m._harvest_copy(src, d, 'r final.jpg', False, index={})\n"
     "finally:\n"
-    "    m.os.path.exists = real\n"
+    "    m.os.path.lexists = real\n"
     "out['raceBytes'] = open(os.path.join(d, 'r final.jpg'), 'rb').read().decode()\n"
     # 3. a copy that reads back differently is a failure, said so, and the next run writes a fresh one beside it
     "real_copy = m._copy_new\n"
@@ -10790,11 +10864,12 @@ check("HF2 the copy itself: the same name with the same bytes is 'there' even wi
       "stand); a copy that reads back differently is 'failed' with the reason and left as a .harvest-partial, never "
       "under the picture's name, so the next run writes the picture under its real name",
       lambda: _hg_c["same"]["did"] == "there" and _hg_c["same"]["as"].endswith("c final.jpg") and _hg_c["sameDir"] == ["c final.jpg"]
-      and _hg_c["race"]["as"] != "r final.jpg" and _hg_c["raceBytes"] == "someone else got there first"
+      and _hg_c["race"]["did"] == "failed" and "another program made" in _hg_c["race"]["why"]
+      and _hg_c["raceBytes"] == "someone else got there first"
       and _hg_c["bad"]["did"] == "failed" and "read back differently" in _hg_c["bad"]["why"] and _hg_c["bad"]["partial"].endswith(".harvest-partial")
       and _hg_c["again"]["did"] == "copied" and _hg_c["again"]["as"] == "b final.jpg"
-      and sum(n.endswith(".harvest-partial") for n in _hg_c["dir"]) == 1
-      and [n for n in _hg_c["dir"] if not n.endswith(".harvest-partial")] == ["b final.jpg", "c final.jpg", "r final v2.jpg", "r final.jpg"],
+      and sum(n.endswith(".harvest-partial") for n in _hg_c["dir"]) == 2        # the race's and the damaged one's
+      and [n for n in _hg_c["dir"] if not n.endswith(".harvest-partial")] == ["b final.jpg", "c final.jpg", "r final.jpg"],
       json.dumps(_hg_c)[:1500])
 # the nightly: the harvest is a step of --pc-nightly, only with Final Astro Images there, and a project left alone is not a failed night
 HFN = pl_pc_env("HFN", {"a": pl_snap_row("M 31", "M 31", "2026-09-01", "aa" * 32)})
@@ -10922,7 +10997,11 @@ check("HG (1.19.2) a second night reads no picture again (the hashes are remembe
       "else, and exits 0 though projects were left alone; the clean-up report counts the frame, not its JPEG preview "
       "(never sent to the archive), so a preview blocks nothing",
       lambda: _hg2.returncode == 0 and "1 final copied" in _hg2.stdout + _hg2.stderr
-      and _hg_last2.get("bytesRead") == len(b"locked away")
+      # 1.19.3 (M1): besides the one new picture, only the finals of projects about to be called clear are
+      # read, each and its copy once, in this run; nothing else is read again
+      and _hg_last2.get("bytesRead") == len(b"locked away") + 2 * sum(
+          f["bytes"] for e in _hg_last2["projects"] if (e.get("cleanup") or {}).get("finalsRead")
+          for f in e["finals"] if f["did"] == "there")
       and [x for x in hf_tree(HG.finals) if "M 2" not in x[0]] == [x for x in _hg_tree1 if "M 2" not in x[0]]
       and _hg_m1e["cleanup"]["subs"] == 1 and _hg_m1e["cleanup"]["previews"] == 1 and _hg_m1e["cleanup"]["subsNotVerified"] == 0,
       (_hg2.stdout + _hg2.stderr)[-1200:] + json.dumps(_hg_m1e.get("cleanup")))
@@ -13521,6 +13600,173 @@ _r14m = probe(dict(R14.env, ASTRO_HARVEST_ROOTS=";".join([_r14in, _r14arch, _r14
 check("M3r a hand root inside a landing folder or the archive is not looked at (and said); one beside them still is",
       lambda: _r14m["found"] == ["Giraffe"] and sum("or inside one: not looked at" in x for x in _r14m["problems"]) == 2,
       json.dumps(_r14m)[:600])
+
+# ── the harvest findings (M1, M2, M6), each from a small harvest run in a child ──
+_R14_HX = (
+    "import hashlib, time, shutil\n"
+    "R = m.TEST_ROOT; FIN = os.path.join(R, 'finals'); HAND = os.path.join(R, 'pdrive')\n"
+    "SFDEST = m.SEESTAR_DEST_S50PRO_STARFRONT; OLD = time.time() - 3 * 86400\n"
+    "SF = ('ZWO Seestar S50 Pro (Starfront)', 'Seestar S50 Pro (Starfront)'); S30 = ('ZWO Seestar S30 Pro', 'Seestar S30 Pro')\n"
+    "def final(path, data):\n"
+    "    os.makedirs(os.path.dirname(path), exist_ok=True)\n"
+    "    open(path, 'wb').write(data); os.utime(path, (OLD, OLD))\n"
+    "def frame(folder, name, i, cam, rows, target=None, night='2026-11-05'):\n"
+    "    os.makedirs(folder, exist_ok=True)\n"
+    "    fn = f\"Light_{name}_30.0s_IRCUT_{night.replace('-', '')}-21{i:04d}.fit\"\n"
+    "    data = f'{name}{i}{cam[0]}'.encode() * 10\n"
+    "    open(os.path.join(folder, fn), 'wb').write(data)\n"
+    "    rows[f'{name}/{cam[1]}/{fn}'] = {'filename': fn, 'target': target or name, 'displayName': target or name,\n"
+    "        'night': night, 'sourceType': 'sub', 'exposureSeconds': 30.0, 'size': len(data),\n"
+    "        'sha256': hashlib.sha256(data).hexdigest(), 'device': 'seestar', 'camera': cam[0], 'scope': cam[1],\n"
+    "        'dest': folder, 'archiveLocation': f'X/{name}/{fn}', 'archiveVerifiedAt': '2026-11-07T04:00:00Z'}\n"
+    "def ledger(rows):\n"
+    "    os.makedirs(m.STATE_DIR, exist_ok=True)\n"
+    "    json.dump({'version': 1, 'calibration': {}, 'files': rows}, open(os.path.join(m.STATE_DIR, 'ledger.json'), 'w'))\n"
+    "def brief(r):\n"
+    "    return [{'project': e['project'], 'skipped': e.get('skipped'), 'did': [f['did'] for f in e['finals']],\n"
+    "             'clear': (e.get('cleanup') or {}).get('wouldClear'), 'blocked': (e.get('cleanup') or {}).get('blockedBy')}\n"
+    "            for e in r['projects']]\n"
+    "rows = {}\n")
+def r14_harvest_env(tag):
+    e = teh.Env(tag, asiair=False, seestar=True)
+    fin, hand = os.path.join(e.root, "finals"), os.path.join(e.root, "pdrive")
+    for d in ("S50 Pro at Starfront", "S30 Pro"):
+        os.makedirs(os.path.join(fin, d))
+    os.makedirs(hand)
+    shutil.copytree(os.path.join(os.path.dirname(SCRIPT), "contract"), os.path.join(e.root, "contract"))
+    return dict(e.env, ASTRO_FINALS_DIR=fin, ASTRO_HARVEST_ROOTS=hand,
+                ASTRO_CONTRACT_DIR=os.path.join(e.root, "contract"),
+                SEESTAR_DEST_S50PRO_STARFRONT=os.path.join(e.root, "dest", "Seestar S50 Pro (Starfront)"))
+_r14m1 = probe(r14_harvest_env("R14m1"), _R14_HX +
+    "proj = os.path.join(SFDEST, 'LDN 1295')\n"
+    "for i in range(2): frame(os.path.join(proj, 'LDN 1295_sub Day 1'), 'LDN 1295', i, SF, rows)\n"
+    "final(os.path.join(proj, 'LDN 1295 final.tif'), b'THE REAL PICTURE ' * 100)\n"
+    "ledger(rows)\n"
+    "one = m.run_harvest_finals(m.State())\n"
+    "dst = os.path.join(FIN, 'S50 Pro at Starfront', 'LDN 1295', 'LDN 1295 final.tif')\n"
+    "st = os.stat(dst); b = bytearray(open(dst, 'rb').read()); b[5:9] = b'ROT!'\n"
+    "open(dst, 'r+b').write(bytes(b)); os.utime(dst, ns=(st.st_atime_ns, st.st_mtime_ns))\n"      # same size, same date
+    "two = m.run_harvest_finals(m.State())\n"
+    "sys.stdout.flush(); print(); print(json.dumps({'one': brief(one), 'two': brief(two), 'twoOk': two['ok'], 'read': two['bytesRead']}))\n")
+check("M1r a copy in Final Astro Images that rots (same size, same date) is no longer vouched for by the remembered "
+      "hash: before a project is called clear its finals and their copies are read in that run, the damaged one "
+      "blocks 'would clear' and the run says so; the clean first run still clears",
+      lambda: _r14m1["one"][0]["clear"] is True and _r14m1["two"][0]["clear"] is False
+      and any("did not read the same" in b for b in _r14m1["two"][0]["blocked"]) and _r14m1["twoOk"] is False
+      and _r14m1["read"] > 0, json.dumps(_r14m1)[:900])
+_r14m2e = r14_harvest_env("R14m2")
+_r14m2 = probe(_r14m2e, _R14_HX +
+    "g = os.path.join(HAND, 'Giraffe')\n"         # by hand: 3 Starfront frames sort first, then 40 S30 Pro frames
+    "for i in range(3): frame(g, 'AAA Giraffe', i, SF, rows, target='LDN 1295')\n"
+    "for i in range(40): frame(os.path.join(g, 'lights'), 'LDN 1295', i, S30, rows)\n"
+    "final(os.path.join(g, 'Giraffe_Nebula_Final_V1.jpg'), b'the giraffe, mostly S30 Pro data')\n"
+    "ledger(rows)\n"
+    "r = m.run_harvest_finals(m.State())\n"
+    "sys.stdout.flush(); print(); print(json.dumps({'r': brief(r), 'copied': r['copied'],\n"
+    "    'fin': sorted(fn for _d, _s, fns in os.walk(FIN) for fn in fns)}))\n")
+check("M2r a hand-made folder with frames of two telescopes is left alone whichever frames sort first (every "
+      "frame's ledger rows are looked at, by name and size, before any is hashed): nothing is copied",
+      lambda: "more than one telescope" in (_r14m2["r"][0]["skipped"] or "") and _r14m2["copied"] == 0
+      and _r14m2["fin"] == [], json.dumps(_r14m2)[:700])
+_r14m6 = probe(r14_harvest_env("R14m6"), _R14_HX +
+    "proj = os.path.join(SFDEST, 'M 31')\n"       # one landing folder, two objects: M 31 finished, M 33 not
+    "for i in range(3): frame(os.path.join(proj, 'M 31_sub Day 1'), 'M 31', i, SF, rows)\n"
+    "for i in range(2): frame(os.path.join(proj, 'M 31_sub Day 2'), 'M 33', i, SF, rows, night='2026-11-06')\n"
+    "final(os.path.join(proj, 'M 31 final.jpg'), b'andromeda, finished')\n"
+    "ledger(rows)\n"
+    "r = m.run_harvest_finals(m.State())\n"
+    "sys.stdout.flush(); print(); print(json.dumps({'r': brief(r)}))\n")
+check("M6r a folder holding a finished object's frames AND another object's is not 'would clear': the other "
+      "object's state blocks it, by name",
+      lambda: _r14m6["r"][0]["did"] == ["copied"] and _r14m6["r"][0]["clear"] is False
+      and any("M 33" in b and "not Done" in b for b in _r14m6["r"][0]["blocked"]), json.dumps(_r14m6)[:700])
+# M7 — a wide-field frame whose header disagrees with the guess: a taken name gets a free one; a move that
+# fails leaves the frame unrecorded (flagged for the pull's problems), never recorded under the guess
+_r14m7 = probe(R14.env,
+    "base = os.path.join(m.TEST_ROOT, 'wf'); a, b = os.path.join(base, 'A'), os.path.join(base, 'B')\n"
+    "os.makedirs(a); os.makedirs(b)\n"
+    "m.STARFRONT_SHARE = os.path.join(m.TEST_ROOT, 'no-share'); m.STARFRONT_ROOF_SHARE = ''\n"
+    "m.sf_read_header = lambda p: {'OBJECT': 'NGC 2182', 'WIDECAM': 1, 'EXPTIME': 10.0}\n"
+    "def place(t, obj): t.update(destDir=b, dst=os.path.join(b, t['filename']), pairedDso=obj)\n"
+    "def item(n):\n"
+    "    open(os.path.join(a, n), 'wb').write(b'frame ' + n.encode())\n"
+    "    return {'filename': n, 'rel': 'MyWorks/MilkyWay_sub/' + n, 'dst': os.path.join(a, n), 'destDir': a,\n"
+    "            'pairedDso': 'M 33', 'pairedBy': 'time'}\n"
+    "open(os.path.join(b, 'x.fit'), 'wb').write(b'already here')\n"
+    "one = item('x.fit'); m.sf_wide_confirm(one, {'place': place})\n"
+    "real = m._sf_local_move\n"
+    "def broken(s, d): raise PermissionError(13, 'Access is denied', d)\n"
+    "m._sf_local_move = broken\n"
+    "two = item('y.fit'); m.sf_wide_confirm(two, {'place': place})\n"
+    "print(json.dumps({'one': {k: one.get(k) for k in ('filename', 'cameraFilename', 'pairedDso', 'pairedBy', 'wideMoveFailed')},\n"
+    "    'kept': open(os.path.join(b, 'x.fit'), 'rb').read().decode(), 'b': sorted(os.listdir(b)), 'a': sorted(os.listdir(a)),\n"
+    "    'two': {k: two.get(k) for k in ('filename', 'pairedDso', 'wideMoveFailed')}}))\n")
+check("M7r a wide-field frame whose header names another target: with its name taken there it goes beside that "
+      "file under a free name (the file there untouched); when the move fails it is flagged so the pull does not "
+      "record it under the guessed target",
+      lambda: _r14m7["one"]["filename"] == "x__r2.fit" and _r14m7["one"]["cameraFilename"] == "x.fit"
+      and _r14m7["one"]["pairedDso"] == "NGC 2182" and not _r14m7["one"]["wideMoveFailed"]
+      and _r14m7["kept"] == "already here" and _r14m7["b"] == ["x.fit", "x__r2.fit"] and _r14m7["a"] == ["y.fit"]
+      and "could not be moved" in (_r14m7["two"]["wideMoveFailed"] or "") and _r14m7["two"]["pairedDso"] == "M 33",
+      json.dumps(_r14m7)[:800])
+# M8 — subs with no exposure known make the hours a lower bound, flagged; hours with no night are in the total
+_r14m8 = probe(R14.env,
+    "files, inv = {}, {}\n"
+    "def sub(n, exp, night):\n"
+    "    rel = f'MyWorks/M 81_sub/{n}.fit'; files[rel] = (100, 1, 'M 81', 'subs')\n"
+    "    inv[rel] = {'exp': exp, 'night': night, 'stamp': n, 'filter': 'IRCUT'}\n"
+    "sub('a', 3600.0, '2026-11-04'); sub('b', 3600.0, '2026-11-04'); sub('c', None, '2026-11-05'); sub('d', 3600.0, None)\n"
+    "p = m.sf_build_projects(files, inv, {}, m.load_contract(), {}, m.STARFRONT_TZ, '2026-11-06', {})[0]\n"
+    "files2 = {k: v for k, v in files.items() if not k.endswith('c.fit')}\n"
+    "q = m.sf_build_projects(files2, inv, {}, m.load_contract(), {}, m.STARFRONT_TZ, '2026-11-06', {})[0]\n"
+    "print(json.dumps({k: [p.get(k), q.get(k)] for k in ('hours', 'flags', 'subsWithoutExposure', 'subsWithoutNight', 'flagNotes')}))\n")
+check("M8r a sub with no exposure known flags the project 'hours-incomplete' (with the count, in words) and a sub "
+      "with an exposure and no night is in the total; with every exposure known there is no flag",
+      lambda: _r14m8["hours"] == [3.0, 3.0] and "hours-incomplete" in _r14m8["flags"][0]
+      and "hours-incomplete" not in _r14m8["flags"][1] and _r14m8["subsWithoutExposure"] == [1, 0]
+      and _r14m8["subsWithoutNight"] == [1, 1] and "1 of its 4 subs" in _r14m8["flagNotes"][0]["hours-incomplete"],
+      json.dumps(_r14m8)[:700])
+# M9 — Recent pulls: the second read is 'done' only when every file read was proven
+_r14m9 = probe(R14.env,
+    "os.makedirs(m.STATE_DIR, exist_ok=True)\n"
+    "rows = [{'project': 'A', 'at': '2026-12-01T10:00:00Z', 'sourceCheck': {'files': 6, 'proven': 0}},\n"
+    "        {'project': 'B', 'at': '2026-12-01T11:00:00Z', 'sourceCheck': {'files': 6, 'proven': 6}},\n"
+    "        {'project': 'C', 'at': '2026-12-01T12:00:00Z', 'sourceCheck': None, 'sourceCheckLater': True}]\n"
+    "open(m.sf_state_path(m.SF_PULLS_LOG), 'w').write(''.join(json.dumps(r) + chr(10) for r in rows))\n"
+    "print(json.dumps({q['project']: [q['check'], q.get('checkProven'), q.get('checkFiles')] for q in m.starfront_page_doc()['pulls']}))\n")
+check("M9r Recent pulls says 'done' for a second read only when every file read was proven; one that proved "
+      "nothing is 'unproven' with its numbers (0 of 6); 'later' is unchanged",
+      lambda: _r14m9 == {"A": ["unproven", 0, 6], "B": ["done", 6, 6], "C": ["later", None, None]},
+      json.dumps(_r14m9)[:500])
+check("M9r ...and the panel's page shows that as a warning, not as 'read again from the telescope'",
+      lambda: 'q.check==="unproven"' in open(os.path.join(os.path.dirname(SCRIPT), "astro-app.py"), encoding="utf-8").read()
+      and "Second read proved" in open(os.path.join(os.path.dirname(SCRIPT), "astro-app.py"), encoding="utf-8").read())
+# H9 — the share guard goes by the place, not by its spelling
+_r14h9 = probe(R14.env,
+    "share = os.path.join(m.TEST_ROOT, 'h9share'); os.makedirs(os.path.join(share, 'MyWorks'))\n"
+    "m.STARFRONT_SHARE = share; m.STARFRONT_ROOF_SHARE = ''\n"
+    "alias = os.path.join(m.TEST_ROOT, 'Z')\n"
+    "try:\n"
+    "    os.symlink(share, alias, target_is_directory=True); linked = True\n"
+    "except (OSError, NotImplementedError, AttributeError):\n"
+    "    linked = False\n"
+    "def tried(p):\n"
+    "    try:\n"
+    "        m.sf_guard_write(p); return 'allowed'\n"
+    "    except m.StarfrontRefused:\n"
+    "        return 'refused'\n"
+    "home = os.path.join(m.TEST_ROOT, 'dest', 'S50P'); os.makedirs(home)\n"
+    "print(json.dumps({'linked': linked, 'own': tried(os.path.join(share, 'MyWorks', 'x.fit')),\n"
+    "    'alias': tried(os.path.join(alias, 'MyWorks', 'x.fit')) if linked else 'refused',\n"
+    "    'aliasNew': tried(os.path.join(alias, 'New folder', 'deep', 'x.fit')) if linked else 'refused',\n"
+    "    'home': tried(os.path.join(home, 'M 31', 'x.fit'))}))\n")
+if _r14h9.get("linked") is False:
+    skip("H9r the share under another name is refused (this computer cannot make a folder link)")
+else:
+    check("H9r the telescope's share reached under another name (a link standing in for a mapped drive) is refused "
+          "like the share itself, a folder not yet made under it too; this computer's own folder is still allowed",
+          lambda: _r14h9 == {"linked": True, "own": "refused", "alias": "refused", "aliasNew": "refused", "home": "allowed"},
+          json.dumps(_r14h9)[:500])
 
 summary()
 sys.exit(1 if FAIL else 0)

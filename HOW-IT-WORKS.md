@@ -91,7 +91,11 @@ will only ever offer to delete a camera folder when **every single file in
 it** is proven: copied to your Mac and fingerprint-checked there at import,
 by *this* camera (two Seestars can write files with identical names), and
 unchanged on the camera since — a stack the camera re-saved is copied again
-first. One unproven file makes the whole folder NOT SAFE. That's what the
+first, beside the earlier copy (as `<name>__r2.fit`; no copy ever replaces a
+file that is already there). When you say Yes, every file is read again on
+the camera and compared with its fingerprint before it is deleted (1.19.3),
+which takes about as long as the copy did. One unproven file makes the whole
+folder NOT SAFE. That's what the
 word SAFE means in the offer. The default answer is always No; nothing is
 deleted without your explicit Yes. You get the offer after an import, and
 any time after that from **clear…** on a row the panel shows as backed up.

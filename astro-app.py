@@ -4346,7 +4346,7 @@ function sfPageHtml(doc, opts){
   else{
     h+=`<div class="sfwide"><table class="sftable sfpulls"><thead><tr><th scope="col">When</th><th scope="col">Project</th><th scope="col">Copied</th><th scope="col" class="hide-narrow">Speed</th><th scope="col">How it ended</th></tr></thead><tbody>`;
     pulls.forEach(q=>{
-      const ended=q.stopped?`<span class="sfwarnc">${q.byUser?"Stopped by you":"Stopped: "+sfpEsc(q.stoppedWhy||"")}</span>`:(q.problems?`<span class="sfbad">${sfpN(q.problems)} file${sfpS(q.problems)} with problems</span>`:`<span class="sfgood">Clean</span>`);
+      const ended=q.stopped?`<span class="sfwarnc">${q.byUser?"Stopped by you":"Stopped: "+sfpEsc(q.stoppedWhy||"")}</span>`:(q.problems?`<span class="sfbad">${sfpN(q.problems)} file${sfpS(q.problems)} with problems</span>`:(q.check==="unproven"?`<span class="sfwarnc">Second read proved ${q.checkProven?"only "+sfpN(q.checkProven):"nothing here (0"} of ${sfpN(q.checkFiles||0)}${q.checkProven?"":")"}</span>`:`<span class="sfgood">Clean</span>`));
       const sub=[q.check==="later"?"second read left for later":(q.check==="done"?"read again from the telescope":""),q.roofOverride?"the roof check was off":"",q.seconds?"took "+sfpDur(q.seconds):""].filter(Boolean).join(" · ");
       h+=`<tr><td class="n">${sfpWhen(q.at)}</td><td>${sfpEsc(q.project)}${q.rehashOnly?" <span class=\"sub\">(second read only)</span>":""}</td>`
         +`<td class="n">${q.files!=null?sfpN(q.files)+" file"+sfpS(q.files)+" · "+sfpGB(q.bytes):"n/a"}</td>`

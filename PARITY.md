@@ -46,7 +46,8 @@ way. Every release updates it.
 | Import ASIAir (lights + calibration library) | ✓ | ✓ | engine |
 | Import Seestar S30 / S30 Pro / S50 / S50 Pro | ✓ | ✓ | engine |
 | Byte-for-byte verified copies, ledger, receipts | ✓ | ✓ | engine |
-| SAFE clear (checked again at deletion) | ✓ | ✓ | engine |
+| SAFE clear (checked again at deletion; from 1.19.3 every camera file is read again and its hash compared with the ledger row before it is deleted, and the emptied folder is removed only if it is empty) | ✓ | ✓ | engine |
+| A verified copy never replaces a file already at its destination (1.19.3): the same bytes are taken as the copy, other bytes are left and the frame is not recorded; a re-saved stack goes beside the earlier one as `<name>__r2` | ✓ a hard link claims the name (look-then-rename only on a disk with no hard links, such as exFAT) | ✓ Windows' rename refuses a taken name | engine (`rename_new`) |
 | Discard (typed DISCARD, recorded first) | ✓ | ✓ | engine |
 | JPEG preview rules, one stack per session, Day per night | ✓ | ✓ | engine |
 | Ship to the archive: each frame created under its final name only if that name is free, read back, never deleted, renamed or written over there; "started" and "shipped" rows in the machine's own log (1.7.0, D7) | ✓ over SMB | ✓ local E: | engine |
