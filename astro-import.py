@@ -4157,26 +4157,59 @@ def run_merge_days(state, target_name, day_args):
     movers = [(rel, e) for rel, e in ents if e.get("dayNumber") != into]
     for d in sorted({e["dest"] for _, e in ents}):
         _confine(d, "--merge-days")
-    # pre-flight: every source present, no destination collisions
+    # pre-flight: every source present, no destination collisions — with what
+    # is in the Day already AND among the files coming in (1.19.3; found by
+    # review, 14 Dec 2026: two Days each holding an x.fit both passed against
+    # Day 1, and the second move wrote over the first). Names are compared
+    # without letter case: the Mac's and the PC's disks do not tell x.fit from
+    # X.FIT. The Days must also sit in one project folder (two cameras can
+    # share a target name).
     problems = []
+    try:
+        taken = {n.casefold(): n for n in os.listdir(into_dir)}
+    except OSError as ex:
+        error(f"Merge aborted — nothing was moved: Day {into}'s folder cannot be listed ({ex}).")
+        return
+    coming = {}
     for rel, e in movers:
         src = os.path.join(e["dest"], e["filename"])
-        dst = os.path.join(into_dir, e["filename"])
-        if not os.path.isfile(src):
+        key = e["filename"].casefold()
+        if os.path.dirname(os.path.normpath(e["dest"])) != os.path.dirname(os.path.normpath(into_dir)):
+            problems.append(f"in another project folder, not beside Day {into}: {src}")
+        elif not os.path.isfile(src):
             problems.append(f"missing on disk: {src}")
-        elif os.path.exists(dst):
+        elif key in taken:
             problems.append(f"name collision at destination: {e['filename']}")
+        elif key in coming:
+            problems.append(f"two of the Days being merged each hold a {e['filename']} "
+                            f"({os.path.basename(coming[key])} and {os.path.basename(e['dest'])})")
+        else:
+            coming[key] = e["dest"]
     if problems:
         error(f"Merge aborted — nothing was moved:")
         for pr in problems[:6]:
             error(f"  {pr}")
         return
     old_dirs = sorted({e["dest"] for _, e in movers})
-    for rel, e in movers:
-        shutil.move(os.path.join(e["dest"], e["filename"]),
-                    os.path.join(into_dir, e["filename"]))
-        e["dest"] = into_dir
-        e["dayNumber"] = into
+    moved = 0
+    try:
+        for rel, e in movers:
+            dst = os.path.join(into_dir, e["filename"])
+            if os.path.lexists(dst):      # it appeared since the pre-flight: never over it
+                raise FileExistsError(f"{e['filename']} is now in Day {into}")
+            shutil.move(os.path.join(e["dest"], e["filename"]), dst)
+            e["dest"] = into_dir
+            e["dayNumber"] = into
+            moved += 1
+    except OSError as ex:
+        # the ledger must say where each file IS: keep what was moved, stop there
+        state._dirty = True
+        state.history_event("days-merged", target=target_name,
+                            detail=f"days {days} → Day {into} (stopped part-way)", frames=moved)
+        state.save_ledger()
+        error(f"Merge stopped after {moved} of {len(movers)} frame(s): {ex}. Nothing was written over; "
+              f"the ledger records where each frame is now. Run it again when that is sorted.")
+        return
     for d in old_dirs:
         try:
             ds = os.path.join(d, ".DS_Store")
@@ -9360,10 +9393,17 @@ def run_discard(state, target_name, night=None, reason="", dry_run=False):
     stamp = now_stamp()
     reg = state.ledger.setdefault("discarded", {})
     recs, unread = [], 0
+    seen_as = {}          # path -> (size, mtimeNs) of the bytes that were hashed and recorded (1.19.3)
     for n_done, p in enumerate(files, 1):
         rel = _rel(p, vol)
         try:
+            st0 = os.stat(p)
             sha = sha256_of(p)
+            st1 = os.stat(p)
+            if (st0.st_size, st0.st_mtime_ns) != (st1.st_size, st1.st_mtime_ns):
+                raise OSError("it changed while it was being read")
+            sizes[p] = st1.st_size
+            seen_as[p] = (st1.st_size, st1.st_mtime_ns)
         except OSError as ex:
             unread += 1
             warn(f"Could not read {os.path.basename(p)} ({ex}) — left on the camera")
@@ -9384,9 +9424,34 @@ def run_discard(state, target_name, night=None, reason="", dry_run=False):
     state._dirty = True
     state.save_ledger()
 
+    if TEST_ROOT and os.environ.get("ASTRO_TEST_DISCARD_SWAP"):
+        # a test only: one file is replaced after it was recorded, before the delete
+        for p, _rec in recs:
+            if os.path.basename(p) == os.environ["ASTRO_TEST_DISCARD_SWAP"]:
+                with open(p, "wb") as f:
+                    f.write(b"another file under the same name " * 20)
+    # The second look, at the moment of deletion (1.19.3; found by review, 14
+    # Dec 2026): the record describes the bytes that were hashed. A file that
+    # is not that file any more, a link, a path that now leads off the camera,
+    # or another camera at this place: left where it is, recorded as still on
+    # the camera.
     deleted, deleted_bytes, failed = 0, 0, 0
+    try:
+        now_camera = seestar_model(vol)[1] if os.path.isdir(os.path.join(vol, "MyWorks")) else None
+    except Exception:
+        now_camera = None
+    if now_camera != s["camera"]:
+        error(f"The camera at {vol} is no longer the {scope} that was checked "
+              f"({now_camera or 'nothing readable'}). Nothing was deleted.")
+        failed, recs = len(recs), []
     for p, rec in recs:
         try:
+            st = os.stat(p)
+            if os.path.islink(p) or not os.path.realpath(p).startswith(real_vol) \
+                    or (st.st_size, st.st_mtime_ns) != seen_as.get(p):
+                failed += 1
+                warn(f"{rec['filename']} is not the file that was recorded a moment ago — left on the camera")
+                continue
             os.remove(p)
             rec["stillOnCamera"] = False
             deleted += 1
@@ -21433,6 +21498,16 @@ def sf_page_verdict(name, on, rec, live, ctx=None):
         return "more", f"{not_home:,} file{s(not_home)} not home yet", "pull", ""
     if not files:
         return "stacks", "Nothing here to pull", None, ""
+    if not ar or home < files:
+        # Missing numbers are not zeros (1.19.3; found by review, 14 Dec 2026):
+        # with no archive count for the project (the status file lost, damaged
+        # or without this project), or one that counts fewer files home than
+        # the telescope holds, every "is shipped less than home?" below would
+        # pass on nothing. Each file home by the index has a ledger row the
+        # count includes, so a sound count is never smaller than the files here.
+        return ("uncounted", "Home by the file list, but its archive count is missing or behind: the next "
+                             "pull or archive copy (09:30 and 21:30) counts it. Nothing is known safe to "
+                             "delete until then", None, "")
     if shipped < home:
         return "shipping", "Home: waiting to be filed into the archive (09:30 and 21:30, or the next pull)", None, ""
     if verified < home:
@@ -22113,6 +22188,18 @@ def main():
         finally:
             release_lock()
         sys.exit(1 if res in ("refused", "partial") else 0)
+    if args.dry_run:
+        # --dry-run promises "do nothing". These commands have no preview, so
+        # the pair is refused before anything is touched (1.19.3; found by
+        # review, 14 Dec 2026: each of them ran for real).
+        no_preview = [flag for flag, on in (("--merge-days", args.merge_days), ("--renumber-day", args.renumber_day),
+                                            ("--set-filter", args.set_filter), ("--unbaseline", args.unbaseline),
+                                            ("--skip-target", args.skip_target),
+                                            ("--unskip-target", getattr(args, "unskip_target", None))) if on]
+        if no_preview:
+            error(f"--dry-run is not supported by {no_preview[0]}: it has no preview. Nothing was done. "
+                  f"Run it again without --dry-run to do it for real.")
+            sys.exit(2)
     if args.merge_days:
         if len(args.merge_days) < 3:
             error("--merge-days wants: TARGET DAY DAY ...")

@@ -5,6 +5,7 @@ the actual script as a subprocess with env-redirected paths."""
 
 import sys
 sys.dont_write_bytecode = True   # nothing is written beside the sources
+import hashlib
 import importlib.util
 import json
 import os
@@ -805,6 +806,52 @@ check("S8 --renumber-day renames folder and rewrites ledger",
               if e.get("target") == "M 8" and "20260818" in e.get("filename", "")
               and e.get("sourceType") == "sub"),
       r.stdout[-300:])
+
+# C2 / H5 of the 14 Dec review (1.19.3): two Days that each hold a file of
+# one name are never merged (the second move wrote over the first), letter
+# case does not make two names; and --dry-run is refused by the commands that
+# have no preview, before anything is touched
+def s8_days(tag, names):
+    e = teh.Env(tag, asiair=False, seestar=True)
+    base = os.path.join(e.sdest30, "T"); rows = {}; dirs = {}
+    for day, (fn, data) in names.items():
+        d = os.path.join(base, f"T_sub Day {day}"); os.makedirs(d, exist_ok=True); dirs[day] = d
+        with open(os.path.join(d, fn), "wb") as f:
+            f.write(data)
+        rows[f"MyWorks/T_sub/night{day}/{fn}"] = {
+            "target": "T", "dayNumber": day, "dest": d, "filename": fn, "size": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(), "verifiedAtImport": True, "device": "seestar"}
+    os.makedirs(e.state, exist_ok=True)
+    with open(os.path.join(e.state, "ledger.json"), "w") as f:
+        json.dump({"version": 1, "files": rows, "calibration": {}}, f)
+    return e, dirs
+def s8_tree(dirs):
+    return {day: {n: open(os.path.join(d, n), "rb").read() for n in sorted(os.listdir(d))} if os.path.isdir(d) else None
+            for day, d in dirs.items()}
+for tag, n2, n3 in (("S8c", "x.fit", "x.fit"), ("S8d", "x.fit", "X.FIT")):
+    e8, d8 = s8_days(tag, {1: ("y.fit", b"Y" * 10), 2: (n2, b"night two " * 5), 3: (n3, b"night three" * 5)})
+    before, led_before = s8_tree(d8), e8.ledger()
+    r = e8.run("--merge-days", "T", "1", "2", "3")
+    check(f"C2 two Days each holding {n2} / {n3}: the merge is refused, every file and the ledger as they were",
+          "Merge aborted" in r.stdout + r.stderr and s8_tree(d8) == before and e8.ledger()["files"] == led_before["files"],
+          (r.stdout + r.stderr)[-400:])
+e8, d8 = s8_days("S8e", {1: ("a.fit", b"a" * 9), 2: ("b.fit", b"b" * 9)})
+before = s8_tree(d8)
+r = e8.run("--dry-run", "--merge-days", "T", "1", "2")
+check("H5 --dry-run --merge-days is refused (exit 2) and nothing moves",
+      r.returncode == 2 and "not supported" in r.stdout + r.stderr and s8_tree(d8) == before, (r.stdout + r.stderr)[-300:])
+led8 = open(os.path.join(e8.state, "ledger.json"), "rb").read()
+h5 = [e8.run("--dry-run", *a) for a in (["--renumber-day", "T", "1", "7"], ["--set-filter", "T", "Ha"],
+                                        ["--unbaseline", "T"], ["--skip-target", "T"], ["--unskip-target", "T"])]
+check("H5 ...and so are --renumber-day, --set-filter, --unbaseline, --skip-target and --unskip-target: "
+      "the folders, the ledger and the skip list untouched",
+      all(x.returncode == 2 and "not supported" in x.stdout + x.stderr for x in h5) and s8_tree(d8) == before
+      and open(os.path.join(e8.state, "ledger.json"), "rb").read() == led8
+      and not os.path.exists(os.path.join(e8.state, "skiplist.json")),
+      " | ".join((x.stdout + x.stderr)[-120:] for x in h5))
+r = e8.run("--merge-days", "T", "1", "2")
+check("C2 control: a merge with no clash still works",
+      s8_tree(d8) == {1: {"a.fit": b"a" * 9, "b.fit": b"b" * 9}, 2: None}, (r.stdout + r.stderr)[-300:])
 
 print("\n── Chain S9: two Seestars, one sky (original S30) ────────────")
 S9 = teh.Env("S9", asiair=False, seestar=True)
@@ -1697,6 +1744,21 @@ r = C5d.run("--discard", "M 101", stdin="DISCARD\n",
 c5dl = os.path.join(C5d.myworks, "M 101_sub", "20260923-235959.fit")
 check("C5 ...and the same after a discard",
       os.path.isfile(c5dl) and "Discarded" in r.stdout, r.stdout[-400:])
+
+# H2 of the 14 Dec review (1.19.3) — a file replaced between being recorded and
+# being deleted is left on the camera, and the discard says it was partial
+D2 = s22_env("D2")
+s20_target(D2, "M 101", ["20260923-210000", "20260923-210100"])
+r = D2.run("--discard", "M 101", stdin="DISCARD\n",
+           extra_env=dict(Y20, ASTRO_TEST_DISCARD_SWAP="20260923-210000.fit"))
+d2a = os.path.join(D2.myworks, "M 101_sub", "20260923-210000.fit")
+d2rec = [v for v in D2.ledger().get("discarded", {}).values() if v["filename"] == "20260923-210000.fit"]
+check("H2r a file replaced after it was recorded is NOT deleted by the discard",
+      os.path.isfile(d2a) and open(d2a, "rb").read().startswith(b"another file")
+      and not os.path.exists(os.path.join(D2.myworks, "M 101_sub", "20260923-210100.fit"))
+      and r.returncode == 1 and "not the file that was recorded" in r.stdout, r.stdout[-500:])
+check("H2r ...and its record still says it is on the camera",
+      len(d2rec) == 1 and d2rec[0].get("stillOnCamera") is True, str(d2rec))
 
 # H2 — a ledger-writing command waits for the lock (it never saves over an import)
 H2 = s22_env("S22f")
@@ -11230,6 +11292,23 @@ check("SF9 a sub deleted from the telescope before it came home is kept on the p
       and "none of its 1 sub had been brought home" in _q6d_scan.stdout + _q6d_scan.stderr
       and sfp_status(SFQ)["projects"]["M 51"]["notHomeLoss"]["lost"] == 1,
       json.dumps(_q6d.get("M 51")) + _q6d_scan.stdout[:500] + _q6d_scan.stderr[:300])
+# C1 of the 14 Dec review (1.19.3): missing numbers are not zeros. With the
+# archive count absent, or smaller than the files on the telescope, the page
+# never says Safe, whatever the home index holds.
+_c1 = probe(SFQ.env,
+    "V = lambda *a, **k: list(m.sf_page_verdict(*a, **k))\n"
+    "on = {'files': 100, 'notHome': 0, 'status': 'collecting'}\n"
+    "F = {'fresh': True, 'haveIndex': True, 'needSource': True}\n"
+    "print(json.dumps({\n"
+    " 'norec': V('A', on, {}, {}, F),\n"
+    " 'pulledOnly': V('A', on, {'pulled': {'files': 100}}, {}, F),\n"
+    " 'emptyArchive': V('A', on, {'archive': {}}, {}, F),\n"
+    " 'behind': V('A', on, {'archive': {'home': 60, 'shipped': 60, 'verified': 60, 'sourceChecked': 60}}, {}, F),\n"
+    " 'full': V('A', on, {'archive': {'home': 100, 'shipped': 100, 'verified': 100, 'sourceChecked': 100}}, {}, F),\n"
+    "}))\n")
+check("C1 no archive count, or one behind the files on the telescope, is never 'Safe to delete' (the full count still is)",
+      lambda: all(_c1[k][0] == "uncounted" and "Safe" not in _c1[k][1] for k in ("norec", "pulledOnly", "emptyArchive", "behind"))
+      and _c1["full"][0] == "safe", json.dumps(_c1))
 _q7 = probe(SFQ.env,
     "V = lambda *a, **k: list(m.sf_page_verdict(*a, **k))\n"
     "on = lambda nh, files=10, status='collecting': {'files': files, 'notHome': nh, 'status': status}\n"
