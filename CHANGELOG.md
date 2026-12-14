@@ -37,7 +37,7 @@ Another reviewer read 1.19.2 and listed 24 findings. Each was checked here again
 
 **Mac / Windows:** the same on both. "Never over a file" is asked of the disk itself: Windows' rename refuses a taken name; on the Mac a hard link does, with a look-then-rename only on disks that have no hard links (exFAT). `pc/set-archive-rights.ps1` is now stored the way the others are, so a fresh checkout no longer shows it as changed.
 
-COUNTS_LINE
+1284 end-to-end checks (1003 engine + 281 panel). On Linux here: engine 997 passed, 4 skipped, the two Mac/PC-only owner lines; panel 281 passed. Not run on a Mac or on Windows yet.
 
 ## 1.19.2 (2026-12-14): eight reviewers before the install
 
